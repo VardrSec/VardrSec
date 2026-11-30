@@ -579,11 +579,13 @@ def verify_retained(request, receipt):
 
 def run_mapless_workflow():
     """One explicit fixed Gate assessment on a fresh disposable Mapless install."""
+    import asyncio
     import re
     import shlex
     import shutil
     import sys
     import tempfile
+    from installed_mcp import verify_installed_mcp
     from installation_mode import MARKER
     from recovery import MAPLESS_FILES
     from ubuntu_installation import host
@@ -751,9 +753,16 @@ def run_mapless_workflow():
         for suffix in ("", "-wal", "-shm", "-journal"):
             invoke(*export, f"{state}/runner-journal.sqlite3{suffix}", "--overwrite",
                    expected_error="SQLite sidecars are protected")
+        other_workspace = json.loads(invoke("runner", "--", "workspace", "create", "MCP isolation check"))["workspace_id"]
+
+        def check_locked():
+            invoke("runner", "--", "--version", timeout=10, expected_error="Another installation operation is in progress")
+
+        asyncio.run(verify_installed_mcp(install, workspace, other_workspace, run, check_locked))
         assert json.loads(invoke("runner", "--", "audit", "list",
                                  "--engagement", workspace, "--json")) == runs
         receipt = {"status": "passed", "audit_export_protection": "passed",
+                   "installed_mcp_workspace_read_and_lock": "passed",
                    "workspace_id": workspace, "run_id": run["run_id"],
                    "requests": requests, "image_id": image, "artifact_sha256": run["artifact_sha256"],
                    "sources": {name: row["commit"] for name, row in json.loads((install / "versions.json").read_text())["components"].items()

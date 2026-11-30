@@ -114,7 +114,7 @@ jobs:
           docker buildx bake --builder mapless-ci -f "$RUNNER_TEMP/mapless-bake.json" runner \
             --set "runner.cache-from=type=local,src=$GITHUB_WORKSPACE/.ci-mapless-build-layers" \
             --set runner.output=type=cacheonly
-      - name: Verify pinned Mapless authorization, native execution and portable evidence
+      - name: Verify installed Mapless authorization, evidence export and workspace-bound MCP reads
         env:
           BUILDX_BUILDER: ${{ env.ROUTINE_CACHE == 'true' && 'mapless-ci' || '' }}
           BUILDKIT_PROGRESS: plain

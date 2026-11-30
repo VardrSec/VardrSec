@@ -317,6 +317,20 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(["test-cases", "save", "--destination", "x"], args.runner_args)
         self.assertIsNone(args.destination)
 
+    def test_mcp_config_prints_a_portable_argument_list_without_opening_installation_state(self):
+        with tempfile.TemporaryDirectory(prefix="MCP review ") as directory:
+            root = Path(directory)
+            with (patch.object(vardrsec, "ROOT", root),
+                  patch.object(sys, "argv", ["vardrsec.py", "mcp-config"]),
+                  contextlib.redirect_stdout(io.StringIO()) as output):
+                vardrsec.main()
+            server = json.loads(output.getvalue())["mcpServers"]["vardrrunner-local"]
+            self.assertEqual(server, {
+                "command": sys.executable,
+                "args": [str(root / "vardrsec.py"), "runner", "--", "mcp", "--standalone"],
+            })
+            self.assertEqual(list(root.iterdir()), [])
+
     def test_other_actions_still_reject_unknown_arguments(self):
         _, code, err = self._main("start", "--bogus")
         self.assertEqual(2, code)

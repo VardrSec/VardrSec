@@ -8,6 +8,8 @@
 
 ## Unreleased
 
+- Add `mcp-config` to print the local Runner MCP client settings for an installation.
+
 - Backups now reject an explicitly empty encryption recipient, preventing an
   unintended plaintext backup.
 
