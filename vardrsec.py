@@ -338,7 +338,8 @@ def sources(*, mapless=False):
             f"https://github.com/{repo}.git",
             revision,
         )
-        run("git", "-C", str(path), "checkout", "--detach", "FETCH_HEAD")
+        # Linux image builds verify source bytes, including on Windows hosts.
+        run("git", "-C", str(path), "-c", "core.autocrlf=input", "checkout", "--detach", "FETCH_HEAD")
 
 
 def main():

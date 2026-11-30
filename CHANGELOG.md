@@ -8,6 +8,11 @@
 
 ## Unreleased
 
+- The bundled `vardrgate coverage` reports how many cases are defined, executed
+  and conclusive for each OpenAPI operation when given saved Gate results.
+- Fresh component checkouts preserve the LF bytes used by Linux image checksums
+  when Windows Git has automatic CRLF conversion enabled.
+
 - Add `mcp-config` to print the local Runner MCP client settings for an installation.
 
 - Backups now reject an explicitly empty encryption recipient, preventing an

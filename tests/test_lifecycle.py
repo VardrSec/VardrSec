@@ -124,7 +124,7 @@ class LifecycleTests(unittest.TestCase):
                             args, 0, stdout=str(path.resolve()) + "\n" + str((path / ".git").resolve()) + "\n.git\n"
                         )
                     return subprocess.CompletedProcess(args, 128, stdout="")
-                if action == "checkout":
+                if "checkout" in args[3:]:
                     checked_out.append(path.name)
                 return subprocess.CompletedProcess(args, 0, stdout="")
 
