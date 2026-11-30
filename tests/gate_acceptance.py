@@ -585,6 +585,7 @@ def run_mapless_workflow():
     import shutil
     import sys
     import tempfile
+    from installed_gate_coverage import verify_installed_coverage
     from installed_mcp import verify_installed_mcp
     from installation_mode import MARKER
     from recovery import MAPLESS_FILES
@@ -669,6 +670,9 @@ def run_mapless_workflow():
     image = docker("inspect", "--format", "{{.Image}}", cid, capture_output=True, text=True).stdout.strip()
     assert re.fullmatch(r"sha256:[a-f0-9]{64}", image)
     assert docker("inspect", "--format", "{{.State.Running}}", cid, capture_output=True, text=True).stdout.strip() == "false"
+    selected = json.loads((install / ".active-images.mapless.json").read_text())
+    assert selected["services"]["runner"]["image"] == image
+    operation_coverage = verify_installed_coverage(image)
     workspace = json.loads(invoke("runner", "--", "workspace", "create", "Synthetic fixed Gate"))["workspace_id"]
     invoke("runner", "--authority-volume", issuer, "--", "workspace", "authority-init", workspace,
            "--output", "/issuer/assessment")
@@ -762,6 +766,7 @@ def run_mapless_workflow():
         assert json.loads(invoke("runner", "--", "audit", "list",
                                  "--engagement", workspace, "--json")) == runs
         receipt = {"status": "passed", "audit_export_protection": "passed",
+                   "offline_operation_coverage": operation_coverage,
                    "installed_mcp_workspace_read_and_lock": "passed",
                    "workspace_id": workspace, "run_id": run["run_id"],
                    "requests": requests, "image_id": image, "artifact_sha256": run["artifact_sha256"],

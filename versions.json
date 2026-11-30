@@ -19,8 +19,8 @@
     },
     "gate": {
       "repository": "VardrSec/VardrGate",
-      "commit": "69e4a25568abf8f9ab53c25ae692456c7c0257c1",
-      "review": "https://github.com/VardrSec/VardrGate/pull/44"
+      "commit": "29ca03a3c77add9c0d22b03f4bfc4f1626ae1ee9",
+      "review": "https://github.com/VardrSec/VardrGate/pull/48"
     }
   },
   "source_installation": true

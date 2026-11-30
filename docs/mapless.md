@@ -142,6 +142,27 @@ wrapper uses a fresh export volume and retains it with its named stopped contain
 if transfer fails; recover its export
 or use the journal commands. Never rerun a consumed bundle to recover files.
 
+### Read operation coverage from saved Gate results
+
+From the Mapless checkout on Linux, place the OpenAPI spec, original case JSON
+and saved Gate result JSON in a directory named `coverage-inputs`. Use the
+image ID recorded by the installer to read them offline.
+
+```sh
+image=$(python3 -c 'import json; print(json.load(open(".active-images.mapless.json"))["services"]["runner"]["image"])')
+docker run --rm --pull never --network none --read-only --cap-drop ALL \
+  --user "$(id -u):$(id -g)" --security-opt no-new-privileges \
+  --mount "type=bind,src=$PWD/coverage-inputs,dst=/inputs,readonly" \
+  --entrypoint /usr/local/bin/vardrgate "$image" coverage \
+  --spec /inputs/spec.json --cases /inputs/cases.json --results /inputs/results.json
+```
+
+For each method and path, `defined_cases` counts matching definitions,
+`executed_cases` counts cases with evidence that the operation ran, and
+`conclusive_cases` counts cases where one run settled every required access
+expectation. A confirmed policy violation also counts as conclusive. Omit
+`--results` for an inventory of definitions with zero observed executions.
+
 ## 4. Back up and maintain the installation
 
 Use [encrypted backup and restore](encrypted-backups.md) for the whole Runner
