@@ -610,6 +610,10 @@ concurrent-race acceptance are not established by synthetic marker tests.
 
 ## Full and Mapless selection
 
+For read-only access to local Runner workspace and run metadata from an MCP
+client, run `python3 vardrsec.py mcp-config` (`python` on Windows) in the
+installed directory. See the [client setup and session lock](mapless.md#optional-local-assistant-metadata).
+
 `python3 vardrsec.py sources --mapless` prepares only the existing exact Runner
 and Gate source pins. It needs Git and component-source access, but does not fetch
 Map, create `.env`, configure PostgreSQL, build/start containers or run tools.

@@ -342,6 +342,17 @@ def sources(*, mapless=False):
 
 
 def main():
+    if sys.argv[1:2] == ["mcp-config"]:
+        argparse.ArgumentParser(
+            prog="vardrsec.py mcp-config",
+            description="Print the stdio client configuration for local Runner metadata.",
+        ).parse_args(sys.argv[2:])
+        server = {
+            "command": sys.executable,
+            "args": [str(ROOT / "vardrsec.py"), "runner", "--", "mcp", "--standalone"],
+        }
+        print(json.dumps({"mcpServers": {"vardrrunner-local": server}}, indent=2))
+        return
     if sys.argv[1:2] == ["source-notices"]:
         import source_notices
 
@@ -380,6 +391,7 @@ def main():
             "seal-backup",
             "unseal-backup",
             "runner",
+            "mcp-config",
             "worker",
         ),
     )

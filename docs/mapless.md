@@ -195,8 +195,18 @@ authorize the new case.
 
 ### Optional local assistant metadata
 
-The toolkit includes the optional MCP SDK. Configure an MCP
-client to launch the canonical Python entrypoint directly with raw stdio:
+From your installation directory, print the local server settings for a client
+that supports the `mcpServers` JSON format:
+
+```sh
+python3 vardrsec.py mcp-config
+```
+
+Copy the `vardrrunner-local` entry into the client's `mcpServers` object. The
+command prints the absolute paths for this installation, including paths with
+spaces. Generating the settings does not start a session. For clients with
+separate command and argument fields, use the printed values with stdio transport.
+To launch the same server directly, use raw stdio.
 
 ```sh
 python3 vardrsec.py runner -- mcp --standalone
@@ -205,6 +215,8 @@ python3 vardrsec.py runner -- mcp --standalone
 Use `python` on Windows. This explicit session reads only local workspace and
 workspace-bound run metadata from the installed Runner volume. It needs no Map
 account, endpoint or API token and exposes no execution, approval or export tool.
+Any client that can open the session can list workspace IDs in that volume.
+Reading a run requires its matching workspace ID.
 Keep transfer, issuer and controlled-execution options out of this command.
 
 The existing exclusive installation lock remains held for the session. Close the
