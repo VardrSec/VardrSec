@@ -1,8 +1,10 @@
 """Git binding refusal: local synthetic repositories only, never network fetch."""
 
+from functools import partial
 import json
 import hashlib
 import io
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -300,6 +302,43 @@ class SourceGitBindingTests(unittest.TestCase):
         source = checkout / ".sources" / "runner"
         self.local_repository(source, template)
         vardrsec._require_source_git_binding(source)
+
+    def test_fresh_sources_keep_pinned_lf_bytes_with_autocrlf_enabled(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            upstream = root / "upstream"
+            template = root / "template"
+            template.mkdir()
+            repositories = source_notices.REPOSITORIES
+            config = root / "gitconfig"
+            config.write_text(
+                f'[core]\n\tautocrlf = true\n[url "{upstream.as_uri()}"]\n'
+                + "".join(f"\tinsteadOf = https://github.com/{repo}.git\n"
+                          for repo in repositories.values()),
+                encoding="utf-8",
+            )
+            git_env = {**os.environ, "GIT_CONFIG_GLOBAL": str(config),
+                       "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_COUNT": "0",
+                       "GIT_ALLOW_PROTOCOL": "file"}
+            with patch.object(vardrsec, "ROOT", root), patch.object(
+                vardrsec, "run", partial(vardrsec.run, env=git_env)
+            ):
+                git = self.local_repository(upstream, template)
+                filename = "descriptor.json"
+                pinned_bytes = b'{\n  "version": 1\n}\n'
+                (upstream / filename).write_bytes(pinned_bytes)
+                subprocess.run([git, "-C", str(upstream), "add", filename],
+                               check=True, capture_output=True)
+                subprocess.run([git, "-C", str(upstream), "-c", "user.name=Fixture",
+                                "-c", "user.email=fixture@example.invalid", "commit", "-m", "fixture"],
+                               check=True, capture_output=True)
+                revision = source_notices.revision(upstream, "HEAD^{commit}")
+                pins = {name: {"repository": repo, "commit": revision}
+                        for name, repo in repositories.items()}
+                (root / "versions.json").write_text(json.dumps({"components": pins}))
+                vardrsec.sources()
+                for name in pins:
+                    self.assertEqual((root / ".sources" / name / filename).read_bytes(), pinned_bytes, name)
 
     def test_actual_common_metadata_redirect_is_refused_with_nominal_first_two_roots(
         self,
