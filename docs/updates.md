@@ -2,7 +2,8 @@
 
 Updates are operator-invoked and use a reviewed set of locally loaded image IDs.
 There is no periodic updater, registry discovery, implicit pull or image publication.
-Use Docker Compose 2.24.4 or later for maintenance port reset support. Keep the
+Use Docker Compose 2.24.4 or later for maintenance port reset support. Full
+rehearsals also require Docker Engine 28 or later for isolated bridges. Keep the
 installation in a private directory and finish Runner work before maintenance.
 
 ## Candidate manifest
@@ -36,8 +37,9 @@ The public origin must match the installed frontend build and authentication
 configuration. The database image must remain identical; PostgreSQL image/major
 upgrades and Compose configuration changes require separate procedures.
 
-Supply a valid Runner API key in `VARDRMAP_API_KEY`. The example uses Ubuntu's
-`python3`. On Windows, invoke the host CLI with `py -3 vardrsec.py`.
+Supply a valid Runner API key in `VARDRMAP_API_KEY` for the original installation's
+post-adoption authentication check. The example uses Ubuntu's `python3`. On Windows,
+invoke the host CLI with `py -3 vardrsec.py`.
 
 ```sh
 python3 vardrsec.py update --candidate /private/candidate.json \
@@ -47,14 +49,17 @@ python3 vardrsec.py update --candidate /private/candidate.json \
 
 Both destinations and the rehearsal project must be new. An exclusive installation
 lock prevents competing VardrSec operations. The updater creates the portable
-[backup](recovery.md), restores it to fresh volumes, and applies the candidate
-there. Its maintenance proxy has no published host port. Runner checks HTTPS,
-authentication and platform readiness through the private proxy. No scans run.
+[backup](recovery.md) and restores the database to a separate project for the
+candidate migration. This copy still contains application data. The updater
+generates fresh database and session secrets and starts Caddy and Runner with
+empty state volumes. All three rehearsal bridges are internal and use isolated
+gateway mode. The proxy verifies HTTPS and API readiness without a published
+port. Runner runs standalone offline diagnostics without a Map key.
 
 Before original mutation, the updater verifies that the source database, state
 and installation files still match the snapshot. It then applies the same image
 IDs to the original installation, still with the HTTPS port unpublished, and
-requires health checks plus Runner diagnostics again. Finally it recreates the
+requires health checks plus authenticated Runner platform diagnostics. Finally it recreates the
 normal loopback proxy and waits for its HTTPS health check. Session/ownership
 behavior remains in Map's existing authorization implementation.
 
@@ -139,5 +144,9 @@ rollback. Retain matching recovery tooling and the original installation.
 
 The automated drill covers rejected rehearsal, verified cancellation, successful
 update, failure during original migration and recovery from the saved snapshot.
+To exercise the rehearsal network boundary, set `VARDRSEC_TEST_REHEARSAL_IMAGE`
+to a locally available image with Python and run
+`python -m unittest discover -s tests -p test_rehearsal.py`. The test starts
+temporary listeners and checks connectivity from each candidate service.
 Fresh-host Windows/macOS browser trust, long-term certificate renewal, encrypted
 backup packaging and published release provenance remain separate release gates.

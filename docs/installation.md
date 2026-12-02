@@ -214,9 +214,11 @@ it with `py -3` on Windows (or a verified Python 3.10+ `python` command).
 
 Configuration creates random database/signing secrets and refuses to overwrite
 `.env`. Protect it with user-only permissions/ACLs. Never commit it or print
-`docker compose config` output in shared logs. Source acquisition uses exact
-manifest pins and refuses dirty/different checkouts; advanced source overrides
-are not the standard fresh-install path.
+`docker compose config` output in shared logs. Source preparation and image
+builds check the selected managed checkouts against the manifest pins. A
+changed checkout, including untracked or Git-ignored files, stops the build.
+Preserve the affected checkout and prepare a fresh source directory. Advanced
+builds can select external source contexts.
 
 For separate Full installations, choose a distinct `COMPOSE_PROJECT_NAME` before
 `install` or `configure` (`export COMPOSE_PROJECT_NAME=assessment-local` on Linux,
@@ -406,10 +408,12 @@ Runner is excluded from ordinary startup. The tool-enabled image includes Gate,
 libpcap (for naabu, the port-discovery tool; Nmap is not packaged) and Runner's checksum-verified managed tools. Managed tools live in
 read-only image storage, separate from persistent Runner state. Native/keychain
 operation remains available. Raw-packet scans, headless-browser tooling, operator
-wordlists and template provisioning are not certified by this baseline.
-Nuclei is no longer bundled; use the explicit [optional native Runner path](../README.md#optional-nuclei)
-if your assessment requires it. Full/Mapless installation guards are unchanged.
-No capability or privileged mode is enabled automatically. Diagnose the intended
+wordlists and template provisioning are outside this baseline.
+Nuclei is available through the [optional native Runner path](../README.md#optional-nuclei).
+Ordinary Full queue processing requires the distribution launcher. Its fixed firewall
+bootstrap temporarily receives the capabilities needed to install the packet filter
+and drop privileges. Runner and its tools then operate without Linux capabilities.
+A selected image lacking the bootstrap cannot start the queue. Diagnose the intended
 tools and host/VPN target reachability before explicitly invoking `jobs run`.
 The tool/network fixture documents selected modes,
 synthetic private-namespace/host checks and the remaining real-VPN/Desktop gates.
@@ -468,10 +472,11 @@ python3 vardrsec.py runner --env OWNER_TOKEN --env PEER_TOKEN -- jobs run --expi
    [expiring-grant instructions](https://github.com/VardrSec/VardrRunner/blob/00812c13b4b2986b594fc91712abe7cc96eafea7/docs/cli.md#expiring-gate-reference-grants).
 
    `--env NAME` passes one variable from your shell by name; its value never appears
-   on a command line. A target on a private or loopback address also needs
+   on a command line. An authorized private Gate target also needs
    `VARDRRUNNER_ALLOW_PRIVATE_TARGETS=1` passed the same way
    (`--env VARDRRUNNER_ALLOW_PRIVATE_TARGETS`), which is a deliberate opt-in. The
-   container cannot reach a host-only or VPN target; see [networking](networking.md).
+   queue firewall still blocks host, metadata and installation control-plane addresses.
+   See [networking](networking.md) for deployment-specific reachability.
 
    `python3 vardrsec.py runner -- <command>` runs any Runner command once in the
    installed Runner image, the one recorded after a controlled update or restore.

@@ -8,6 +8,11 @@ from unittest.mock import Mock, call, patch
 import vardrsec
 
 class BuildOrdering(unittest.TestCase):
+    def setUp(self):
+        guard = patch.object(vardrsec, "check_build_sources")
+        self.check_sources = guard.start()
+        self.addCleanup(guard.stop)
+
     def test_full_source_build_selects_every_service_once(self):
         env = {"example": "unchanged"}
         with patch.object(vardrsec, "compose") as compose:
@@ -16,6 +21,8 @@ class BuildOrdering(unittest.TestCase):
             call("--profile", "tools", "build", "db", env=env),
             call("--profile", "tools", "build", "api", "web", "proxy", "runner", env=env),
         ])
+
+        self.assertEqual(self.check_sources.call_args_list, [call(env), call(env)])
 
     def test_custom_full_build_still_includes_all_configured_services(self):
         with patch.object(vardrsec, "standard_full_compose", return_value=False), \
@@ -30,6 +37,7 @@ class BuildOrdering(unittest.TestCase):
         with patch.object(vardrsec,'compose') as compose:
             vardrsec.build_images(mapless=True,environment={})
         compose.assert_called_once_with('--profile','tools','build',env={})
+        self.check_sources.assert_called_once_with({})
 
     def test_failed_database_stops_remaining_builds(self):
         with patch.object(vardrsec,'compose',side_effect=RuntimeError('db failure')) as compose:
@@ -40,6 +48,11 @@ class BuildOrdering(unittest.TestCase):
 class VerifiedDatabaseBuildTests(unittest.TestCase):
     receipt = {"VARDRSEC_DATABASE_RECEIPT": "qualified.json"}
     image_id = "sha256:" + "a" * 64
+
+    def setUp(self):
+        guard = patch.object(vardrsec, "check_build_sources")
+        self.check_sources = guard.start()
+        self.addCleanup(guard.stop)
 
     def test_missing_receipt_fails_before_writing_configuration_or_fetching_sources(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(vardrsec, "ROOT", Path(tmp)), \
@@ -101,6 +114,19 @@ class VerifiedDatabaseBuildTests(unittest.TestCase):
                 vardrsec.build_images(mapless=False, environment=env)
             self.assertEqual(compose.call_count, 2)
             docker.assert_not_called()
+
+    def test_receipt_build_rechecks_sources_after_frontend(self):
+        env = {**self.receipt, "VARDRMAP_SOURCE_REVISION": "a" * 40}
+        model = {"services": dict.fromkeys(("api", "db", "proxy", "runner", "web"), {})}
+        self.check_sources.side_effect = [None, ValueError("source changed")]
+        with patch.object(vardrsec, "compose") as compose, patch.object(vardrsec, "run"), \
+                patch("database_image.select_verified", return_value=self.image_id):
+            compose.return_value.stdout = json.dumps(model)
+            with self.assertRaisesRegex(ValueError, "source changed"):
+                vardrsec.build_images(mapless=False, environment=env)
+        self.assertEqual(self.check_sources.call_args_list, [call(env), call(env)])
+        self.assertEqual([c.args for c in compose.call_args_list if "build" in c.args],
+                         [("-f", "-", "--profile", "tools", "build", "web")])
 
     def test_custom_layout_refuses_explicit_receipt_and_mapless_ignores_it(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(vardrsec, "ROOT", Path(tmp)), \
@@ -168,6 +194,7 @@ class VerifiedDatabaseBuildTests(unittest.TestCase):
                     if frozen:
                         (Path(tmp) / ".active-images.json").write_text("{}")
                     vardrsec.dispatch(argparse.Namespace(action="start"), None)
+                    self.assertEqual(self.check_sources.call_count, 1)
                     flags = ("--no-build", "--pull", "never") if frozen else ()
                     compose.assert_called_with("up", "-d", *flags, "--wait", "--wait-timeout", "180",
                                                "db", "api", "web", "proxy")

@@ -149,7 +149,7 @@ def candidate_set(path, baseline, origin, *, mode="full"):
     return value
 
 
-def set_images(root, images):
+def set_images(root, images, *, rehearsal=False):
     mapless = recovery.read_mode(root) == "mapless"
     path = root / (".active-images.mapless.json" if mapless else ".active-images.json")
     if mapless:
@@ -157,6 +157,10 @@ def set_images(root, images):
     previous = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     selection = {key: previous[key] for key in ("name", "networks") if key in previous}
     selection["services"] = {s: {"image": i} for s, i in images.items()}
+    if rehearsal:
+        for service, settings in previous["services"].items():
+            if "environment" in settings:
+                selection["services"][service]["environment"] = settings["environment"]
     save(
         path,
         selection,
@@ -230,9 +234,45 @@ os.execvp('vardrrunner', ['vardrrunner', 'doctor', '--standalone', '--offline', 
     image_set(root)  # The stopped canonical container must use the selected immutable image.
 
 
-def verify_private(root, project, *, snapshot=None):
+def check_rehearsal_networks(root, project):
+    model = json.loads(private_proxy(
+        root, "-p", project, "--profile", "tools", "config", "--format", "json",
+        capture_output=True, text=True,
+    ).stdout)
+    networks = {"application", "database", "runner"}
+    services = model["services"]
+    if (set(model["networks"]) != networks or set(services) != recovery.SERVICES
+        or services["runner"].get("environment", {}).get("VARDRMAP_API_KEY")
+        or any(service.get("ports") or service.get("network_mode") or not service.get("networks")
+               or set(service["networks"]) - networks for service in services.values())):
+        raise ValueError("Unexpected Full rehearsal service, credentials, ports or network attachments")
+    # Restore created the networks with baseline images. Check their actual
+    # ownership and isolation before starting even the first candidate process.
+    def isolated(internal, options):
+        return internal is True and all(
+            (options or {}).get(f"com.docker.network.bridge.gateway_mode_{family}") == "isolated"
+            for family in ("ipv4", "ipv6")
+        )
+
+    names = []
+    for name, settings in model["networks"].items():
+        if (settings.get("external") or settings["name"] != f"{project}_{name}"
+            or not isolated(settings.get("internal"), settings.get("driver_opts"))):
+            raise ValueError("Expected a project-owned isolated rehearsal bridge")
+        names.append(settings["name"])
+    actual = json.loads(recovery.command("docker", "network", "inspect", *names,
+                                        capture_output=True, text=True).stdout)
+    if ({net["Name"] for net in actual} != set(names)
+        or any(net["Driver"] != "bridge" or not isolated(net["Internal"], net["Options"])
+               or (net["Labels"] or {}).get("com.docker.compose.project") != project for net in actual)):
+        raise ValueError("Full update rehearsal requires project-owned isolated internal bridges")
+
+
+def verify_private(root, project, *, snapshot=None, rehearsal=False):
     if recovery.read_mode(root) == "mapless":
         return verify_mapless(root, project, snapshot)
+    if rehearsal:
+        check_rehearsal_networks(root, project)
     private_proxy(
         root,
         "-p",
@@ -272,7 +312,7 @@ def verify_private(root, project, *, snapshot=None):
         "--no-deps",
         "runner",
         "doctor",
-        "--platform",
+        "--standalone" if rehearsal else "--platform",
         "--offline",
         "--json",
         capture_output=True,
@@ -364,6 +404,12 @@ def update(root, candidate, backup, destination, rehearsal_project):
         ):
             raise ValueError("Use a separate vardrsec-restore-NAME rehearsal project")
         config, baseline = image_set(root)
+        if not mapless:
+            engine = recovery.command(
+                "docker", "version", "--format", "{{.Server.Version}}", capture_output=True, text=True
+            ).stdout.strip().split(".", 1)[0]
+            if not engine.isdigit() or int(engine) < 28:
+                raise ValueError("Full update rehearsals require Docker Engine 28 or later for isolated bridges")
         candidate = (candidate_set(candidate, baseline, None, mode="mapless") if mapless else
                      candidate_set(candidate, baseline, config["services"]["web"]["environment"]["AUTH_URL"]))
         project = config["name"]
@@ -395,9 +441,15 @@ def update(root, candidate, backup, destination, rehearsal_project):
                 baseline_images=metadata["images"],
             )
             save(root / STATE, record)
-            recovery.restore(root, backup, destination, rehearsal_project)
-            set_images(destination, candidate["images"])
-            verify_private(destination, rehearsal_project, **({"snapshot": metadata} if mapless else {}))
+            if mapless:
+                recovery.restore(root, backup, destination, rehearsal_project)
+            else:
+                recovery.restore(
+                    root, backup, destination, rehearsal_project,
+                    rehearsal_port=config["services"]["proxy"]["environment"]["HTTPS_PORT"],
+                )
+            set_images(destination, candidate["images"], rehearsal=not mapless)
+            verify_private(destination, rehearsal_project, snapshot=metadata, rehearsal=not mapless)
             recovery.compose(
                 destination, "--profile", "tools", "stop", project=rehearsal_project
             )

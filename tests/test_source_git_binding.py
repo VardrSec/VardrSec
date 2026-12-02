@@ -17,9 +17,68 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import vardrsec
 import source_notices
+import worker_build
 
 
 class SourceGitBindingTests(unittest.TestCase):
+    def test_ignored_inputs_refused_before_component_builds(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            template = root / "template"
+            template.mkdir()
+            pins = {}
+            for name, repository in source_notices.REPOSITORIES.items():
+                path = root / ".sources" / name
+                git = self.local_repository(path, template)
+                subprocess.run([git, "-C", str(path), "-c", "user.name=Fixture", "-c",
+                                "user.email=fixture@example.invalid", "commit", "--allow-empty",
+                                "-m", "fixture"], check=True, capture_output=True)
+                pins[name] = {"repository": repository, "commit": source_notices.revision(path, "HEAD")}
+                (path / ".git" / "info").mkdir(exist_ok=True)
+                (path / ".git" / "info" / "exclude").write_text("fixture.py\n")
+            (root / "versions.json").write_text(json.dumps({"components": pins}))
+            sources = root / ".sources"
+            migration = sources / "map/backend/migrations/versions/fixture.py"
+            migration.parent.mkdir(parents=True)
+            runner = {"build": {"context": str(sources / "runner"),
+                                "additional_contexts": {"gate": str(sources / "gate")}}}
+            services = {"api": {"build": {"context": str(sources / "map/backend")}},
+                        "runner": runner}
+            builds = []
+            def compose(*args, **kwargs):
+                if "config" in args:
+                    return subprocess.CompletedProcess(args, 0, stdout=json.dumps({"services": services}))
+                self.assertIn("build", args)
+                builds.append(args)
+                if "db" in args:
+                    migration.write_text("# inert fixture created during the database build\n")
+
+            with patch.object(vardrsec, "ROOT", root), patch.object(vardrsec, "compose", side_effect=compose):
+                vardrsec.sources()
+                with self.assertRaisesRegex(ValueError, "map source differs"):
+                    vardrsec.build_images(mapless=False, environment={})
+                self.assertEqual(builds, [("--profile", "tools", "build", "db")])
+                builds.clear()
+                with self.assertRaisesRegex(ValueError, "map source differs"):
+                    vardrsec.sources()
+                with self.assertRaisesRegex(ValueError, "map source differs"):
+                    vardrsec.build_images(mapless=False, environment={})
+                self.assertEqual(builds, [])
+                self.assertTrue(migration.is_file())
+
+                # Mapless only selects the Runner context and its named Gate context.
+                services.pop("api")
+                (sources / "gate" / "fixture.py").write_text("# inert fixture\n")
+                with self.assertRaisesRegex(ValueError, "gate source differs"):
+                    vardrsec.build_images(mapless=True, environment={})
+                self.assertEqual(builds, [])
+                runner["build"]["additional_contexts"]["gate"] = str(root / "external-gate")
+                vardrsec.build_images(mapless=True, environment={})
+                self.assertEqual(builds, [("--profile", "tools", "build")])
+                (sources / "runner" / "fixture.py").write_text("# inert fixture\n")
+                with self.assertRaisesRegex(ValueError, "worker_build_refused"):
+                    worker_build._source(sources / "runner", pins["runner"]["commit"])
+
     def test_map_revision_requires_actual_clean_pinned_build_context(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()

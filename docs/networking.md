@@ -1,38 +1,36 @@
 # Networking and VPN guidance (development distribution)
 
-Which Runner to use depends on where your authorized target is reachable from.
-VardrSec never changes host routes, firewall rules, VPN settings or Docker network
-configuration for you. Start with the question: *can the machine running the
-platform reach the target without the platform's help?*
+Ordinary queued jobs run through the Full launcher on a local Linux Docker
+Engine. It applies a packet filter inside the job's network namespace. Host
+routing, firewall and VPN configuration remain under the operator's control.
 
 ## What is verified, and what is not
 
 | Situation | Status |
 | --- | --- |
-| Container Runner reaches a synthetic service on the Compose network, a shared private namespace, or the host through `host.docker.internal` | Verified by the tool and network acceptance on Ubuntu 22.04/24.04 |
+| Container connectivity outside the ordinary queue | Tool/network acceptance on Ubuntu 22.04/24.04 covered a synthetic Compose service, a shared private namespace and the host alias. Ordinary queue jobs have a separate network policy. |
 | Native Runner on the host talking to the Compose-hosted Map over trusted HTTPS | Covered by the [installation](installation.md) and trust acceptance |
 | Container Runner reaching a target **through a host VPN** | **Not verified.** Behavior depends on the VPN client, its routing mode and any kill-switch or firewall rules |
 | Split tunnelling, DNS policy, reconnect and kill-switch behavior | **Not verified** |
-| Raw-packet scan modes in the container | Unsupported: the container runs with no added capabilities and VardrSec will not add them |
+| Raw-packet scan modes in the container | Unsupported. Tool processes run without Linux capabilities. |
 
 ## Choosing a Runner
 
-- **Target is a public address or on the same local network as the host:** the
-  container Runner started by the Compose distribution is fine.
-- **Target is only reachable through a VPN, a host-only network or an
-  OS-keychain-protected credential:** prefer the **native Runner** installed on the
-  host. It uses the host's network stack (and therefore the VPN) directly and the
-  OS keychain. Point it at the Compose Map over HTTPS after
-  [enrolling the platform CA](installation.md#explicit-certificate-trust).
-- **Unsure:** test reachability before queueing any job. From the same environment
-  that will run the tool, make a single request to an in-scope, authorized address
-  you are permitted to contact. If it fails from the container but works on the
-  host, use the native Runner.
+- **Ordinary Full queue.** Use the [installed Full launcher](installation.md#first-assessment-walkthrough).
+  Targets must be reachable from its container and permitted by its network policy.
+  The policy blocks tool connections to host addresses, metadata endpoints and the
+  installation's service networks, including Map. Runner has a separate HTTPS
+  connection to Map for queue management.
+- **VPN and host keychain.** Native Runner can use the host VPN and OS keychain for
+  supported native operations, including connecting to Map after
+  [enrolling the platform CA](installation.md#explicit-certificate-trust). Only the
+  Full launcher can start an ordinary queued job. Host reachability alone cannot
+  establish whether the container can reach a VPN destination.
 
 ## Container limits to expect
 
-- `localhost` inside the container is the container. Use the Compose service names
-  or `host.docker.internal` for host services.
+- `localhost` refers to the container itself. Ordinary queued tools cannot use
+  loopback or `host.docker.internal` to reach a target.
 - The container does not inherit the host keychain or VPN client state.
 - If the Compose subnets (see [installation](installation.md)) overlap a VPN or
   corporate network, change the subnet in the configuration rather than the VPN.

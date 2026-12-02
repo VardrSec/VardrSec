@@ -40,13 +40,11 @@ assessments. Managed workers are a separate opt-in after Full setup.
 
 This revision stops bundling Nuclei in the Full/Mapless toolkit. Gate and the other
 eight bundled tools remain available. Runner's Nuclei integration and native pinned
-installer are preserved. If you rely on Nuclei, arrange the separate native Runner
-path before updating: explicitly run `vardrrunner tools install nuclei` in that
-native installation. See the [pinned Runner guidance](https://github.com/VardrSec/VardrRunner/blob/c31c731a9240e49c38937f7fde3bf1cd41766420/docs/container.md#optional-nuclei).
-
-Full/Mapless wrappers do not support custom binary mounts; do not edit their
-shipped Compose files or bypass installation guards. Missing Nuclei is reported
-by Runner diagnostics; an existing queued Nuclei job still requires that tool.
+installer are preserved. Native installations can still use `vardrrunner tools install nuclei`.
+The Full queue requires the installed container Runner, whose image omits Nuclei.
+Queued Nuclei jobs therefore have no supported execution path in this distribution.
+Runner diagnostics report missing tools. Full and Mapless wrappers support only their
+shipped images and mounts.
 No native binary, template, credential, journal or retained installation is deleted.
 Existing installations change only through their explicit controlled update path.
 
@@ -60,7 +58,9 @@ case or starting core services does not grant execution authority.
 
 For standalone work, follow the [Mapless walkthrough](docs/mapless.md).
 For separately enabled managed execution, use [local managed setup](docs/local-managed-setup.md).
-Manual `jobs run` remains available and retains its existing meaning.
+Use the [Full Runner launcher](docs/installation.md#first-assessment-walkthrough)
+for ordinary manual `jobs run` on a local Linux Docker Engine. It installs the
+job's network policy before Runner polls Map.
 
 ## Preserve results and stop safely
 
