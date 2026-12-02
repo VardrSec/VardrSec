@@ -1,12 +1,15 @@
 """Installed Gate workflow, invoked only by the disposable Compose acceptance."""
 
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -128,6 +131,70 @@ def no_contact_queue(request, env, *, blocked_job=None):
         stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
         timeout=120, check=False,
     )
+
+
+def create_fixture_network(name):
+    """Create one disposable bridge that the installed core does not join."""
+    existing = docker("network", "inspect", name, check=False, capture_output=True, text=True)
+    if existing.returncode == 0:
+        raise AssertionError("Disposable fixture network already exists")
+    created = docker(
+        "network", "create", "--driver", "bridge", "--internal",
+        "--label", f"com.vardrsec.target-project={PROJECT}",
+        "--label", "com.vardrsec.target-network=isolated",
+        name, capture_output=True, text=True,
+    )
+    network_id = created.stdout.strip()
+    if not re.fullmatch(r"[0-9a-f]{64}", network_id):
+        docker("network", "rm", name, check=False, capture_output=True)
+        raise AssertionError("Docker did not return a fixture network ID")
+    return network_id
+
+
+def fixture_addresses(network_name, network_id):
+    """Bind grants to the launched target's exact address on its sole bridge."""
+    result = docker("inspect", "--format", "{{json .NetworkSettings.Networks}}", TARGET,
+                    capture_output=True, text=True)
+    networks = json.loads(result.stdout)
+    if not isinstance(networks, dict) or set(networks) != {network_name}:
+        raise AssertionError("Disposable target has unexpected network attachments")
+    attachment = networks[network_name]
+    if attachment.get("NetworkID") != network_id:
+        raise AssertionError("Disposable target network changed")
+    addresses = [attachment.get(name) for name in ("IPAddress", "GlobalIPv6Address")]
+    addresses = [address for address in addresses if address]
+    if not addresses or any(ipaddress.ip_address(value).is_unspecified for value in addresses):
+        raise AssertionError("Disposable target has no usable address")
+    return addresses
+
+
+def fixture_contact_queue(request, env, job_id, network_name, addresses):
+    """Run one queued case through the installed guard and exact target grant."""
+    if [job["id"] for job in request("/jobs/pending")["jobs"]] != [job_id]:
+        raise AssertionError("Unexpected pending jobs in the disposable Full queue")
+    grant = {"job_id": job_id, "destinations": [
+        {"address": address, "protocol": "tcp", "port": 8080} for address in addresses
+    ]}
+    with tempfile.TemporaryDirectory(prefix="vardrsec-gate-grant-") as private:
+        grant_path = Path(private) / "grant.json"
+        grant_path.write_text(json.dumps(grant), encoding="utf-8")
+        grant_path.chmod(0o600)
+        args = [
+            sys.executable, str(ROOT / "vardrsec.py"), "runner",
+            "--target-network", network_name, "--network-grant", str(grant_path),
+            "--env", "VARDRRUNNER_ALLOW_PRIVATE_TARGETS",
+            "--env", "FIXTURE_OWNER_TOKEN", "--env", "FIXTURE_PEER_TOKEN",
+            "--env", "FIXTURE_READER_TOKEN", "--", "jobs", "run", "--yes",
+        ]
+        environment = {
+            **env, "COMPOSE_PROJECT_NAME": PROJECT, "VARDRRUNNER_ALLOW_PRIVATE_TARGETS": "1",
+            "VARDRRUNNER_PROTECTED_NETWORKS": "0.0.0.0/0,::/0",
+        }
+        return subprocess.run(
+            args, cwd=ROOT, env=environment,
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
+            timeout=120, check=False,
+        )
 
 
 def verify_records(request, base, job_id, case_id, scenario, delivery=None):
@@ -285,13 +352,15 @@ def run_gate_workflow(compose, request, key, password):
             "Fixture secret/value escaped redaction"
         )
 
-    def runner(*command, allow=False):
+    def runner(*command):
+        if command[:2] == ("jobs", "run"):
+            raise AssertionError("Queued jobs require the installed guarded launcher")
         result = compose(
             "run",
             "--rm",
             "--no-deps",
             "-e",
-            f"VARDRRUNNER_ALLOW_PRIVATE_TARGETS={int(allow)}",
+            "VARDRRUNNER_ALLOW_PRIVATE_TARGETS=0",
             "-e",
             "FIXTURE_OWNER_TOKEN",
             "-e",
@@ -325,12 +394,16 @@ def run_gate_workflow(compose, request, key, password):
 
     artifacts = ARTIFACTS / ("run-" + secrets.token_hex(6))
     artifacts.mkdir(parents=True)
+    fixture_network = f"{PROJECT}-gate-{secrets.token_hex(6)}"
+    network_id = None
+    target_addresses = None
     target_started = False
     browser = None
     deadline = None
     receipt = {"engagement": engagement["id"], "jobs": [], "rendered": []}
     approvals_recorded = False
     try:
+        network_id = create_fixture_network(fixture_network)
         docker(
             "run",
             "-d",
@@ -338,7 +411,7 @@ def run_gate_workflow(compose, request, key, password):
             "--name",
             TARGET,
             "--network",
-            PROJECT + "_runner",
+            network_id,
             "--network-alias",
             "gate-fixture",
             "--read-only",
@@ -361,6 +434,7 @@ def run_gate_workflow(compose, request, key, password):
             text=True,
         )
         target_started = True
+        target_addresses = fixture_addresses(fixture_network, network_id)
         for attempt in range(30):
             try:
                 assert observations() == []
@@ -502,7 +576,7 @@ def run_gate_workflow(compose, request, key, password):
             if scenario == "blocked":
                 record_runner(no_contact_queue(request, env, blocked_job=jid), "jobs")
             else:
-                runner("jobs", "run", "--yes", allow=True)
+                record_runner(fixture_contact_queue(request, env, jid, fixture_network, target_addresses), "jobs")
             records, raw = verify_records(
                 request, base, jid, event["case"], scenario, receipt.get("delivery")
             )
@@ -588,13 +662,19 @@ def run_gate_workflow(compose, request, key, password):
     finally:
         if deadline:
             deadline.cancel()
-        if browser:
-            docker("rm", "-f", BROWSER, check=False, capture_output=True)
-            if browser.poll() is None:
-                browser.kill()
-            browser.wait(timeout=10)
-        if target_started:
-            docker("rm", "-f", TARGET, check=False, capture_output=True)
+        try:
+            if browser:
+                docker("rm", "-f", BROWSER, check=False, capture_output=True)
+                if browser.poll() is None:
+                    browser.kill()
+                browser.wait(timeout=10)
+        finally:
+            try:
+                if target_started:
+                    docker("rm", "-f", TARGET, check=False, capture_output=True)
+            finally:
+                if network_id is not None:
+                    docker("network", "rm", network_id, capture_output=True, text=True)
 
 
 def verify_retained(request, receipt):

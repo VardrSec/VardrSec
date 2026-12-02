@@ -44,6 +44,73 @@ class NoContactAcceptanceTests(unittest.TestCase):
                 self.assertEqual(env["VARDRRUNNER_PROTECTED_NETWORKS"], "0.0.0.0/0,::/0")
                 self.assertEqual(env["VARDRRUNNER_ALLOW_PRIVATE_TARGETS"], "0")
 
+    def test_fixture_bridge_has_only_the_isolated_project_labels(self):
+        network = gate_acceptance.PROJECT + "-gate-synthetic"
+        identifier = "a" * 64
+        with patch.object(gate_acceptance, "docker", side_effect=[
+            subprocess.CompletedProcess([], 1, ""),
+            subprocess.CompletedProcess([], 0, identifier + "\n"),
+        ]) as docker:
+            self.assertEqual(gate_acceptance.create_fixture_network(network), identifier)
+        self.assertEqual(docker.call_args_list[0].args[:3], ("network", "inspect", network))
+        self.assertEqual(docker.call_args_list[1].args, (
+            "network", "create", "--driver", "bridge", "--internal",
+            "--label", f"com.vardrsec.target-project={gate_acceptance.PROJECT}",
+            "--label", "com.vardrsec.target-network=isolated", network,
+        ))
+
+    def test_target_addresses_require_one_exact_fixture_attachment(self):
+        name, identifier = "fixture-synthetic", "a" * 64
+        attachment = {"NetworkID": identifier, "IPAddress": "172.30.99.7",
+                      "GlobalIPv6Address": "fd00:99::7"}
+        for networks, accepted in (
+            ({name: attachment}, True),
+            ({name: {**attachment, "NetworkID": "b" * 64}}, False),
+            ({name: attachment, "extra": attachment}, False),
+            ({name: {**attachment, "IPAddress": "", "GlobalIPv6Address": ""}}, False),
+        ):
+            with self.subTest(networks=networks), patch.object(
+                gate_acceptance, "docker", return_value=subprocess.CompletedProcess(
+                    [], 0, json.dumps(networks)
+                )
+            ):
+                if accepted:
+                    self.assertEqual(gate_acceptance.fixture_addresses(name, identifier),
+                                     ["172.30.99.7", "fd00:99::7"])
+                else:
+                    with self.assertRaises(AssertionError):
+                        gate_acceptance.fixture_addresses(name, identifier)
+
+    def test_contact_case_uses_one_job_exact_ip_and_port_grant(self):
+        job, network = "job-synthetic", "fixture-synthetic"
+        addresses = ["172.30.99.7", "fd00:99::7"]
+        request = Mock(return_value={"jobs": [{"id": job}]})
+
+        def launched(args, **options):
+            self.assertEqual(args[:3], [sys.executable, str(gate_acceptance.ROOT / "vardrsec.py"), "runner"])
+            self.assertEqual(args[3:5], ["--target-network", network])
+            self.assertEqual(args[5], "--network-grant")
+            grant = json.loads(Path(args[6]).read_text(encoding="utf-8"))
+            self.assertEqual(grant, {"job_id": job, "destinations": [
+                {"address": address, "protocol": "tcp", "port": 8080} for address in addresses
+            ]})
+            self.assertEqual(args[-4:], ["--", "jobs", "run", "--yes"])
+            self.assertEqual(options["env"]["VARDRRUNNER_PROTECTED_NETWORKS"], "0.0.0.0/0,::/0")
+            self.assertEqual(options["env"]["VARDRRUNNER_ALLOW_PRIVATE_TARGETS"], "1")
+            return subprocess.CompletedProcess(args, 0, "")
+
+        with patch.object(gate_acceptance.subprocess, "run", side_effect=launched) as launch:
+            gate_acceptance.fixture_contact_queue(request, {}, job, network, addresses)
+        request.assert_called_once_with("/jobs/pending")
+        launch.assert_called_once()
+
+    def test_contact_case_refuses_another_pending_job_before_launch(self):
+        request = Mock(return_value={"jobs": [{"id": "other"}]})
+        with patch.object(gate_acceptance.subprocess, "run") as launch:
+            with self.assertRaisesRegex(AssertionError, "pending jobs"):
+                gate_acceptance.fixture_contact_queue(request, {}, "expected", "fixture", ["172.30.99.7"])
+            launch.assert_not_called()
+
 
 class QueueLauncherTests(unittest.TestCase):
     def setUp(self):
@@ -105,6 +172,95 @@ class QueueLauncherTests(unittest.TestCase):
             vardrsec.invoke_runner(argparse.Namespace(
                 runner_args=["--", "--env", "USER_TOKEN", "--env=VARDRRUNNER_ALLOW_PRIVATE_TARGETS", "--", *self.command]))
             self.assertEqual(invoked.call_count, 2)
+
+    def test_target_bridge_requires_isolation_and_no_core_overlap(self):
+        name, network_id = "synthetic_gate_fixture", "a" * 64
+        base = {
+            "Name": name, "Id": network_id, "Driver": "bridge", "Scope": "local", "Internal": True,
+            "Labels": {"com.vardrsec.target-project": "synthetic",
+                       "com.vardrsec.target-network": "isolated"},
+            "IPAM": {"Driver": "default", "Config": [{"Subnet": "10.240.0.0/24"}]},
+            "Containers": {"b" * 64: {}},
+        }
+        core = "\n".join(json.dumps([{"Subnet": subnet}]) for subnet in (
+            "192.0.2.0/27", "192.0.2.32/27", "192.0.2.64/27"))
+
+        def inspected(details, container_project="disposable"):
+            def run(*args, **_options):
+                if args[1:3] == ("network", "inspect"):
+                    return subprocess.CompletedProcess(args, 0, json.dumps(details) if args[3] == name else core)
+                if args[1:3] == ("container", "inspect"):
+                    return subprocess.CompletedProcess(args, 0,
+                                                       json.dumps({"com.docker.compose.project": container_project}))
+                raise AssertionError("Unexpected Docker command")
+            return run
+
+        with patch.object(vardrsec, "run", side_effect=inspected(base)):
+            self.assertEqual(vardrsec._queue_target_network(("docker",), self.model, name),
+                             (network_id, {"10.240.0.0/24"}))
+        for change, project in (
+            ({"Internal": False}, "disposable"),
+            ({"Labels": {}}, "disposable"),
+            ({"IPAM": {"Driver": "default", "Config": [{"Subnet": "192.0.2.0/27"}]}}, "disposable"),
+            ({}, "synthetic"),
+        ):
+            with self.subTest(change=change, project=project), patch.object(
+                vardrsec, "run", side_effect=inspected({**base, **change}, project)
+            ):
+                with self.assertRaises(ValueError):
+                    vardrsec._queue_target_network(("docker",), self.model, name)
+        with patch.object(vardrsec, "run") as docker, self.assertRaises(ValueError):
+            vardrsec._queue_target_network(("docker",), self.model, "synthetic_runner")
+        docker.assert_not_called()
+
+    def test_granted_target_bridge_is_attached_and_subnet_is_protected(self):
+        image, target_id = "sha256:" + "a" * 64, "b" * 64
+
+        def run(*args, **options):
+            if args[1:3] == ("image", "inspect"):
+                return subprocess.CompletedProcess(args, 0, image)
+            spec = json.loads(Path(args[args.index("-f") + 1]).read_text())
+            self.assertEqual(spec["services"]["runner"]["networks"], ["runner", "target"])
+            self.assertEqual(spec["networks"]["target"], {"external": True, "name": target_id})
+            self.assertEqual(spec["networks"]["runner"],
+                             {"external": True, "name": "synthetic_runner"})
+            self.assertEqual(set(options["env"]["VARDRRUNNER_PROTECTED_NETWORKS"].split(",")),
+                             {"198.51.100.0/24", "10.240.0.0/24"})
+            self.assertEqual(options["env"]["VARDRRUNNER_INFRA_NETWORKS"], "192.0.2.1/32")
+            return subprocess.CompletedProcess(args, 0)
+
+        with (patch.object(vardrsec, "ROOT", self.root),
+              patch.object(vardrsec, "_queue_docker", return_value=("docker",)),
+              patch.object(vardrsec, "_queue_infrastructure", return_value="192.0.2.1/32"),
+              patch.object(vardrsec, "_queue_target_network", return_value=(target_id, {"10.240.0.0/24"})) as target,
+              patch.object(vardrsec, "compose", return_value=subprocess.CompletedProcess([], 0, json.dumps(self.model))),
+              patch.object(vardrsec, "run", side_effect=run) as launched,
+              patch.dict(os.environ, {"VARDRRUNNER_PROTECTED_NETWORKS": "198.51.100.0/24"})):
+            vardrsec.guarded_queue_run(self.root, [], [], self.command, [],
+                                       target_network="synthetic_gate_fixture", has_grant=True)
+            target.assert_called_once_with(("docker",), self.model, "synthetic_gate_fixture")
+            self.assertEqual(launched.call_count, 2)
+
+    def test_target_network_without_grant_or_valid_bridge_stops_before_container_start(self):
+        with (patch.object(vardrsec, "ROOT", self.root),
+              patch.object(vardrsec, "_queue_docker") as docker,
+              self.assertRaisesRegex(ValueError, "requires an exact job network grant")):
+            vardrsec.guarded_queue_run(self.root, [], [], self.command, [],
+                                       target_network="synthetic_gate_fixture")
+        docker.assert_not_called()
+
+        image = "sha256:" + "a" * 64
+        with (patch.object(vardrsec, "ROOT", self.root),
+              patch.object(vardrsec, "_queue_docker", return_value=("docker",)),
+              patch.object(vardrsec, "_queue_infrastructure", return_value="192.0.2.1/32"),
+              patch.object(vardrsec, "_queue_target_network", side_effect=ValueError("invalid bridge")),
+              patch.object(vardrsec, "compose", return_value=subprocess.CompletedProcess([], 0, json.dumps(self.model))),
+              patch.object(vardrsec, "run", return_value=subprocess.CompletedProcess([], 0, image)) as launched,
+              self.assertRaisesRegex(ValueError, "invalid bridge")):
+            vardrsec.guarded_queue_run(self.root, [], [], self.command, [],
+                                       target_network="synthetic_gate_fixture", has_grant=True)
+        self.assertEqual(launched.call_count, 1)
+        self.assertEqual(launched.call_args.args[1:3], ("image", "inspect"))
 
     def test_refuses_sensitive_environment_and_other_commands_before_docker(self):
         with patch.object(vardrsec, "ROOT", self.root), patch.object(vardrsec, "_queue_docker") as docker:
