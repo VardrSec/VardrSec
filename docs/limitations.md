@@ -16,6 +16,35 @@ credential grants, targets and finite budgets. It does not provide unrestricted
 unattended execution of all recon/scanner pipelines. The [Mapless workflow](mapless.md)
 uses its own signed local authorization and ledger, not Map’s queue or account.
 
+In ordinary Full jobs, engagement members with write access can edit scope and
+queue work. Only the operator starts the queue. The Full launcher inventories
+host interface addresses, Docker bridge gateways and the three installation
+bridge subnets. A fixed Linux bootstrap installs a packet filter for that
+invocation and drops its capabilities before Runner processes any jobs. The
+filter checks the actual destination of outbound traffic, including connections
+following DNS changes or redirects. Target tools cannot connect to host,
+metadata or installation control-plane addresses. The controller retains its
+authenticated HTTPS connection to Map.
+
+The address inventory is captured at startup. Finish or stop the invocation
+before changing host interfaces, VPN routes or Docker networks, then start a
+new invocation to refresh the protected addresses.
+
+Operators can add comma-separated IP ranges to `VARDRRUNNER_PROTECTED_NETWORKS`
+on the launcher host. A local job-specific grant can open an exact service
+address, protocol and port within those added ranges. Host, metadata and
+installation infrastructure remain blocked to tools. Other routed private
+networks still require the existing scope and tool-specific permissions. The
+launcher requires a local Linux Engine on Windows or Linux, access to its
+bridge inventory and a Runner image containing the matching firewall bootstrap.
+
+Pass a service grant file using the launcher's `--network-grant FILE` option
+before the Runner argument separator. The JSON object has a `job_id` string
+and a `destinations` array. Each entry contains a literal IP `address`, a
+`protocol` of `tcp` or `udp`, and an integer `port`. A grant selects only its
+named pending job for that invocation. An invalid grant stops the invocation
+before the queue is read.
+
 Do not rely on controlled execution across host suspend/resume: that behavior is
 not qualified. A server-side stop cannot be assumed to reach a disconnected
 worker immediately. Preserve uncertain execution records and use the supported

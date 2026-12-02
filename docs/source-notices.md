@@ -63,8 +63,9 @@ manifest; retain partial output and use a new destination.
 
 The standard Full build supplies the Map source revision to the web image only
 when its resolved build context is the clean, pinned managed checkout, including
-the absence of ignored local build inputs. Custom contexts, alternate Dockerfiles
-and unverifiable checkouts receive no exact-revision attribution. Map versions
+the absence of ignored local build inputs. The build refuses a dirty or
+unpinned managed checkout. Custom contexts and alternate Dockerfiles receive
+no exact-revision attribution. Map versions
 that support the source link then identify the repository instead. This metadata
 does not establish reproducible builds or complete corresponding-source delivery.
 Mapless does not build or attribute a Map web image.

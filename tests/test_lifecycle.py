@@ -257,7 +257,7 @@ class LifecycleTests(unittest.TestCase):
                 vardrsec.dispatch(
                     argparse.Namespace(
                         action="runner",
-                        runner_args=["--env", "OWNER_TOKEN", "--env=PEER_TOKEN", "--", "jobs", "run"],
+                        runner_args=["--env", "OWNER_TOKEN", "--env=PEER_TOKEN", "--", "jobs", "list"],
                     ),
                     None,
                 )
@@ -270,7 +270,7 @@ class LifecycleTests(unittest.TestCase):
                 "-f", str(root / ".active-images.json"),
                 "run", "--rm", "--no-deps",
                 "-e", "OWNER_TOKEN", "-e", "PEER_TOKEN",
-                "runner", "jobs", "run",
+                "runner", "jobs", "list",
             ],
             command,
         )

@@ -29,7 +29,7 @@ def _source(path, expected):
         ).stdout.strip()
 
     require(git("rev-parse", "HEAD") == expected
-            and not git("status", "--porcelain", "--untracked-files=all"))
+            and not git(*vardrsec.SOURCE_STATUS_ARGS))
     return git("rev-parse", "HEAD^{tree}")
 
 

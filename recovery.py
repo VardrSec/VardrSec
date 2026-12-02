@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import PurePosixPath
 import re
+import secrets
 import shutil
 import subprocess
 import tarfile
@@ -579,7 +580,27 @@ def available_subnet(requested=None, *, reserved=()):
     return subnet
 
 
-def restore(root, backup_path, destination, project):
+def rehearsal_configuration(port):
+    """Use fresh service credentials even when Compose inherits production shell overrides."""
+    if not re.fullmatch(r"[0-9]{1,5}", str(port)) or not 1 <= int(port) <= 65535:
+        raise ValueError("Invalid rehearsal HTTPS port")
+    env = {key: secrets.token_hex(32) for key in (
+        "POSTGRES_PASSWORD", "POSTGRES_APP_PASSWORD", "BACKEND_JWT_SECRET", "AUTH_SECRET"
+    )}
+    env["HTTPS_PORT"] = str(port)
+    services = {
+        "db": {"POSTGRES_PASSWORD": env["POSTGRES_PASSWORD"]},
+        "api": {
+            "DATABASE_URL": f"postgresql://vardrmap_app:{env['POSTGRES_APP_PASSWORD']}@db/vardrmap?sslmode=disable",
+            "BACKEND_JWT_SECRET": env["BACKEND_JWT_SECRET"],
+        },
+        "web": {"AUTH_SECRET": env["AUTH_SECRET"], "BACKEND_JWT_SECRET": env["BACKEND_JWT_SECRET"]},
+        "runner": {"VARDRMAP_API_KEY": ""},
+    }
+    return env, services
+
+
+def restore(root, backup_path, destination, project, *, rehearsal_port=None):
     backup_path, destination = backup_path.resolve(), destination.resolve()
     metadata = validate(backup_path)
     if not re.fullmatch(r"vardrsec-restore-[a-z0-9][a-z0-9-]{0,40}", project):
@@ -601,11 +622,19 @@ def restore(root, backup_path, destination, project):
             raise ValueError(
                 "Restore project already has resources; refusing to overwrite"
             )
-    destination.mkdir(parents=True, mode=0o700)
     mapless = metadata["schema_version"] == 6
+    rehearsal = rehearsal_port is not None
+    if rehearsal:
+        if mapless:
+            raise ValueError("Full rehearsal configuration requires a Full snapshot")
+        rehearsal_env, service_env = rehearsal_configuration(rehearsal_port)
+    destination.mkdir(parents=True, mode=0o700)
     scripts = snapshot_files(metadata["schema_version"], metadata=metadata)
     for name in scripts:
-        private_write(destination / name, (backup_path / name).read_bytes())
+        if rehearsal and name == ".env":
+            private_write(destination / name, "".join(f"{k}={v}\n" for k, v in rehearsal_env.items()).encode())
+        else:
+            private_write(destination / name, (backup_path / name).read_bytes())
         if name in ("install.sh", "runner.sh"):
             (destination / name).chmod(0o700)
     # This public routing file is bind-mounted into a capability-restricted
@@ -628,6 +657,15 @@ def restore(root, backup_path, destination, project):
             name: {"ipam": {"config": [{"subnet": str(selected)}]}}
             for name, selected in (("database", database_subnet), ("runner", runner_subnet))
         }
+        if rehearsal:
+            for name in ("application", "database", "runner"):
+                active_images["networks"].setdefault(name, {}).update({
+                    "internal": True,
+                    "driver_opts": {"com.docker.network.bridge.gateway_mode_ipv4": "isolated",
+                                    "com.docker.network.bridge.gateway_mode_ipv6": "isolated"},
+                })
+            for name, values in service_env.items():
+                active_images["services"][name]["environment"] = values
     json_write(
         destination / (".active-images.mapless.json" if mapless else ".active-images.json"),
         active_images,
@@ -645,7 +683,9 @@ def restore(root, backup_path, destination, project):
     load_images(backup_path, metadata)
     (destination / "trust").mkdir()
     compose(destination, "--profile", "tools", "create", "--no-build", project=project)
-    for name, (service, mount) in VOLUMES.items():
+    # The rehearsal checks migrations against the restored database. Runner
+    # and Caddy must start with fresh state, including a new private CA.
+    for name, (service, mount) in (() if rehearsal else VOLUMES.items()):
         volume = volume_name(container(destination, service, project), mount)
         with (backup_path / f"{name}.tar.gz").open("rb") as source:
             volume_stream(metadata["images"]["runner"], volume, "restore", source)
@@ -688,6 +728,9 @@ def restore(root, backup_path, destination, project):
             "database_verified": True,
         },
     )
-    print(
-        "Restore verified in a separate installation. Applications remain stopped; review recovered credentials before explicit startup."
-    )
+    if rehearsal:
+        print("Rehearsal database restored and verified with fresh Runner and proxy state.")
+    else:
+        print(
+            "Restore verified in a separate installation. Applications remain stopped; review recovered credentials before explicit startup."
+        )

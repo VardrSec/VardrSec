@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -18,6 +19,7 @@ import uuid
 from installation_mode import MARKER, compose_files, read_mode, read_project, validate_runner_subnet, write_mode
 
 ROOT = Path(__file__).resolve().parent
+SOURCE_STATUS_ARGS = ("status", "--porcelain", "--untracked-files=all", "--ignored")
 
 
 def run(*args, **kwargs):
@@ -62,17 +64,22 @@ def build_images(*, mapless, environment):
             stage_image = "vardrsec-web-build:" + uuid.uuid4().hex
             overlay = {"services": {"web": {"image": stage_image, "build": {"target": "build"}}}}
             print("Checking the pinned frontend before native compilation.", flush=True)
+            check_build_sources(environment)
             compose("-f", "-", "--profile", "tools", "build", "web",
                     input=json.dumps(overlay), text=True, env=environment)
             run("docker", "image", "rm", "--no-prune", stage_image, env=environment)
+        check_build_sources(environment)
         compose("--profile", "tools", "build", *applications, env=environment)
         return verified_db
     # The Full database source build runs a bounded 4 GiB TCG guest. Build it
     # before parallel application/toolchain compilation.
+    check_build_sources(environment)
     if not mapless:
         print("Building the database first. An uncached build runs Debian package tests "
               "in a 4 GiB guest and can take tens of minutes.", flush=True)
         compose("--profile", "tools", "build", "db", env=environment)
+        # The database build can take minutes. Check the component inputs again.
+        check_build_sources(environment)
         if standard_full_compose():
             compose("--profile", "tools", "build", *applications, env=environment)
             return
@@ -142,7 +149,7 @@ def map_source_revision():
         if item["repository"] != "VardrSec/VardrMap" or not re.fullmatch("[0-9a-f]{40}", revision):
             return ""
         head = run("git", "-C", str(source), "rev-parse", "HEAD", capture_output=True, text=True).stdout.strip()
-        dirty = run("git", "-C", str(source), "status", "--porcelain", "--untracked-files=all", "--ignored",
+        dirty = run("git", "-C", str(source), *SOURCE_STATUS_ARGS,
                     capture_output=True, text=True).stdout.strip()
         return revision if head == revision and not dirty else ""
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
@@ -250,9 +257,33 @@ def _require_source_git_binding(path):
 
 
 def sources(*, mapless=False):
+    names = ("runner", "gate") if mapless else ("map", "runner", "gate")
+    _component_sources(names, prepare=True)
+
+
+def check_build_sources(environment):
+    """Validate the managed checkouts used by this build, including named contexts."""
+    model = json.loads(compose("--profile", "tools", "config", "--format", "json",
+                               env=environment, capture_output=True, text=True).stdout)
+    contexts = set()
+    for service in model["services"].values():
+        if "build" in service:
+            build = service["build"]
+            contexts.add(build["context"])
+            contexts.update(build.get("additional_contexts", {}).values())
+    # Compose normalizes local contexts to absolute paths. Keep the lexical
+    # path for cache-link refusal and the resolved one for aliases into a cache.
+    local_paths = {path for context in contexts if (path := Path(context)).is_absolute()}
+    paths = local_paths | {path.resolve() for path in local_paths}
+    names = [name for name in ("map", "runner", "gate")
+             if any(path.is_relative_to(ROOT / ".sources" / name) for path in paths)]
+    if names:
+        _component_sources(names, prepare=False)
+
+
+def _component_sources(names, *, prepare):
     require_command("git")
     manifest = json.loads((ROOT / "versions.json").read_text(encoding="utf-8"))
-    names = ("runner", "gate") if mapless else ("map", "runner", "gate")
     cache = ROOT / ".sources"
     _refuse_source_link(cache)
     # Inspect all selected paths before the first Git call, including .git files
@@ -301,8 +332,7 @@ def sources(*, mapless=False):
                 "git",
                 "-C",
                 str(path),
-                "status",
-                "--porcelain",
+                *SOURCE_STATUS_ARGS,
                 capture_output=True,
                 text=True,
             ).stdout.strip()
@@ -312,6 +342,8 @@ def sources(*, mapless=False):
                 )
             if head.returncode == 0:
                 continue
+            if not prepare:
+                raise ValueError(f"{name} has no checked-out revision; run sources before building")
             # Retry an interrupted initial fetch only when no user files exist.
             if (
                 not (path / ".git").is_dir()
@@ -322,6 +354,8 @@ def sources(*, mapless=False):
                     f"{name} has no checked-out revision but contains files; preserve it and use a fresh source directory"
                 )
         else:
+            if not prepare:
+                raise ValueError(f"{name} source checkout is missing; run sources before building")
             if path.exists() and any(path.iterdir()):
                 raise ValueError(
                     f"{name} source directory is not empty; preserve it and use a fresh source directory"
@@ -411,6 +445,7 @@ def main():
     parser.add_argument("--input-directory", type=Path, help="Runner-only flat host input directory, staged read-only at /inputs")
     parser.add_argument("--output-directory", type=Path, help="Runner-only new private host directory receiving /exports after completion")
     parser.add_argument("--authority-volume", help="Private issuer volume, only for workspace authority-init/authorize; never execution")
+    parser.add_argument("--network-grant", type=Path, help="Ordinary Full queue only: read-only destination grant for one job")
     parser.add_argument("--controlled", action="store_true", help="Runner-only explicit one-job contained local execution")
     parser.add_argument("--runner-subnet", help="Optional unused private IPv4 /24 for the Mapless Runner bridge")
     modes = parser.add_mutually_exclusive_group()
@@ -436,6 +471,8 @@ def main():
         parser.error("--generate-password is only valid with bootstrap")
     if args.recipient is not None and args.action not in ("backup", "seal-backup"):
         parser.error("--recipient is only valid with backup or seal-backup")
+    if args.network_grant and args.action != "runner":
+        parser.error("--network-grant requires runner")
     if args.action != "runner" and (args.input_directory or args.output_directory or args.controlled or args.authority_volume):
         parser.error("Input, output, authority-volume and controlled options require runner")
     selected = read_mode(ROOT)
@@ -594,7 +631,7 @@ def install_mapless(args, parser):
     require_command("git")
     write_mode(ROOT, "mapless")
     sources(mapless=True)
-    compose("--profile", "tools", "build", "runner")
+    build_images(mapless=True, environment=dict(os.environ))
     select_mapless_image(getattr(args, "runner_subnet", None))
     compose("--profile", "tools", "create", "--no-build", "runner")
     print("Mapless installed. Runner is stopped; no Map, database, proxy, job or background worker was started. See docs/mapless.md for authorization, execution and export.")
@@ -665,13 +702,196 @@ def runner_invocation(arguments):
     return flags, rest
 
 
+def stage_network_grant(source, destination):
+    source = source.expanduser()
+    info = source.lstat()
+    if not stat.S_ISREG(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+        raise ValueError("Network grant must be a regular file")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    with os.fdopen(os.open(source, flags), "rb") as stream:
+        if not os.path.samestat(info, os.fstat(stream.fileno())):
+            raise ValueError("Network grant changed during staging")
+        data = stream.read(65537)
+    if len(data) > 65536:
+        raise ValueError("Network grant exceeds 64 KiB")
+    # The image's packet-policy parser validates all fields before queue access.
+    destination.write_bytes(data)
+    destination.chmod(0o444)
+
+
+def _queue_docker():
+    """Use one local Linux daemon throughout address discovery and launch."""
+    endpoint = os.environ.get("DOCKER_HOST")
+    context = os.environ.get("DOCKER_CONTEXT")
+    if context or not endpoint:
+        context = context or run("docker", "context", "show", text=True, capture_output=True, timeout=15).stdout.strip()
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", context):
+            raise ValueError("Cannot identify the Docker context for queued jobs")
+        endpoint = run("docker", "context", "inspect", context, "--format", "{{.Endpoints.docker.Host}}",
+                       text=True, capture_output=True, timeout=15).stdout.strip()
+        docker = ("docker", "--context", context)
+    else:
+        docker = ("docker", "--host", endpoint)
+    if not endpoint.startswith(("unix:///", "npipe:////./pipe/")) or run(
+        *docker, "info", "--format", "{{.OSType}}", text=True, capture_output=True, timeout=15
+    ).stdout.strip() != "linux":
+        raise ValueError("Queued job network enforcement requires a local Linux Docker Engine")
+    return docker
+
+
+def _host_addresses():
+    if os.name == "nt":
+        shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        output = run(str(shell), "-NoProfile", "-NonInteractive", "-Command",
+                     "Get-NetIPAddress -ErrorAction Stop | Select-Object -ExpandProperty IPAddress",
+                     text=True, capture_output=True, timeout=20).stdout
+        entries = output.splitlines()
+    elif sys.platform == "linux":
+        output = run("ip", "-j", "address", "show", text=True, capture_output=True, timeout=20).stdout
+        entries = [address["local"] for interface in json.loads(output) for address in interface["addr_info"]
+                   if address["family"] in ("inet", "inet6")]
+    else:
+        raise ValueError("Host address discovery for queued jobs supports Windows and Linux")
+    if not entries or len(entries) > 2048:
+        raise ValueError("Cannot establish the host addresses for queued jobs")
+    addresses = {ipaddress.ip_address(value.strip().split("%", 1)[0]) for value in entries}
+    if not any(not address.is_loopback and not address.is_unspecified for address in addresses):
+        raise ValueError("Cannot establish a host interface address for queued jobs")
+    return {str(ipaddress.ip_network(address)) for address in addresses}
+
+
+def _queue_infrastructure(docker, model):
+    """Protect local interfaces, bridge gateways, and the installation's control plane."""
+    networks = model["networks"]
+    if set(networks) != {"application", "database", "runner"}:
+        raise ValueError("Queued jobs require the selected Full network layout")
+    expected = {definition["name"] for definition in networks.values()}
+    if expected != {model["name"] + "_" + name for name in networks}:
+        raise ValueError("Queued jobs require project-owned Full bridges")
+    ids = run(*docker, "network", "ls", "--filter", "driver=bridge", "--no-trunc", "--format", "{{.ID}}",
+              text=True, capture_output=True, timeout=20).stdout.split()
+    if not ids or len(ids) > 512 or not all(re.fullmatch(r"[0-9a-f]{64}", value) for value in ids):
+        raise ValueError("Cannot establish the Docker bridge inventory for queued jobs")
+    protected = _host_addresses()
+    observed = set()
+    template = '{{.Name}} {{with index .Labels "com.docker.compose.project"}}{{.}}{{else}}-{{end}} {{json .IPAM.Config}}'
+    # Keep each Docker command below Windows command-line limits.
+    for index in range(0, len(ids), 64):
+        batch = ids[index:index + 64]
+        rows = run(*docker, "network", "inspect", "--format", template, *batch,
+                   text=True, capture_output=True, timeout=20).stdout.splitlines()
+        if len(rows) != len(batch):
+            raise ValueError("Incomplete Docker bridge inventory for queued jobs")
+        for row in rows:
+            name, project, config = row.split(" ", 2)
+            entries = json.loads(config) or []
+            if name in expected:
+                if project != model["name"] or not entries:
+                    raise ValueError("Cannot verify the installed platform bridge subnets")
+                observed.add(name)
+            for entry in entries:
+                if gateway := entry.get("Gateway"):
+                    protected.add(str(ipaddress.ip_network(ipaddress.ip_address(gateway))))
+                if name in expected:
+                    protected.add(str(ipaddress.ip_network(entry["Subnet"])))
+    if observed != expected or len(protected) > 2048:
+        raise ValueError("Incomplete protected address inventory for queued jobs")
+    return ",".join(sorted(protected))
+
+
+def guarded_queue_run(private, retention, mounts, command, environment_names, *, export_volume=None):
+    """Start only the fixed firewall bootstrap using the selected local Runner image."""
+    if read_mode(ROOT) != "full" or command[:2] != ["jobs", "run"]:
+        raise ValueError("The queue network bootstrap is restricted to Full jobs run")
+    job_options = {
+        "VARDRRUNNER_ALLOW_PRIVATE_TARGETS", "VARDRRUNNER_DENY_TARGETS", "VARDRRUNNER_ALLOW_DENIED_TARGETS",
+        "VARDRRUNNER_MAX_TARGETS", "VARDRRUNNER_MAX_ARTIFACT_MB", "VARDRRUNNER_MAX_CONCURRENT_JOBS",
+        "VARDRRUNNER_MIN_FREE_DISK_MB", "VARDRRUNNER_TOOL_TIMEOUT",
+    }
+    if any((name.upper().startswith(("VARDRRUNNER_", "PYTHON", "LD_")) and name not in job_options) or name.upper() in {
+        "VARDRMAP_URL", "VARDRMAP_API_KEY", "REQUESTS_CA_BUNDLE", "VARDR_QUEUE_INPUT_JSON", "PATH", "HOME"
+    } for name in environment_names):
+        raise ValueError("Queued job --env cannot override the runtime, network policy or management endpoint")
+    docker = _queue_docker()
+    model = json.loads(compose("--profile", "tools", "config", "--format", "json",
+                               text=True, capture_output=True, timeout=30).stdout)
+    service = model["services"]["runner"]
+    project = model["name"]
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,62}", project):
+        raise ValueError("Invalid Full installation project for queued jobs")
+    image = run(*docker, "image", "inspect", service["image"], "--format", "{{.Id}}",
+                text=True, capture_output=True, timeout=20).stdout.strip()
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", image):
+        raise ValueError("Cannot identify the local Runner image for queued jobs")
+    state = model["volumes"]["runner-state"]
+    if state != {"name": project + "_runner-state"}:
+        raise ValueError("Queued jobs require the installed Runner state volume")
+    process_env = {key: value for key, value in os.environ.items() if not key.upper().startswith("COMPOSE_")}
+    # Keep the real project/service labels for maintenance inventory. The
+    # single-service model must never treat the installed core as removable.
+    process_env.update(COMPOSE_REMOVE_ORPHANS="0", COMPOSE_IGNORE_ORPHANS="1")
+    for key in ("VARDRMAP_URL", "VARDRMAP_API_KEY", "REQUESTS_CA_BUNDLE"):
+        process_env[key] = service["environment"][key]
+    process_env["VARDRRUNNER_INFRA_NETWORKS"] = _queue_infrastructure(docker, model)
+    ranges = os.environ.get("VARDRRUNNER_PROTECTED_NETWORKS", "")
+    if len(ranges) > 16384:
+        raise ValueError("Too many operator-protected network ranges")
+    process_env["VARDRRUNNER_PROTECTED_NETWORKS"] = ",".join(
+        str(ipaddress.ip_network(item.strip())) for item in ranges.split(",") if item.strip()
+    )
+    values = {key: os.environ[key] for key in environment_names if key in os.environ}
+    envelope = json.dumps(values, separators=(",", ":"))
+    if len(envelope.encode()) > 65536:
+        raise ValueError("Queued job environment exceeds the staging limit")
+    # The bootstrap pops this inert envelope after dropping privilege. Tools
+    # receive only their existing allowlisted environment and no mounted copy.
+    process_env["VARDR_QUEUE_INPUT_JSON"] = envelope
+    spec = {
+        "services": {"runner": {
+            "image": image, "user": "0:0", "working_dir": "/",
+            "entrypoint": ["/usr/local/bin/python", "-I", "-B", "-m", "vardrrunner.egress_bootstrap"],
+            "cap_drop": ["ALL"], "cap_add": ["NET_ADMIN", "SETUID", "SETGID", "SETPCAP"],
+            "security_opt": ["no-new-privileges:true"],
+            "environment": ["VARDRMAP_URL", "VARDRMAP_API_KEY", "REQUESTS_CA_BUNDLE",
+                            "VARDRRUNNER_INFRA_NETWORKS", "VARDRRUNNER_PROTECTED_NETWORKS", "VARDR_QUEUE_INPUT_JSON"],
+            "networks": ["runner"],
+            "volumes": [
+                {"type": "volume", "source": "runner-state", "target": "/home/runner/.vardrmap"},
+                {"type": "bind", "source": str(ROOT / "trust"), "target": "/trust", "read_only": True},
+            ],
+        }},
+        "networks": {"runner": {"external": True, "name": model["networks"]["runner"]["name"]}},
+        "volumes": {"runner-state": state},
+    }
+    selection = Path(private) / "queue.json"
+    selection.write_text(json.dumps(spec), encoding="utf-8")
+    empty_env = Path(private) / "compose.env"
+    empty_env.touch(exist_ok=False)
+    if export_volume:
+        run(*docker, "volume", "create", export_volume, capture_output=True)
+    try:
+        return run(*docker, "compose", "--env-file", str(empty_env), "-f", str(selection), "-p", project, "run", *retention,
+                   "--no-deps", "--pull", "never", *mounts, "runner", *command, env=process_env, check=False)
+    except BaseException:
+        if export_volume:
+            print(f"Queue launch interrupted. Export volume {export_volume} retained for inspection.", file=sys.stderr)
+        raise
+
+
 def invoke_runner(args):
     """Transfer selected files without exposing a host home or private issuer to tools."""
     flags, command = runner_invocation(args.runner_args)
     controlled = getattr(args, "controlled", False)
+    queue = command[:2] == ["jobs", "run"] and read_mode(ROOT) == "full"
+    environment_names = flags[1::2] if queue else []
+    if queue:
+        flags = []
     inputs = getattr(args, "input_directory", None)
     output = getattr(args, "output_directory", None)
     authority = getattr(args, "authority_volume", None)
+    grant = getattr(args, "network_grant", None)
+    if grant and (controlled or command[:2] != ["jobs", "run"] or read_mode(ROOT) != "full"):
+        raise ValueError("--network-grant requires an ordinary Full queue invocation")
     if controlled and (not inputs or command or authority):
         raise ValueError("Controlled execution requires a public --input-directory, no authority volume, and an empty command after --")
     if authority:
@@ -684,6 +904,10 @@ def invoke_runner(args):
         if os.path.lexists(output) or not output.parent.is_dir():
             raise ValueError("Export destination must be new with an existing parent; execution was not started")
     with tempfile.TemporaryDirectory(prefix="vardrsec-input-") as private:
+        if grant:
+            staged_grant = Path(private) / "network-grant.json"
+            stage_network_grant(grant, staged_grant)
+            flags += ["--volume", f"{staged_grant}:/run/vardr-egress/grant.json:ro"]
         if inputs is not None:
             inputs = inputs.expanduser().resolve(strict=True)
             if not inputs.is_dir():
@@ -711,13 +935,17 @@ def invoke_runner(args):
         name = "vardrsec-invocation-" + uuid.uuid4().hex if output else None
         export_volume = "vardrsec-export-" + uuid.uuid4().hex if output else None
         if export_volume:
-            run("docker", "volume", "create", export_volume, capture_output=True)
+            if not queue:
+                run("docker", "volume", "create", export_volume, capture_output=True)
             flags += ["--volume", f"{export_volume}:/exports"]
         retention = ["--name", name] if name else ["--rm"]
-        result = compose(
-            "run", *retention, "--no-deps", *flags, "runner", *(["--local"] if controlled else command),
-            **({"controlled": True} if controlled else {}), check=False,
-        )
+        if queue:
+            result = guarded_queue_run(private, retention, flags, command, environment_names, export_volume=export_volume)
+        else:
+            result = compose(
+                "run", *retention, "--no-deps", *flags, "runner", *(["--local"] if controlled else command),
+                **({"controlled": True} if controlled else {}), check=False,
+            )
         if result.returncode:
             if name:
                 print(f"Invocation stopped with retained container {name} and export volume {export_volume}; inspect audit evidence before recovery. No automatic replay.", file=sys.stderr)
@@ -968,6 +1196,8 @@ def dispatch(args, parser):
             print("Mapless Runner prepared and stopped. Invoke runner explicitly; no background execution was started.")
             return
         frozen = os.path.lexists(ROOT / ".active-images.json")
+        if not frozen:
+            check_build_sources(os.environ.copy())
         image_flags = ("--no-build", "--pull", "never") if frozen else ()
         compose("up", "-d", *image_flags, "--wait", "--wait-timeout", "180", "db", "api", "web", "proxy")
         print(
