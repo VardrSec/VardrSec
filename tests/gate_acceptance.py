@@ -110,7 +110,9 @@ def no_contact_queue(request, env, *, blocked_job=None):
 
     # Preserve the blocked case's credential preflight. Its tool must not
     # contact a target, even if application-level target validation regresses.
-    args = [sys.executable, str(ROOT / "vardrsec.py"), "runner"]
+    args = [
+        sys.executable, str(ROOT / "vardrsec.py"), "runner", "--env", "VARDRRUNNER_ALLOW_PRIVATE_TARGETS",
+    ]
     if blocked_job is not None:
         for name in ("FIXTURE_OWNER_TOKEN", "FIXTURE_PEER_TOKEN", "FIXTURE_READER_TOKEN"):
             args.extend(("--env", name))
@@ -369,6 +371,8 @@ def run_gate_workflow(compose, request, key, password):
                 time.sleep(0.2)
         scenario = "initial-empty-queue"
         verify_empty_queue()
+        assert request(base + "/jobs")["jobs"] == []
+        assert request(base + "/evidence")["total"] == 0
         assert observations() == []
         browser = subprocess.Popen(
             [

@@ -34,9 +34,11 @@ class NoContactAcceptanceTests(unittest.TestCase):
                 self.assertEqual(args[:3], [sys.executable, str(gate_acceptance.ROOT / "vardrsec.py"), "runner"])
                 flags, command = vardrsec.runner_invocation(args[3:])
                 self.assertEqual(command, ["jobs", "run"] + (["--yes"] if expected else []))
-                self.assertEqual(flags, [] if expected is None else [
-                    "-e", "FIXTURE_OWNER_TOKEN", "-e", "FIXTURE_PEER_TOKEN", "-e", "FIXTURE_READER_TOKEN",
-                ])
+                expected_flags = ["-e", "VARDRRUNNER_ALLOW_PRIVATE_TARGETS"]
+                if expected is not None:
+                    expected_flags.extend(("-e", "FIXTURE_OWNER_TOKEN", "-e", "FIXTURE_PEER_TOKEN",
+                                           "-e", "FIXTURE_READER_TOKEN"))
+                self.assertEqual(flags, expected_flags)
                 env = launch.call_args.kwargs["env"]
                 self.assertEqual(env["COMPOSE_PROJECT_NAME"], gate_acceptance.PROJECT)
                 self.assertEqual(env["VARDRRUNNER_PROTECTED_NETWORKS"], "0.0.0.0/0,::/0")
