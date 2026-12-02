@@ -13,7 +13,7 @@
     },
     "runner": {
       "repository": "VardrSec/VardrRunner",
-      "commit": "1c5988e40cf4a8f7d39ad6080316ac67814f2e02",
+      "commit": "911b3d452efd1efc788ebbbfdb84ff5859e69696",
       "review": "https://github.com/VardrSec/VardrRunner/pull/146",
       "readiness_contract": 1
     },
