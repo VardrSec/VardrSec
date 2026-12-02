@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import secrets
 import subprocess
+import sys
 import threading
 import time
 
@@ -99,6 +100,32 @@ def observations():
         text=True,
     )
     return json.loads(result.stdout)["requests"]
+
+
+def no_contact_queue(request, env, *, blocked_job=None):
+    """Exercise the installed launcher only on the empty or denied fixture queue."""
+    pending = [job["id"] for job in request("/jobs/pending")["jobs"]]
+    if pending != ([] if blocked_job is None else [blocked_job]):
+        raise AssertionError("Unexpected pending jobs in the disposable Full queue")
+
+    # Preserve the blocked case's credential preflight. Its tool must not
+    # contact a target, even if application-level target validation regresses.
+    args = [sys.executable, str(ROOT / "vardrsec.py"), "runner"]
+    if blocked_job is not None:
+        for name in ("FIXTURE_OWNER_TOKEN", "FIXTURE_PEER_TOKEN", "FIXTURE_READER_TOKEN"):
+            args.extend(("--env", name))
+    args.extend(("--", "jobs", "run"))
+    if blocked_job is not None:
+        args.append("--yes")
+    environment = {
+        **env, "COMPOSE_PROJECT_NAME": PROJECT, "VARDRRUNNER_ALLOW_PRIVATE_TARGETS": "0",
+        "VARDRRUNNER_PROTECTED_NETWORKS": "0.0.0.0/0,::/0",
+    }
+    return subprocess.run(
+        args, cwd=ROOT, env=environment,
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
+        timeout=120, check=False,
+    )
 
 
 def verify_records(request, base, job_id, case_id, scenario, delivery=None):
@@ -201,8 +228,6 @@ def verify_authorization_surface(request, base):
 
 
 def run_gate_workflow(compose, request, key, password):
-    import sys
-
     sys.path.insert(0, str(ROOT))
     import recovery
 
@@ -280,13 +305,21 @@ def run_gate_workflow(compose, request, key, password):
             timeout=120,
             check=False,
         )
+        record_runner(result, command[0])
+
+    def record_runner(result, label):
         no_secrets(result.stdout + result.stderr)
-        (artifacts / f"runner-{scenario}-{command[0]}.log").write_text(
+        (artifacts / f"runner-{scenario}-{label}.log").write_text(
             result.stdout + result.stderr, encoding="utf-8"
         )
         assert result.returncode == 0, (
             "Runner invocation failed; inspect sanitized fixture logs"
         )
+
+    def verify_empty_queue():
+        empty = no_contact_queue(request, env)
+        record_runner(empty, "jobs")
+        assert "No pending jobs." in empty.stdout
 
     artifacts = ARTIFACTS / ("run-" + secrets.token_hex(6))
     artifacts.mkdir(parents=True)
@@ -334,6 +367,9 @@ def run_gate_workflow(compose, request, key, password):
                 if attempt == 29:
                     raise RuntimeError("Disposable target did not start") from None
                 time.sleep(0.2)
+        scenario = "initial-empty-queue"
+        verify_empty_queue()
+        assert observations() == []
         browser = subprocess.Popen(
             [
                 "docker",
@@ -459,7 +495,10 @@ def run_gate_workflow(compose, request, key, password):
             assert job["status"] == "pending" and not job["assessment"]
             assert request(base + f"/evidence?job_id={jid}")["total"] == 0
             assert observations() == mark
-            runner("jobs", "run", "--yes", allow=scenario != "blocked")
+            if scenario == "blocked":
+                record_runner(no_contact_queue(request, env, blocked_job=jid), "jobs")
+            else:
+                runner("jobs", "run", "--yes", allow=True)
             records, raw = verify_records(
                 request, base, jid, event["case"], scenario, receipt.get("delivery")
             )
@@ -522,7 +561,7 @@ def run_gate_workflow(compose, request, key, password):
         )
         mark = observations()
         scenario = "empty-queue"
-        runner("jobs", "run", "--yes", allow=True)
+        verify_empty_queue()
         assert observations() == mark
         for record in receipt["jobs"]:
             retained, _ = verify_records(

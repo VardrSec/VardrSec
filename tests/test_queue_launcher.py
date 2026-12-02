@@ -6,10 +6,41 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import vardrsec
+import gate_acceptance
+
+
+class NoContactAcceptanceTests(unittest.TestCase):
+    def test_unexpected_pending_job_stops_before_launch(self):
+        request = Mock(return_value={"jobs": [{"id": "unexpected"}]})
+        with patch.object(gate_acceptance.subprocess, "run") as launch:
+            for expected in (None, "blocked"):
+                with self.subTest(expected=expected), self.assertRaisesRegex(AssertionError, "pending jobs"):
+                    gate_acceptance.no_contact_queue(request, {}, blocked_job=expected)
+            launch.assert_not_called()
+
+    def test_no_contact_cases_use_installed_launcher_with_all_target_addresses_denied(self):
+        for expected in (None, "blocked"):
+            jobs = [] if expected is None else [{"id": expected}]
+            request = Mock(return_value={"jobs": jobs})
+            with self.subTest(expected=expected), patch.object(gate_acceptance.subprocess, "run") as launch:
+                gate_acceptance.no_contact_queue(request, {"VARDRRUNNER_ALLOW_PRIVATE_TARGETS": "1"},
+                                                blocked_job=expected)
+                request.assert_called_once_with("/jobs/pending")
+                args, = launch.call_args.args
+                self.assertEqual(args[:3], [sys.executable, str(gate_acceptance.ROOT / "vardrsec.py"), "runner"])
+                flags, command = vardrsec.runner_invocation(args[3:])
+                self.assertEqual(command, ["jobs", "run"] + (["--yes"] if expected else []))
+                self.assertEqual(flags, [] if expected is None else [
+                    "-e", "FIXTURE_OWNER_TOKEN", "-e", "FIXTURE_PEER_TOKEN", "-e", "FIXTURE_READER_TOKEN",
+                ])
+                env = launch.call_args.kwargs["env"]
+                self.assertEqual(env["COMPOSE_PROJECT_NAME"], gate_acceptance.PROJECT)
+                self.assertEqual(env["VARDRRUNNER_PROTECTED_NETWORKS"], "0.0.0.0/0,::/0")
+                self.assertEqual(env["VARDRRUNNER_ALLOW_PRIVATE_TARGETS"], "0")
 
 
 class QueueLauncherTests(unittest.TestCase):
