@@ -7,7 +7,7 @@
   "components": {
     "map": {
       "repository": "VardrSec/VardrMap",
-      "commit": "462e4ef8316dac4a1bf9913976bdc71b3d996475",
+      "commit": "4e0b6281626a02d76426d224571bbf9edd7e9fe1",
       "review": "https://github.com/VardrSec/VardrMap/pull/189",
       "readiness_contract": 1
     },
