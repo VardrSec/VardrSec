@@ -19,7 +19,7 @@
     },
     "gate": {
       "repository": "VardrSec/VardrGate",
-      "commit": "9f736a062df41fedbe2d896a602cadc14aa54024",
+      "commit": "d23b4dffdb6932c03194ff860f8e982a7997d401",
       "review": "https://github.com/VardrSec/VardrGate/pull/49"
     }
   },
