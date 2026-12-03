@@ -254,6 +254,137 @@ class RecoveryTests(unittest.TestCase):
                 ):
                     recovery.safe_archive(path)
 
+    def test_state_restore_rejects_unsafe_archive_before_docker_copy(self):
+        for name, kind in (("../outside", tarfile.REGTYPE),
+                           ("/absolute", tarfile.REGTYPE),
+                           ("link", tarfile.SYMTYPE),
+                           ("hardlink", tarfile.LNKTYPE)):
+            source = io.BytesIO()
+            with tarfile.open(fileobj=source, mode="w:gz") as archive:
+                member = tarfile.TarInfo(name)
+                member.type = kind
+                member.linkname = "../../outside"
+                archive.addfile(member)
+            source.seek(0)
+            with self.subTest(name=name), patch.object(recovery, "_inert_volume") as helper:
+                with self.assertRaisesRegex(ValueError, "unsafe path"):
+                    recovery.volume_stream("synthetic", "restore", source)
+                helper.assert_not_called()
+        source = io.BytesIO()
+        with tarfile.open(fileobj=source, mode="w:gz") as archive:
+            for _ in range(2):
+                archive.addfile(tarfile.TarInfo("same"))
+        source.seek(0)
+        with patch.object(recovery, "_inert_volume") as helper:
+            with self.assertRaisesRegex(ValueError, "duplicate path"):
+                recovery.volume_stream("synthetic", "restore", source)
+            helper.assert_not_called()
+
+    def test_restore_reaps_docker_copy_after_broken_pipe(self):
+        source = io.BytesIO()
+        with tarfile.open(fileobj=source, mode="w:gz") as archive:
+            root = tarfile.TarInfo(".")
+            root.type = tarfile.DIRTYPE
+            archive.addfile(root)
+        source.seek(0)
+
+        class BrokenPipe(io.BytesIO):
+            def close(self):
+                raise BrokenPipeError("synthetic closed pipe")
+
+        process = MagicMock()
+        process.stdin = BrokenPipe()
+        process.poll.return_value = None
+        with patch.object(recovery.subprocess, "Popen", return_value=process):
+            with self.assertRaisesRegex(BrokenPipeError, "synthetic closed pipe"):
+                recovery._docker_copy_to("b" * 64, source)
+        process.kill.assert_called_once_with()
+        process.wait.assert_called_once_with()
+
+    def test_inert_helper_never_starts_and_cleans_up_on_success_or_failure(self):
+        calls = []
+
+        def command(*args, **kwargs):
+            calls.append(args)
+            if args[1:3] == ("volume", "inspect"):
+                return subprocess.CompletedProcess(args, 0, stdout='[{"Name":"synthetic"}]')
+            if args[1] == "import":
+                self.assertEqual(args, ("docker", "import", "-"))
+                with tarfile.open(fileobj=io.BytesIO(kwargs["input"])) as archive:
+                    self.assertEqual(archive.getnames(), [".vardrsec-inert"])
+                    self.assertEqual(archive.extractfile(".vardrsec-inert").read(), b"c" * 32)
+                return subprocess.CompletedProcess(args, 0, stdout=b"sha256:" + b"a" * 64 + b"\n")
+            if args[1] == "create":
+                self.assertIn("volume-nocopy", args[args.index("--mount") + 1])
+                return subprocess.CompletedProcess(args, 0, stdout="b" * 64 + "\n")
+            return subprocess.CompletedProcess(args, 0)
+
+        with patch.object(recovery, "command", side_effect=command), \
+             patch.object(recovery.secrets, "token_hex", return_value="c" * 32):
+            with recovery._inert_volume("synthetic", readonly=True):
+                pass
+            with self.assertRaisesRegex(ValueError, "synthetic failure"):
+                with recovery._inert_volume("synthetic", readonly=False):
+                    raise ValueError("synthetic failure")
+            with self.assertRaises(KeyboardInterrupt):
+                with recovery._inert_volume("synthetic", readonly=False):
+                    raise KeyboardInterrupt()
+        self.assertEqual([args[1] for args in calls],
+                         ["volume", "import", "create", "rm", "image"] * 3)
+        self.assertFalse(any(args[1] in ("run", "start", "exec") for args in calls))
+        self.assertTrue(all(args[2] == "b" * 64
+                            for args in calls if args[1] == "rm"))
+        self.assertTrue(all(args[3] == "sha256:" + "a" * 64
+                            for args in calls if args[1:3] == ("image", "rm")))
+
+    def test_inert_helper_leaves_colliding_container_untouched(self):
+        calls = []
+
+        def command(*args, **_kwargs):
+            calls.append(args)
+            if args[1:3] == ("volume", "inspect"):
+                return subprocess.CompletedProcess(args, 0, stdout='[{"Name":"synthetic"}]')
+            if args[1] == "import":
+                self.assertEqual(args, ("docker", "import", "-"))
+                return subprocess.CompletedProcess(args, 0, stdout=b"sha256:" + b"a" * 64)
+            if args[1] == "create":
+                raise subprocess.CalledProcessError(125, args, stderr="name already in use")
+            return subprocess.CompletedProcess(args, 0)
+
+        with patch.object(recovery, "command", side_effect=command), \
+             patch.object(recovery.secrets, "token_hex", return_value="c" * 32):
+            with self.assertRaises(subprocess.CalledProcessError):
+                with recovery._inert_volume("synthetic", readonly=True):
+                    pass
+        self.assertEqual([args[1] for args in calls], ["volume", "import", "create", "image"])
+        self.assertEqual(calls[-1], ("docker", "image", "rm", "sha256:" + "a" * 64))
+        self.assertFalse(any(args[1] == "rm" for args in calls))
+
+        calls.clear()
+        def import_failure(*args, **kwargs):
+            if args[1] == "import":
+                calls.append(args)
+                raise subprocess.CalledProcessError(1, args)
+            return command(*args, **kwargs)
+        with patch.object(recovery, "command", side_effect=import_failure):
+            with self.assertRaises(subprocess.CalledProcessError):
+                with recovery._inert_volume("synthetic", readonly=True):
+                    pass
+        self.assertEqual([args[1] for args in calls], ["volume", "import"])
+
+    def test_inert_helper_requires_the_exact_existing_volume(self):
+        with patch.object(recovery, "command") as docker:
+            with self.assertRaisesRegex(ValueError, "Invalid Docker volume name"):
+                with recovery._inert_volume("../other", readonly=True):
+                    pass
+            docker.assert_not_called()
+            docker.return_value = subprocess.CompletedProcess(
+                [], 0, stdout='[{"Name":"other"}]')
+            with self.assertRaisesRegex(ValueError, "existing state volume"):
+                with recovery._inert_volume("synthetic", readonly=True):
+                    pass
+            self.assertEqual(docker.call_count, 1)
+
     def test_mapless_backup_restore_uses_only_runner_state_and_stays_stopped(self):
         import installation_mode
         with tempfile.TemporaryDirectory() as directory:
@@ -271,7 +402,7 @@ class RecoveryTests(unittest.TestCase):
             process.stdout, process.stdin = io.BytesIO(b"saved-image"), io.BytesIO()
             process.wait.return_value = 0
 
-            def stream(_image, _volume, action, output):
+            def stream(_volume, action, output):
                 if action == "backup":
                     with tarfile.open(fileobj=output, mode="w:gz") as archive:
                         item = tarfile.TarInfo("records-and-private-config")
@@ -293,7 +424,7 @@ class RecoveryTests(unittest.TestCase):
                 self.assertEqual(set(metadata["images"]), {"runner"})
                 recovery.restore(source, bundle, restored, "vardrsec-restore-mapless")
                 database.assert_not_called()
-                self.assertEqual([call.args[2] for call in volumes.call_args_list], ["backup", "restore"])
+                self.assertEqual([call.args[1] for call in volumes.call_args_list], ["backup", "restore"])
                 self.assertTrue(all(not {"db", "api", "web", "proxy", "up", "run"}.intersection(call.args[1:]) for call in compose.call_args_list))
             self.assertFalse(any((bundle / name).exists() for name in (".env", "database.dump", "Caddyfile")))
             self.assertEqual(installation_mode.read_mode(restored), "mapless")

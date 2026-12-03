@@ -190,13 +190,12 @@ def verify_mapless(root, project, snapshot):
     if snapshot is None or snapshot.get("mode") != "mapless":
         raise ValueError("Mapless verification requires the original verified state snapshot")
     expected = snapshot["volumes"]["runner-state"]
-    original_image = snapshot["images"]["runner"]
 
     def unchanged():
         no_runner(project)
         info = recovery.container(root, "runner", project)
         volume = recovery.volume_name(info, recovery.VOLUMES["runner-state"][1])
-        if recovery.volume_fingerprint(original_image, volume) != expected:
+        if recovery.volume_fingerprint(volume) != expected:
             raise ValueError("Mapless Runner state changed; storage migrations require a separate reviewed procedure")
         return volume
 
@@ -332,7 +331,7 @@ def assert_quiesced(root, metadata, project):
         if info["Image"] != metadata["images"]["runner"]:
             raise ValueError("Mapless source image changed after backup")
         volume = recovery.volume_name(info, recovery.VOLUMES["runner-state"][1])
-        if recovery.volume_fingerprint(metadata["images"]["runner"], volume) != metadata["volumes"]["runner-state"]:
+        if recovery.volume_fingerprint(volume) != metadata["volumes"]["runner-state"]:
             raise ValueError("Mapless source state changed after backup")
         for name in recovery.snapshot_files(metadata["schema_version"], metadata=metadata):
             if recovery.digest(root / name) != metadata["files"][name]:
@@ -359,7 +358,7 @@ def assert_quiesced(root, metadata, project):
     for name, (service, mount) in recovery.VOLUMES.items():
         volume = recovery.volume_name(recovery.container(root, service), mount)
         if (
-            recovery.volume_fingerprint(metadata["images"]["runner"], volume)
+            recovery.volume_fingerprint(volume)
             != metadata["volumes"][name]
         ):
             raise ValueError("State changed after backup")

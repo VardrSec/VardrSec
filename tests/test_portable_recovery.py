@@ -31,7 +31,7 @@ class PortableRecoveryTests(unittest.TestCase):
                 return {'Image': 'sha256:' + 'a' * 64,
                         'Config': {'Env': [name + '=synthetic' for name in
                                           recovery.PERSISTED_ENV.get(service, ())]}}
-            def archive(_image, _volume, _operation, output):
+            def archive(_volume, _operation, output):
                 with tarfile.open(fileobj=output, mode='w:gz') as tar:
                     item = tarfile.TarInfo('synthetic')
                     item.size = 4
