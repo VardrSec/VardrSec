@@ -469,7 +469,7 @@ python3 vardrsec.py runner --env OWNER_TOKEN --env PEER_TOKEN -- jobs run --expi
    After Runner checks the grants, review the targets and answer the separate
    terminal execution prompt. Managed jobs require their own signed approval.
    See Runner's pinned
-   [expiring-grant instructions](https://github.com/VardrSec/VardrRunner/blob/f3a2b167e2dfa6201737d54e1afc3fbe665e1c6c/docs/cli.md#expiring-gate-reference-grants).
+   [expiring-grant instructions](https://github.com/VardrSec/VardrRunner/blob/9bb4594bab55014214f9a19b22663098dc4cccad/docs/cli.md#expiring-gate-reference-grants).
 
    `--env NAME` passes one variable from your shell by name; its value never appears
    on a command line. An authorized private Gate target also needs
