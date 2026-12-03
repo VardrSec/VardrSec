@@ -439,7 +439,9 @@ jobs:
         env:
           COMPOSE_PROJECT_NAME: vardrsec-compose-review
         run: |
-          export VARDRSEC_TEST_REHEARSAL_IMAGE="$(python -c 'from pathlib import Path; import updater; print(updater.image_set(Path.cwd())[1]["runner"])')"
+          VARDRSEC_TEST_REHEARSAL_IMAGE="$(python -c 'from pathlib import Path; import updater; print(updater.image_set(Path.cwd())[1]["runner"])')"
+          test -n "$VARDRSEC_TEST_REHEARSAL_IMAGE"
+          export VARDRSEC_TEST_REHEARSAL_IMAGE
           python -m unittest discover -s tests -p test_rehearsal.py -v
       - name: Exercise explicit controlled updates
         env:
