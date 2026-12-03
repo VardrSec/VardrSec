@@ -469,14 +469,30 @@ python3 vardrsec.py runner --env OWNER_TOKEN --env PEER_TOKEN -- jobs run --expi
    After Runner checks the grants, review the targets and answer the separate
    terminal execution prompt. Managed jobs require their own signed approval.
    See Runner's pinned
-   [expiring-grant instructions](https://github.com/VardrSec/VardrRunner/blob/00812c13b4b2986b594fc91712abe7cc96eafea7/docs/cli.md#expiring-gate-reference-grants).
+   [expiring-grant instructions](https://github.com/VardrSec/VardrRunner/blob/f3a2b167e2dfa6201737d54e1afc3fbe665e1c6c/docs/cli.md#expiring-gate-reference-grants).
 
    `--env NAME` passes one variable from your shell by name; its value never appears
    on a command line. An authorized private Gate target also needs
    `VARDRRUNNER_ALLOW_PRIVATE_TARGETS=1` passed the same way
-   (`--env VARDRRUNNER_ALLOW_PRIVATE_TARGETS`), which is a deliberate opt-in. The
-   queue firewall still blocks host, metadata and installation control-plane addresses.
-   See [networking](networking.md) for deployment-specific reachability.
+   (`--env VARDRRUNNER_ALLOW_PRIVATE_TARGETS`). Before running that queued job,
+   provide an operator-authored JSON `--network-grant` with its exact job ID and
+   each destination IP address, TCP/UDP protocol and port. For example:
+
+   ```json
+   {"job_id":"reviewed-job-id","destinations":[{"address":"10.20.30.40","protocol":"tcp","port":443}]}
+   ```
+
+   ```bash
+   python3 vardrsec.py runner --network-grant /private/network-grant.json \
+     --env VARDRUNNER_ALLOW_PRIVATE_TARGETS --env OWNER_TOKEN --env PEER_TOKEN \
+     -- jobs run --expiring-grants
+   ```
+
+   Resolve every authorized DNS answer into an exact grant entry before launch;
+   include a private DNS resolver if the job needs one. The grant does not
+   authorize a hostname or subnet. Host, metadata and installation
+   control-plane addresses remain blocked. See [networking](networking.md) for
+   deployment-specific reachability.
 
    `python3 vardrsec.py runner -- <command>` runs any Runner command once in the
    installed Runner image, the one recorded after a controlled update or restore.
