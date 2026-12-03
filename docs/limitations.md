@@ -45,6 +45,13 @@ and a `destinations` array. Each entry contains a literal IP `address`, a
 named pending job for that invocation. An invalid grant stops the invocation
 before the queue is read.
 
+For a target on a separate local internal Docker bridge, pair the grant with
+`--target-network NAME`. Label that bridge `com.vardrsec.target-project` with
+the Full Compose project name and `com.vardrsec.target-network=isolated`. The
+launcher pins its network ID and protects every address on that bridge by
+default; the job grant opens only its listed endpoints. The installation
+bridges remain inaccessible to target tools.
+
 Do not rely on controlled execution across host suspend/resume: that behavior is
 not qualified. A server-side stop cannot be assumed to reach a disconnected
 worker immediately. Preserve uncertain execution records and use the supported

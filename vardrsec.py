@@ -446,6 +446,7 @@ def main():
     parser.add_argument("--output-directory", type=Path, help="Runner-only new private host directory receiving /exports after completion")
     parser.add_argument("--authority-volume", help="Private issuer volume, only for workspace authority-init/authorize; never execution")
     parser.add_argument("--network-grant", type=Path, help="Ordinary Full queue only: read-only destination grant for one job")
+    parser.add_argument("--target-network", help="Ordinary Full queue only: isolated bridge for a granted target")
     parser.add_argument("--controlled", action="store_true", help="Runner-only explicit one-job contained local execution")
     parser.add_argument("--runner-subnet", help="Optional unused private IPv4 /24 for the Mapless Runner bridge")
     modes = parser.add_mutually_exclusive_group()
@@ -473,6 +474,8 @@ def main():
         parser.error("--recipient is only valid with backup or seal-backup")
     if args.network_grant and args.action != "runner":
         parser.error("--network-grant requires runner")
+    if args.target_network and args.action != "runner":
+        parser.error("--target-network requires runner")
     if args.action != "runner" and (args.input_directory or args.output_directory or args.controlled or args.authority_volume):
         parser.error("Input, output, authority-volume and controlled options require runner")
     selected = read_mode(ROOT)
@@ -799,10 +802,60 @@ def _queue_infrastructure(docker, model):
     return ",".join(sorted(protected))
 
 
-def guarded_queue_run(private, retention, mounts, command, environment_names, *, export_volume=None):
+def _queue_target_network(docker, model, name):
+    """Pin an operator-owned internal bridge and protect all of its destinations."""
+    project = model["name"]
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", name):
+        raise ValueError("Invalid target network name")
+    if name in {item["name"] for item in model["networks"].values()}:
+        raise ValueError("The target network cannot be an installation bridge")
+    details = json.loads(run(*docker, "network", "inspect", name, "--format", "{{json .}}",
+                             text=True, capture_output=True, timeout=20).stdout)
+    network_id = details.get("Id")
+    if (details.get("Name") != name or not isinstance(network_id, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", network_id)
+            or details.get("Driver") != "bridge" or details.get("Scope") != "local"
+            or details.get("Internal") is not True
+            or details.get("Labels") != {"com.vardrsec.target-project": project,
+                                          "com.vardrsec.target-network": "isolated"}
+            or details.get("IPAM", {}).get("Driver") != "default"):
+        raise ValueError("Target network must be a labeled, local internal bridge")
+    entries = details["IPAM"].get("Config")
+    if not isinstance(entries, list) or not 1 <= len(entries) <= 8:
+        raise ValueError("Cannot establish every target network subnet")
+    try:
+        subnets = {ipaddress.ip_network(item["Subnet"], strict=True) for item in entries}
+        if any(subnet.prefixlen == 0 for subnet in subnets):
+            raise ValueError("A target network cannot cover every address")
+        core_names = [item["name"] for item in model["networks"].values()]
+        core_rows = run(*docker, "network", "inspect", "--format", "{{json .IPAM.Config}}", *core_names,
+                        text=True, capture_output=True, timeout=20).stdout.splitlines()
+        if len(core_rows) != len(core_names):
+            raise ValueError("Cannot establish installed bridge subnets")
+        core = [ipaddress.ip_network(item["Subnet"], strict=True)
+                for row in core_rows for item in (json.loads(row) or [])]
+        if any(subnet.overlaps(installed) for subnet in subnets for installed in core):
+            raise ValueError("Target network overlaps an installation bridge")
+    except (KeyError, TypeError) as exc:
+        raise ValueError("Cannot establish every target network subnet") from exc
+    attached = details.get("Containers") or {}
+    if not isinstance(attached, dict) or len(attached) > 64:
+        raise ValueError("Cannot establish target network attachments")
+    for container_id in attached:
+        labels = json.loads(run(*docker, "container", "inspect", container_id, "--format", "{{json .Config.Labels}}",
+                                text=True, capture_output=True, timeout=20).stdout) or {}
+        if labels.get("com.docker.compose.project") == project:
+            raise ValueError("Installation containers cannot share the target network")
+    return network_id, {str(subnet) for subnet in subnets}
+
+
+def guarded_queue_run(private, retention, mounts, command, environment_names, *, export_volume=None,
+                      target_network=None, has_grant=False):
     """Start only the fixed firewall bootstrap using the selected local Runner image."""
     if read_mode(ROOT) != "full" or command[:2] != ["jobs", "run"]:
         raise ValueError("The queue network bootstrap is restricted to Full jobs run")
+    if target_network and not has_grant:
+        raise ValueError("A target network requires an exact job network grant")
     job_options = {
         "VARDRRUNNER_ALLOW_PRIVATE_TARGETS", "VARDRRUNNER_DENY_TARGETS", "VARDRRUNNER_ALLOW_DENIED_TARGETS",
         "VARDRRUNNER_MAX_TARGETS", "VARDRRUNNER_MAX_ARTIFACT_MB", "VARDRRUNNER_MAX_CONCURRENT_JOBS",
@@ -833,12 +886,15 @@ def guarded_queue_run(private, retention, mounts, command, environment_names, *,
     for key in ("VARDRMAP_URL", "VARDRMAP_API_KEY", "REQUESTS_CA_BUNDLE"):
         process_env[key] = service["environment"][key]
     process_env["VARDRRUNNER_INFRA_NETWORKS"] = _queue_infrastructure(docker, model)
+    target_id, target_subnets = _queue_target_network(docker, model, target_network) if target_network else (None, set())
     ranges = os.environ.get("VARDRRUNNER_PROTECTED_NETWORKS", "")
     if len(ranges) > 16384:
         raise ValueError("Too many operator-protected network ranges")
-    process_env["VARDRRUNNER_PROTECTED_NETWORKS"] = ",".join(
-        str(ipaddress.ip_network(item.strip())) for item in ranges.split(",") if item.strip()
-    )
+    protected = {str(ipaddress.ip_network(item.strip())) for item in ranges.split(",") if item.strip()}
+    protected.update(target_subnets)
+    process_env["VARDRRUNNER_PROTECTED_NETWORKS"] = ",".join(sorted(protected))
+    if len(process_env["VARDRRUNNER_PROTECTED_NETWORKS"]) > 16384:
+        raise ValueError("Too many protected network ranges")
     values = {key: os.environ[key] for key in environment_names if key in os.environ}
     envelope = json.dumps(values, separators=(",", ":"))
     if len(envelope.encode()) > 65536:
@@ -863,6 +919,9 @@ def guarded_queue_run(private, retention, mounts, command, environment_names, *,
         "networks": {"runner": {"external": True, "name": model["networks"]["runner"]["name"]}},
         "volumes": {"runner-state": state},
     }
+    if target_id:
+        spec["networks"]["target"] = {"external": True, "name": target_id}
+        spec["services"]["runner"]["networks"].append("target")
     selection = Path(private) / "queue.json"
     selection.write_text(json.dumps(spec), encoding="utf-8")
     empty_env = Path(private) / "compose.env"
@@ -890,8 +949,11 @@ def invoke_runner(args):
     output = getattr(args, "output_directory", None)
     authority = getattr(args, "authority_volume", None)
     grant = getattr(args, "network_grant", None)
+    target_network = getattr(args, "target_network", None)
     if grant and (controlled or command[:2] != ["jobs", "run"] or read_mode(ROOT) != "full"):
         raise ValueError("--network-grant requires an ordinary Full queue invocation")
+    if target_network and (not grant or controlled or not queue):
+        raise ValueError("--target-network requires a grant and an ordinary Full queue invocation")
     if controlled and (not inputs or command or authority):
         raise ValueError("Controlled execution requires a public --input-directory, no authority volume, and an empty command after --")
     if authority:
@@ -940,7 +1002,9 @@ def invoke_runner(args):
             flags += ["--volume", f"{export_volume}:/exports"]
         retention = ["--name", name] if name else ["--rm"]
         if queue:
-            result = guarded_queue_run(private, retention, flags, command, environment_names, export_volume=export_volume)
+            result = guarded_queue_run(private, retention, flags, command, environment_names,
+                                       export_volume=export_volume, target_network=target_network,
+                                       has_grant=bool(grant))
         else:
             result = compose(
                 "run", *retention, "--no-deps", *flags, "runner", *(["--local"] if controlled else command),
