@@ -18,8 +18,11 @@ routing, firewall and VPN configuration remain under the operator's control.
 
 - **Ordinary Full queue.** Use the [installed Full launcher](installation.md#first-assessment-walkthrough).
   Targets must be reachable from its container and permitted by its network policy.
-  The policy blocks tool connections to host addresses, metadata endpoints and the
-  installation's service networks, including Map. Runner has a separate HTTPS
+  The policy blocks tool connections to RFC 1918, shared, benchmark and IPv6
+  unique-local ranges by default. An operator can grant one queued job exact
+  destination IP, TCP/UDP protocol and port tuples
+  with `--network-grant`. Host addresses, metadata endpoints and the installation's
+  service networks, including Map, remain blocked. Runner has a separate HTTPS
   connection to Map for queue management.
 - **VPN and host keychain.** Native Runner can use the host VPN and OS keychain for
   supported native operations, including connecting to Map after

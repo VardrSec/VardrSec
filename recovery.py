@@ -2,14 +2,17 @@
 
 import gzip
 import hashlib
+import io
 import json
 import os
 from pathlib import PurePosixPath
 import re
 import secrets
 import shutil
+import stat
 import subprocess
 import tarfile
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 from installation_mode import MARKER, compose_files, read_mode, read_project
@@ -167,86 +170,177 @@ def database_fingerprint(root, project=None):
     return result
 
 
+def _state_member_name(member):
+    name = PurePosixPath(member.name)
+    if (not member.name or name.is_absolute() or ".." in name.parts
+            or not (member.isfile() or member.isdir())
+            or (str(name) == "." and not member.isdir())):
+        raise ValueError("State archive contains a link, special file or unsafe path")
+    return str(name)
+
+
+def _check_state_members(archive):
+    seen = set()
+    for member in archive:
+        name = _state_member_name(member)
+        if name in seen:
+            raise ValueError("State archive contains a duplicate path")
+        seen.add(name)
+
+
 def safe_archive(path):
     with tarfile.open(path, "r:gz") as archive:
-        for member in archive:
-            name = PurePosixPath(member.name)
-            if (
-                name.is_absolute()
-                or ".." in name.parts
-                or not (member.isfile() or member.isdir())
-            ):
-                raise ValueError(
-                    "State archive contains a link, special file or unsafe path"
-                )
+        _check_state_members(archive)
 
 
-def volume_stream(image, volume, action, stream):
-    # Helpers are explicit offline maintenance commands, never Runner workers.
-    mode = "readonly" if action == "backup" else "volume-nocopy"
-    code = (
-        "import tarfile,sys; "
-        "t=tarfile.open(fileobj=sys.stdout.buffer,mode='w|gz'); t.add('/state',arcname='.'); t.close()"
-        if action == "backup"
-        else "import tarfile,sys; t=tarfile.open(fileobj=sys.stdin.buffer,mode='r|gz'); t.extractall('/state',filter='fully_trusted')"
-    )
-    options = {"stdout": stream} if action == "backup" else {"stdin": stream}
-    command(
-        "docker",
-        "run",
-        "--rm",
-        "-i",
-        "--network",
-        "none",
-        "--user",
-        "0",
-        "--mount",
-        f"type=volume,source={volume},target=/state,{mode}",
-        "--entrypoint",
-        "python",
-        image,
-        "-c",
-        code,
-        **options,
-    )
+def _safe_stream(stream):
+    position = stream.tell()
+    try:
+        with tarfile.open(fileobj=stream, mode="r:gz") as archive:
+            _check_state_members(archive)
+    finally:
+        stream.seek(position)
 
 
-def volume_fingerprint(image, volume):
-    code = """
-import hashlib, json, os
-from pathlib import Path
-root = Path('/state')
-digest = hashlib.sha256()
-for path in [root, *sorted(root.rglob('*'))]:
-    if path.is_symlink() or not (path.is_file() or path.is_dir()):
-        raise ValueError('Unsupported state entry')
-    st = path.stat()
-    content = ''
-    if path.is_file():
-        with path.open('rb') as source:
-            content = hashlib.file_digest(source, 'sha256').hexdigest()
-    row = [str(path.relative_to(root)), st.st_uid, st.st_gid, st.st_mode, content]
-    digest.update((json.dumps(row, separators=(',', ':')) + '\\n').encode())
-print(digest.hexdigest())
-"""
-    return command(
-        "docker",
-        "run",
-        "--rm",
-        "--network",
-        "none",
-        "--user",
-        "0",
-        "--mount",
-        f"type=volume,source={volume},target=/state,readonly",
-        "--entrypoint",
-        "python",
-        image,
-        "-c",
-        code,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
+@contextmanager
+def _inert_volume(volume, *, readonly):
+    """Mount a volume for Docker's archive API; never start component image code."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", volume):
+        raise ValueError("Invalid Docker volume name")
+    found = json.loads(command("docker", "volume", "inspect", volume,
+                               capture_output=True, text=True, timeout=20).stdout)
+    if len(found) != 1 or found[0].get("Name") != volume:
+        raise ValueError("Expected one existing state volume")
+    nonce = secrets.token_hex(16)
+    name = f"vardrsec-inert-volume-{nonce}"
+    # Untagged scratch import avoids tag collisions; its nonce prevents image reuse.
+    layer = io.BytesIO()
+    with tarfile.open(fileobj=layer, mode="w") as archive:
+        marker = tarfile.TarInfo(".vardrsec-inert")
+        marker.mode = 0o400
+        marker.size = len(nonce)
+        archive.addfile(marker, io.BytesIO(nonce.encode()))
+    image = identifier = None
+    try:
+        imported = command("docker", "import", "-", input=layer.getvalue(),
+                           capture_output=True, timeout=120).stdout.decode().strip()
+        if not IMAGE_ID.fullmatch(imported):
+            raise ValueError("Could not identify inert volume image")
+        image = imported
+        mount = f"type=volume,source={volume},target=/state,volume-nocopy"
+        if readonly:
+            mount += ",readonly"
+        result = command("docker", "create", "--name", name, "--network", "none",
+                         "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
+                         "--mount", mount, "--entrypoint", "/__vardrsec_never_start__",
+                         image, capture_output=True, text=True, timeout=30)
+        created = result.stdout.strip()
+        if not re.fullmatch(r"[0-9a-f]{64}", created):
+            raise ValueError("Could not identify inert volume container")
+        identifier = created
+        yield identifier
+    finally:
+        cleanup_failed = False
+        for operation in ((("rm", identifier) if identifier else None),
+                          (("image", "rm", image) if image else None)):
+            if operation is None:
+                continue
+            try:
+                result = command("docker", *operation, check=False, capture_output=True, timeout=30)
+                cleanup_failed |= result.returncode != 0
+            except (OSError, subprocess.SubprocessError):
+                cleanup_failed = True
+        if cleanup_failed:
+            raise RuntimeError("Could not remove inert Docker volume helper resources")
+
+
+def _docker_copy_from(container, output):
+    process = subprocess.Popen(["docker", "cp", "-a", f"{container}:/state/.", "-"],
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        with gzip.GzipFile(fileobj=output, mode="wb") as compressed:
+            shutil.copyfileobj(process.stdout, compressed)
+        process.stdout.close()
+        if process.wait() != 0:
+            raise ValueError("Could not archive state volume")
+    except BaseException:
+        if process.poll() is None:
+            process.kill()
+        process.wait()
+        raise
+
+
+def _docker_copy_to(container, source):
+    process = subprocess.Popen(["docker", "cp", "-a", "-", f"{container}:/"],
+                               stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL)
+    try:
+        with tarfile.open(fileobj=source, mode="r:gz") as incoming:
+            with tarfile.open(fileobj=process.stdin, mode="w|") as outgoing:
+                for member in incoming:
+                    name = _state_member_name(member)
+                    member.name = "state" if name == "." else f"state/{name}"
+                    outgoing.addfile(member, incoming.extractfile(member) if member.isfile() else None)
+        process.stdin.close()
+        if process.wait() != 0:
+            raise ValueError("Could not restore state volume")
+    except BaseException:
+        try:
+            if process.poll() is None:
+                process.kill()
+        finally:
+            try:
+                process.stdin.close()
+            except OSError:
+                pass
+            process.wait()
+        raise
+
+
+def volume_stream(volume, action, stream):
+    if action not in ("backup", "restore"):
+        raise ValueError("Unsupported state volume action")
+    if action == "restore":
+        _safe_stream(stream)  # Refuse the entire archive before Docker can write any member.
+    with _inert_volume(volume, readonly=action == "backup") as container:
+        if action == "backup":
+            _docker_copy_from(container, stream)
+        else:
+            _docker_copy_to(container, stream)
+
+
+def volume_fingerprint(volume):
+    with _inert_volume(volume, readonly=True) as container:
+        process = subprocess.Popen(["docker", "cp", "-a", f"{container}:/state/.", "-"],
+                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        try:
+            rows = {}
+            with tarfile.open(fileobj=process.stdout, mode="r|") as archive:
+                for member in archive:
+                    name = _state_member_name(member)
+                    if name in rows:
+                        raise ValueError("State volume contains a duplicate path")
+                    content = ""
+                    if member.isfile():
+                        digest = hashlib.sha256()
+                        source = archive.extractfile(member)
+                        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                            digest.update(chunk)
+                        content = digest.hexdigest()
+                    kind = stat.S_IFREG if member.isfile() else stat.S_IFDIR
+                    rows[name] = [name, member.uid, member.gid, kind | member.mode, content]
+            process.stdout.close()
+            if process.wait() != 0 or "." not in rows:
+                raise ValueError("Could not fingerprint state volume")
+        except BaseException:
+            if process.poll() is None:
+                process.kill()
+            process.wait()
+            raise
+    digest = hashlib.sha256()
+    for name in [".", *sorted((name for name in rows if name != "."), key=PurePosixPath)]:
+        digest.update((json.dumps(rows[name], separators=(",", ":")) + "\n").encode())
+    return digest.hexdigest()
 
 
 def export_images(images, path):
@@ -318,9 +412,9 @@ def backup_mapless(root, destination):
         private_write(destination / name, (root / name).read_bytes())
     archive = destination / "runner-state.tar.gz"
     with archive.open("xb") as output:
-        volume_stream(images["runner"], volume, "backup", output)
+        volume_stream(volume, "backup", output)
     safe_archive(archive)
-    fingerprints = {"runner-state": volume_fingerprint(images["runner"], volume)}
+    fingerprints = {"runner-state": volume_fingerprint(volume)}
     export_images(images, destination / "images.tar.gz")
     for path in destination.iterdir():
         path.chmod(0o600)
@@ -340,8 +434,8 @@ def restore_mapless(backup_path, destination, project, metadata):
     compose(destination, "--profile", "tools", "create", "--no-build", "runner", project=project)
     volume = volume_name(container(destination, "runner", project), VOLUMES["runner-state"][1])
     with (backup_path / "runner-state.tar.gz").open("rb") as source:
-        volume_stream(metadata["images"]["runner"], volume, "restore", source)
-    if volume_fingerprint(metadata["images"]["runner"], volume) != metadata["volumes"]["runner-state"]:
+        volume_stream(volume, "restore", source)
+    if volume_fingerprint(volume) != metadata["volumes"]["runner-state"]:
         raise ValueError("Restored Runner contents or ownership differ")
     json_write(destination / "restore-receipt.json", {
         "snapshot_sha256": digest(backup_path / "snapshot.json"), "project": project,
@@ -428,13 +522,11 @@ def backup(root, destination):
     for name, (service, mount) in VOLUMES.items():
         path = destination / f"{name}.tar.gz"
         with path.open("xb") as output:
-            volume_stream(
-                images["runner"], volume_name(infos[service], mount), "backup", output
-            )
+            volume_stream(volume_name(infos[service], mount), "backup", output)
         path.chmod(0o600)
         safe_archive(path)
     fingerprints = {
-        name: volume_fingerprint(images["runner"], volume_name(infos[service], mount))
+        name: volume_fingerprint(volume_name(infos[service], mount))
         for name, (service, mount) in VOLUMES.items()
     }
     fingerprint = database_fingerprint(root)
@@ -688,9 +780,9 @@ def restore(root, backup_path, destination, project, *, rehearsal_port=None):
     for name, (service, mount) in (() if rehearsal else VOLUMES.items()):
         volume = volume_name(container(destination, service, project), mount)
         with (backup_path / f"{name}.tar.gz").open("rb") as source:
-            volume_stream(metadata["images"]["runner"], volume, "restore", source)
+            volume_stream(volume, "restore", source)
         if (
-            volume_fingerprint(metadata["images"]["runner"], volume)
+            volume_fingerprint(volume)
             != metadata["volumes"][name]
         ):
             raise ValueError(f"Restored {name} contents or ownership differ")
