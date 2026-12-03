@@ -435,6 +435,12 @@ jobs:
         run: python tests/verify_installed_database.py
       - name: Confirm the install exported the public CA
         run: test -s trust/root.crt
+      - name: Verify rehearsal network isolation with live packets
+        env:
+          COMPOSE_PROJECT_NAME: vardrsec-compose-review
+        run: |
+          export VARDRSEC_TEST_REHEARSAL_IMAGE="$(python -c 'from pathlib import Path; import updater; print(updater.image_set(Path.cwd())[1]["runner"])')"
+          python -m unittest discover -s tests -p test_rehearsal.py -v
       - name: Exercise explicit controlled updates
         env:
           COMPOSE_PROJECT_NAME: vardrsec-compose-review
