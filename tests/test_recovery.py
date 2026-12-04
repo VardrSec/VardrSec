@@ -133,6 +133,20 @@ class RecoveryTests(unittest.TestCase):
                 archive.assert_not_called()
                 self.assertFalse((Path(directory) / "backup").exists())
 
+    def test_trust_helpers_are_independently_optional_for_full_snapshots(self):
+        for included in ((), ("windows_trust.py",), ("ubuntu_trust.py",), recovery.TRUST_HELPERS):
+            with self.subTest(included=included), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                for name in included:
+                    (root / name).write_text("# synthetic")
+                self.assertEqual(recovery.onboarding_files(root), included)
+                metadata = {"files": included}
+                self.assertEqual(recovery.snapshot_files(5, metadata=metadata), recovery.FULL_FILES + included)
+                if included:
+                    for version in (1, 2, 3, 4, 6):
+                        with self.assertRaisesRegex(ValueError, "Full snapshot"):
+                            recovery.snapshot_files(version, metadata=metadata)
+
     def snapshot(self, root):
         for name in recovery.FILES + ("database.dump", "images.tar.gz"):
             (root / name).write_bytes(b"disposable fixture")

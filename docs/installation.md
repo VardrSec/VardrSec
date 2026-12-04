@@ -168,12 +168,23 @@ same new receipt path after correcting the cause.
 
 ## 3. Trust the local CA and create an account
 
-Compare the fingerprint printed by `export-ca` against your local certificate
-before explicitly enrolling **your own** CA using the
-[platform-specific trust instructions](#explicit-certificate-trust) below.
-Trust enrollment is deliberately manual. Never bypass a certificate warning.
+An interactive Full install can offer **Finish setup**. It compares the exported
+public CA with the running proxy and verifies that the local HTTPS sign-in page
+presents a certificate issued by that CA. Review the trust scope shown before
+approving enrollment. You can skip this step and return later.
 
-Then create the first account:
+Once the CA is trusted, create the first account or choose to use an existing
+one. If you create an account, enter its passphrase privately in the terminal.
+Finish setup prints the sign-in URL and opens it in a desktop browser when available.
+See the [platform instructions](#explicit-certificate-trust) for availability and
+the command to resume from the installed folder with services running.
+
+### Manual setup
+
+For unattended installs, or if you prefer to finish manually, compare the
+fingerprint printed by `export-ca` against your local certificate and follow
+the [trust instructions for your platform](#explicit-certificate-trust).
+If you need a first account, run the command for your platform:
 
 ```powershell
 # Windows
@@ -282,7 +293,17 @@ browser profile can use its own certificate store; per-client `--cacert` below
 affects only that client invocation and does not configure a browser. Keep
 certificate validation enabled in either case.
 
-Windows (PowerShell, current user only):
+**Windows (current user).** After an interactive Full install, select **Yes** in
+the Finish setup dialog to trust the displayed CA for your Windows account, then
+approve any consent prompt from Windows. The default is **No**. The installer
+prints the enrolled certificate's thumbprint for removal. With services running,
+you can return to these prompts from the installed folder:
+
+```powershell
+py -3 vardrsec.py finish-setup
+```
+
+For manual enrollment in PowerShell:
 
 ```powershell
 $cert = Import-Certificate -FilePath .\trust\root.crt -CertStoreLocation Cert:\CurrentUser\Root
@@ -315,7 +336,6 @@ readiness, append `/backend/ready` to the installer's HTTPS address. With the de
 port, run `curl --cacert trust/root.crt https://localhost:8443/backend/ready`. Windows curl
 using Schannel may additionally reject a local CA without revocation metadata;
 use the CA-validating Runner check after enrollment rather than disabling checks.
-The installer does not execute trust enrollment automatically.
 
 If Firefox keeps a separate store, use Settings → Privacy & Security →
 Certificates → View Certificates → Authorities → Import, select `trust/root.crt`
@@ -347,9 +367,8 @@ Do not delete a CA still used by another retained installation.
 
 ## Bootstrap and diagnostics
 
-After trust enrollment, run `python3 vardrsec.py bootstrap --username operator`.
-Enter a passphrase in the terminal; bootstrap is one-time. Log in through the UI,
-then open Settings → Connect Runner → Generate Runner Key. This creates a dedicated
+After [creating your first account](#3-trust-the-local-ca-and-create-an-account),
+sign in and open Settings → Connect Runner → Generate Runner Key. This creates a dedicated
 Runner-only key and displays it once; copy it into your private terminal when
 prompted below. Supply VARDRMAP_API_KEY through
 your shell environment when invoking `python3 vardrsec.py doctor`; do not put the key

@@ -29,6 +29,7 @@ history is preserved rather than automatically imported into Full.
 Choose **one** guide and follow it from prerequisites through the first result:
 
 - **[Full: install → trust → account → assessment](docs/installation.md).** Use this for the Map web workspace and connected Runner.
+  The guide covers optional **Finish setup** prompts for certificate trust and first sign-in.
   Allow at least 4 GiB for the database build guest plus Docker overhead.
   The first uncached database build can take tens of minutes.
 - **[Mapless: install → workspace → authorize → execute → export](docs/mapless.md).** Use this for standalone CLI work with no Map connection.

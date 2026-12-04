@@ -41,6 +41,7 @@ MAPLESS_FILES = (
 )
 LAUNCHER_FILES = ("install.ps1", "install.sh", "runner.ps1", "runner.sh")
 ONBOARDING_FILES = ("worker_prepare.py", "worker_job.py", "worker_build.py")
+TRUST_HELPERS = ("windows_trust.py", "ubuntu_trust.py")
 VOLUMES = {
     "runner-state": ("runner", "/home/runner/.vardrmap"),
     "proxy-data": ("proxy", "/data"),
@@ -383,6 +384,15 @@ def onboarding_files(root):
         (root / name).is_symlink() or not (root / name).is_file() for name in present
     )):
         raise ValueError("Managed onboarding helpers must be a complete regular-file set")
+    for name in TRUST_HELPERS:
+        try:
+            info = (root / name).lstat()
+        except FileNotFoundError:
+            continue
+        if (not stat.S_ISREG(info.st_mode)
+                or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise ValueError(f"Trust helper {name} must be a regular file")
+        present += (name,)
     return present
 
 
@@ -588,6 +598,10 @@ def snapshot_files(version, *, metadata=None):
         if version != 5 or not set(ONBOARDING_FILES).issubset(recorded):
             raise ValueError("Snapshot managed onboarding helpers must be complete")
         scripts += ONBOARDING_FILES
+    if recorded.intersection(TRUST_HELPERS):
+        if version != 5:
+            raise ValueError("Trust helpers belong to a Full snapshot")
+        scripts += tuple(name for name in TRUST_HELPERS if name in recorded)
     return scripts
 
 
