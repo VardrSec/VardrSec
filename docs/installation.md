@@ -293,7 +293,17 @@ browser profile can use its own certificate store; per-client `--cacert` below
 affects only that client invocation and does not configure a browser. Keep
 certificate validation enabled in either case.
 
-Windows (PowerShell, current user only):
+**Windows (current user).** After an interactive Full install, select **Yes** in
+the Finish setup dialog to trust the displayed CA for your Windows account, then
+approve any consent prompt from Windows. The default is **No**. The installer
+prints the enrolled certificate's thumbprint for removal. With services running,
+you can return to these prompts from the installed folder:
+
+```powershell
+py -3 vardrsec.py finish-setup
+```
+
+For manual enrollment in PowerShell:
 
 ```powershell
 $cert = Import-Certificate -FilePath .\trust\root.crt -CertStoreLocation Cert:\CurrentUser\Root
