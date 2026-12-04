@@ -1,6 +1,7 @@
 # Map dependency source-delivery evidence
 
-This supplements the release license review. It is not a legal clearance or a
+The [November 11 review and manifests](https://github.com/VardrSec/VardrSec/tree/47084143a51e0e433fa09d53fcb520e09f1dce02/docs)
+document the build examined here. This is not a legal clearance or a
 claim that package metadata proves compliance. The input is the exact API/web
 CycloneDX inventory from image-evidence run 42988221940 (2026-11-11), not a new
 resolution of the direct dependency files. Map source pin:
@@ -92,7 +93,7 @@ retained source, legal-text and registry-metadata hashes were then independently
 rechecked from the completed tar. A second serialization of the captured bytes
 produced the same SHA-256:
 `ddb93d55614bdbbb2ee5b8277db8cdcee959ae6f86c409ab8671bc07d8e80628`.
-The committed `map-python-source-delivery-2026-11-11.json` records each package,
+The archived Python source manifest records each package,
 source URL/hash, metadata hash, legal-text paths/hashes and exact input SBOM hash.
 
 The sole missing sdist is **psycopg-binary 3.3.6**: official PyPI metadata contains
@@ -120,8 +121,7 @@ the source mapping for this Linux wheel. Linux distro-derived libraries need
 exact package/source reconciliation.
 
 The source archive, wheel, license text and per-native-file SHA-256 inventory
-are retained together. The committed
-`map-psycopg-binary-source-mapping-2026-11-11.json` records their provenance and
+are retained together. The archived psycopg binary source manifest records their provenance and
 checksums. This closes upstream recipe discovery and package capture, not full
 native delivery: the final image's wheel hash has not been matched, tag-to-wheel
 attestation has not been verified, and native sources/notices and replacement
@@ -133,22 +133,22 @@ A subsequent capture retained all 33 direct recipe inputs: 28 source archives,
 five patches, and 98 legal texts. All 134 retained files were independently
 rehash-checked against the capture manifest. Bundle SHA-256:
 `435d30da8507886b947cdab4927dd46117c90b85c73875988592dac70bf1c411`.
-`map-libvips-source-inputs-2026-11-11.json` records URLs, redirect results,
+The archived libvips source manifest records URLs, redirect results,
 local archive-relative paths and hashes. These are hashes of retrieved bytes,
 not an independent upstream checksum attestation or original-build proof.
 The earlier recipe-only manifest remains a historical discovery record.
 
 Unresolved: unvendored librsvg Rust crates (`cargo update --workspace`), mutable
 upstream patch/notice inputs, full toolchain/relinking materials and reproducible
-native builds. The selected final-image native byte comparison is documented
-in `release-license-review-2026-11-11.md`; it does not close these source gaps.
+native builds. The November 11 license review documents the selected final-image
+byte comparison. These source gaps remain open for that build.
 
 ### Linux native recipe inputs captured
 
 The follow-up bundle retains PostgreSQL 18.6, OpenSSL 3.5.8 and OpenLDAP 2.6.14
 sources, 22 legal texts, recipe modifications and static ELF evidence; SHA-256
 `1020e7c70f06e1c7270f90dc1958d03996aff323346e8e5d72d0f4e7d90df777`.
-See `map-psycopg-native-inputs-2026-11-11.json` for capture provenance and scope.
+The archived psycopg native input manifest records the provenance and scope of this capture.
 Static `PQlibVersion` and LDAP vendor-version constants confirm 180006 and
 20614; OpenSSL embeds 3.5.8. OpenLDAP's detached signature verified with the key
 linked from its official HTTPS download page; this is not an independent
