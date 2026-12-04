@@ -1,6 +1,13 @@
 name: Package pinned component sources
 on:
   workflow_call:
+    secrets:
+      VARDRSEC_MAP_READ_KEY:
+        required: true
+      VARDRSEC_RUNNER_READ_KEY:
+        required: true
+      VARDRSEC_GATE_READ_KEY:
+        required: true
     outputs:
       artifact-id:
         description: Private artifact containing the three pinned Git trees and their tip objects
