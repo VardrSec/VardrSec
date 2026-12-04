@@ -1,0 +1,108 @@
+name: First account setup
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  source:
+    name: Package pinned account source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: component-source-read
+    permissions:
+      contents: read
+    outputs:
+      revision: ${{ steps.pin.outputs.revision }}
+      sha256: ${{ steps.archive.outputs.sha256 }}
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: versions.json
+          sparse-checkout-cone-mode: false
+      - id: pin
+        name: Read the distribution's VardrMap pin
+        run: |
+          revision=$(jq -er '.components.map | select(.repository == "VardrSec/VardrMap") | .commit | select(test("^[0-9a-f]{40}$"))' versions.json)
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - name: Check out the pinned account source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: VardrSec/VardrMap
+          ref: ${{ steps.pin.outputs.revision }}
+          path: account-source
+          ssh-key: ${{ secrets.VARDRSEC_MAP_READ_KEY }}
+          persist-credentials: false
+      - id: archive
+        name: Archive only the tracked backend files
+        env:
+          REVISION: ${{ steps.pin.outputs.revision }}
+        run: |
+          test "$(git -C account-source rev-parse HEAD)" = "$REVISION"
+          git -C account-source archive --format=tar -o "$RUNNER_TEMP/account-backend.tar" "$REVISION" backend
+          digest=$(sha256sum "$RUNNER_TEMP/account-backend.tar" | cut -d ' ' -f 1)
+          echo "sha256=$digest" >> "$GITHUB_OUTPUT"
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: account-setup-source
+          path: ${{ runner.temp }}/account-backend.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  account:
+    name: Create and sign in to the first local account
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: versions.json
+          sparse-checkout-cone-mode: false
+      - name: Check the selected archive and distribution pin
+        env:
+          ARTIFACT_ID: ${{ needs.source.outputs.artifact-id }}
+          MAP_REVISION: ${{ needs.source.outputs.revision }}
+        run: |
+          [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]
+          test "$MAP_REVISION" = "$(jq -er '.components.map.commit' versions.json)"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.source.outputs.artifact-id }}
+          path: ${{ runner.temp }}/account-input
+          merge-multiple: true
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.12'
+      - name: Verify and extract the pinned backend
+        working-directory: ${{ runner.temp }}/account-input
+        env:
+          EXPECTED_SHA256: ${{ needs.source.outputs.sha256 }}
+          MAP_REVISION: ${{ needs.source.outputs.revision }}
+        run: |
+          [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s  account-backend.tar\n' "$EXPECTED_SHA256" | sha256sum --check --strict
+          test "$(git get-tar-commit-id <account-backend.tar)" = "$MAP_REVISION"
+          python - <<'PY'
+          import tarfile
+          from pathlib import PurePosixPath
+
+          with tarfile.open("account-backend.tar", "r:") as archive:
+              for member in archive.getmembers():
+                  path = PurePosixPath(member.name)
+                  if path.parts[:1] != ("backend",) or ".." in path.parts or not (member.isdir() or member.isfile()):
+                      raise SystemExit(f"Unexpected backend archive entry: {member.name!r}")
+              archive.extractall(filter="data")
+          PY
+      - name: Verify password retries, confirmation, and sign-in with disposable SQLite
+        working-directory: ${{ runner.temp }}/account-input/backend
+        run: |
+          python -m pip install -r requirements.txt -r requirements-dev.txt
+          python -m pytest -q --no-cov \
+            tests/test_local_auth.py::test_bootstrap_cli_retries_invalid_password_in_same_session \
+            tests/test_local_auth.py::test_bootstrap_cli_does_not_retry_invalid_noninteractive_input
