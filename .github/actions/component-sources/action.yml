@@ -1,52 +1,21 @@
-name: Fetch private component pins
-description: Stage the three pinned source commits for offline Git reads on this runner.
+name: Restore verified component inputs
+description: Verify the single-commit packs from this workflow run and make them available to Git.
 inputs:
-  map-key:
-    description: Read-only VardrMap deploy key
+  artifact-id:
     required: true
-  runner-key:
-    description: Read-only VardrRunner deploy key
-    required: true
-  gate-key:
-    description: Read-only VardrGate deploy key
-    required: true
+    description: ID of the isolated producer's immutable artifact
 runs:
   using: composite
   steps:
-    - name: Fetch exact commits with per-repository read access
-      shell: bash
+    - shell: bash
       env:
-        MAP_KEY: ${{ inputs.map-key }}
-        RUNNER_KEY: ${{ inputs.runner-key }}
-        GATE_KEY: ${{ inputs.gate-key }}
-      run: |
-        set -euo pipefail
-        umask 077
-        keys=$(mktemp -d "$RUNNER_TEMP/component-keys.XXXXXXXX")
-        trap 'rm -rf -- "$keys"' EXIT
-        : "${MAP_KEY:?Missing VardrMap deploy key}" "${RUNNER_KEY:?Missing VardrRunner deploy key}" "${GATE_KEY:?Missing VardrGate deploy key}"
-        printf '%s\n' "$MAP_KEY" > "$keys/map"
-        printf '%s\n' "$RUNNER_KEY" > "$keys/runner"
-        printf '%s\n' "$GATE_KEY" > "$keys/gate"
-        unset MAP_KEY RUNNER_KEY GATE_KEY
-        # GitHub's published ED25519 SSH host key.
-        printf '%s\n' 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$keys/known_hosts"
-
-        sources=$(mktemp -d "$RUNNER_TEMP/component-sources.XXXXXXXX")
-        fetch_component() {
-          local name=$1 repo=$2 sha mirror ssh_command
-          sha=$(jq -er --arg name "$name" --arg repo "VardrSec/$repo" \
-            '.components[$name] | select(.repository == $repo) | .commit | select(test("^[0-9a-f]{40}$"))' versions.json)
-          mirror="$sources/$name.git"
-          git init --quiet --bare "$mirror"
-          printf -v ssh_command '%q ' ssh -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes \
-            -o IdentityAgent=none -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null \
-            -o "UserKnownHostsFile=$keys/known_hosts" -i "$keys/$name"
-          GIT_SSH_COMMAND="$ssh_command" git --git-dir="$mirror" fetch --quiet --no-tags --depth=1 \
-            "git@github.com:VardrSec/$repo.git" "$sha:refs/heads/pinned"
-          test "$(git --git-dir="$mirror" rev-parse 'refs/heads/pinned^{commit}')" = "$sha"
-          git config --global "url.file://$mirror.insteadOf" "https://github.com/VardrSec/$repo.git"
-        }
-        fetch_component map VardrMap
-        fetch_component runner VardrRunner
-        fetch_component gate VardrGate
+        ARTIFACT_ID: ${{ inputs.artifact-id }}
+      run: '[[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]'
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        artifact-ids: ${{ inputs.artifact-id }}
+        path: ${{ runner.temp }}/component-inputs
+        merge-multiple: true
+    - name: Verify pins and configure local mirrors
+      shell: bash
+      run: python3 scripts/ci/component_inputs.py restore "$RUNNER_TEMP/component-inputs" "$RUNNER_TEMP/component-mirrors"

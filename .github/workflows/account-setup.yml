@@ -106,3 +106,6 @@ jobs:
           python -m pytest -q --no-cov \
             tests/test_local_auth.py::test_bootstrap_cli_retries_invalid_password_in_same_session \
             tests/test_local_auth.py::test_bootstrap_cli_does_not_retry_invalid_noninteractive_input
+      - name: Verify submitted assessment results with recorded responses
+        working-directory: ${{ runner.temp }}/account-input/backend
+        run: python -m pytest -q --no-cov tests/test_api_assessments.py

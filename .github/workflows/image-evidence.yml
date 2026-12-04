@@ -15,8 +15,7 @@ jobs:
     secrets:
       VARDRSEC_DB_CACHE_KEY: ${{ secrets.VARDRSEC_DB_CACHE_KEY }}
   collect-evidence:
-    environment: component-source-read
-    needs: [guides, database]
+    needs: [guides, database, component-inputs]
     if: >-
       ${{ !cancelled() && needs.guides.outputs.guide_only != 'true' &&
       (needs.database.result == 'success' || needs.database.result == 'skipped') }}
@@ -31,12 +30,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Prepare read-only component sources
+      - name: Load the verified component pins
         uses: ./.github/actions/component-sources
         with:
-          map-key: ${{ secrets.VARDRSEC_MAP_READ_KEY }}
-          runner-key: ${{ secrets.VARDRSEC_RUNNER_READ_KEY }}
-          gate-key: ${{ secrets.VARDRSEC_GATE_READ_KEY }}
+          artifact-id: ${{ needs.component-inputs.outputs.artifact-id }}
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.12'
@@ -283,3 +280,8 @@ jobs:
           path: artifacts/image-evidence/run-*/reports/
           if-no-files-found: error
           retention-days: 7
+
+  component-inputs:
+    needs: guides
+    if: ${{ !cancelled() && needs.guides.outputs.guide_only != 'true' }}
+    uses: ./.github/workflows/component-inputs.yml

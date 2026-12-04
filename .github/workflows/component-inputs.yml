@@ -1,0 +1,77 @@
+name: Package pinned component sources
+on:
+  workflow_call:
+    outputs:
+      artifact-id:
+        description: Private artifact containing the three pinned Git trees and their tip objects
+        value: ${{ jobs.package.outputs.artifact-id }}
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: component-source-read
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - name: Require a private same-repository run
+        if: github.event.repository.private != true || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)
+        run: exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            versions.json
+            scripts/ci/component_inputs.py
+          sparse-checkout-cone-mode: false
+      - id: fetch
+        name: Fetch exact commits with per-repository read access
+        shell: bash
+        env:
+          MAP_KEY: ${{ secrets.VARDRSEC_MAP_READ_KEY }}
+          RUNNER_KEY: ${{ secrets.VARDRSEC_RUNNER_READ_KEY }}
+          GATE_KEY: ${{ secrets.VARDRSEC_GATE_READ_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          keys=$(mktemp -d "$RUNNER_TEMP/component-keys.XXXXXXXX")
+          trap 'rm -rf -- "$keys"' EXIT
+          : "${MAP_KEY:?Missing VardrMap deploy key}" "${RUNNER_KEY:?Missing VardrRunner deploy key}" "${GATE_KEY:?Missing VardrGate deploy key}"
+          printf '%s\n' "$MAP_KEY" > "$keys/map"
+          printf '%s\n' "$RUNNER_KEY" > "$keys/runner"
+          printf '%s\n' "$GATE_KEY" > "$keys/gate"
+          unset MAP_KEY RUNNER_KEY GATE_KEY
+          # GitHub's published ED25519 SSH host key.
+          printf '%s\n' 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$keys/known_hosts"
+
+          sources=$(mktemp -d "$RUNNER_TEMP/component-sources.XXXXXXXX")
+          fetch_component() {
+            local name=$1 repo=$2 sha mirror ssh_command
+            sha=$(jq -er --arg name "$name" --arg repo "VardrSec/$repo" \
+              '.components[$name] | select(.repository == $repo) | .commit | select(test("^[0-9a-f]{40}$"))' versions.json)
+            mirror="$sources/$name.git"
+            git init --quiet --bare "$mirror"
+            printf -v ssh_command '%q ' ssh -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes \
+              -o IdentityAgent=none -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null \
+              -o "UserKnownHostsFile=$keys/known_hosts" -i "$keys/$name"
+            GIT_SSH_COMMAND="$ssh_command" git --git-dir="$mirror" fetch --quiet --no-tags --depth=1 \
+              "git@github.com:VardrSec/$repo.git" "$sha:refs/heads/pinned"
+            test "$(git --git-dir="$mirror" rev-parse 'refs/heads/pinned^{commit}')" = "$sha"
+          }
+          fetch_component map VardrMap
+          fetch_component runner VardrRunner
+          fetch_component gate VardrGate
+          echo "directory=$sources" >> "$GITHUB_OUTPUT"
+      - name: Pack only pinned objects after the deploy keys have been removed
+        env:
+          MIRRORS: ${{ steps.fetch.outputs.directory }}
+        run: python3 scripts/ci/component_inputs.py pack "$MIRRORS" "$RUNNER_TEMP/component-inputs"
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: pinned-component-inputs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/component-inputs/*.pack
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
