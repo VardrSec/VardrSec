@@ -174,7 +174,8 @@ presents a certificate issued by that CA. Review the trust scope shown before
 approving enrollment. You can skip this step and return later.
 
 Once the CA is trusted, create the first account or choose to use an existing
-one. If you create an account, enter its passphrase privately in the terminal.
+one. Enter and confirm a 15–128-character passphrase privately in the terminal.
+If the passphrase is invalid or the entries differ, setup asks again.
 Finish setup prints the sign-in URL and opens it in a desktop browser when available.
 See the [platform instructions](#explicit-certificate-trust) for availability and
 the command to resume from the installed folder with services running.
