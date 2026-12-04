@@ -5,10 +5,12 @@ import hashlib
 import ipaddress
 import json
 import os
+import platform
 from pathlib import Path
 import re
 import secrets
 import shutil
+import socket
 import ssl
 import stat
 import subprocess
@@ -416,6 +418,7 @@ def main():
             "start",
             "stop",
             "export-ca",
+            "finish-setup",
             "bootstrap",
             "database-role",
             "doctor",
@@ -1143,9 +1146,71 @@ No scans were started."""
     return INSTALL_NEXT.format(browser_address=browser_address)
 
 
+def interactive_trust_provider():
+    if not (sys.stdin.isatty() and sys.stdout.isatty() and sys.stderr.isatty()):
+        return None
+    if sys.platform == "win32" and (ROOT / "windows_trust.py").is_file():
+        from windows_trust import offer_trust
+        return offer_trust
+    if sys.platform == "linux" and (ROOT / "ubuntu_trust.py").is_file():
+        try:
+            release = platform.freedesktop_os_release()
+        except OSError:
+            return None
+        if release.get("ID") == "ubuntu" and release.get("VERSION_ID") == "24.04":
+            from ubuntu_trust import offer_trust
+            return offer_trust
+    return None
+
+
+def verify_browser_ca(browser_address):
+    match = re.fullmatch(r"https://localhost:([0-9]{1,5})", browser_address)
+    if not match or not 1 <= int(match[1]) <= 65535:
+        raise ValueError("Finish setup requires a published localhost HTTPS port. See docs/installation.md.")
+    exported = ssl.PEM_cert_to_DER_cert((ROOT / "trust/root.crt").read_text(encoding="ascii"))
+    with tempfile.TemporaryDirectory() as directory:
+        live = Path(directory) / "proxy-root.crt"
+        compose("cp", "proxy:/data/caddy/pki/authorities/local/root.crt", str(live),
+                capture_output=True, text=True, timeout=15)
+        live_der = ssl.PEM_cert_to_DER_cert(live.read_text(encoding="ascii"))
+    if exported != live_der:
+        raise ValueError("The exported CA differs from the running proxy. Check the installation and export its CA again.")
+    # Verify that the local HTTPS server presents a valid localhost chain to this
+    # particular root before offering to add it to a broader trust store.
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.load_verify_locations(cadata=ssl.DER_cert_to_PEM_cert(exported))
+    with socket.create_connection(("127.0.0.1", int(match[1])), timeout=10) as connection:
+        with context.wrap_socket(connection, server_hostname="localhost"):
+            pass
+    return exported
+
+
+def bootstrap_account(username, *, generated=False):
+    compose("exec", *(["-T"] if generated else []), "api", "python", "-m", "local_accounts",
+            "init", "--username", username, *(["--generate-password"] if generated else []))
+
+
+def finish_full_setup(offer_trust, browser_address, username):
+    import webbrowser
+
+    if not offer_trust(verify_browser_ca(browser_address)):
+        print("Certificate trust skipped. You can run finish-setup later.")
+        return
+    while True:
+        answer = input(f"Create the first account ({username})? Enter n if you already have one [Y/n]: ").strip().lower()
+        if answer in ("", "y", "yes"):
+            bootstrap_account(username)
+            break
+        if answer in ("n", "no"):
+            break
+    print(f"Sign in at {browser_address}", flush=True)
+    if sys.platform == "win32" or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
+        webbrowser.open(browser_address)
+
+
 def dispatch(args, parser):
     mapless = read_mode(ROOT) == "mapless" or (args.action in ("install", "sources") and getattr(args, "mapless", False))
-    if mapless and args.action in ("configure", "database-role", "bootstrap", "export-ca"):
+    if mapless and args.action in ("configure", "database-role", "bootstrap", "export-ca", "finish-setup"):
         raise ValueError(f"{args.action} is a Full installation operation; Mapless state is retained. See docs/mapless.md")
     if args.action == "install":
         if mapless:
@@ -1219,7 +1284,22 @@ def dispatch(args, parser):
                     file=sys.stderr,
                 )
                 raise
-        print(installation_instructions(browser_address))
+        offer_trust = interactive_trust_provider()
+        if offer_trust is None:
+            print(installation_instructions(browser_address))
+        else:
+            print("Installed. Finish setup can verify your local certificate and open sign-in.", flush=True)
+            try:
+                finish_full_setup(offer_trust, browser_address, args.username)
+            except (OSError, ValueError, EOFError, KeyboardInterrupt, subprocess.SubprocessError) as error:
+                print(f"Installation succeeded. Finish setup stopped: {error}", file=sys.stderr)
+                print("Run vardrsec.py finish-setup again or follow docs/installation.md.", file=sys.stderr)
+    elif args.action == "finish-setup":
+        offer_trust = interactive_trust_provider()
+        if offer_trust is None:
+            raise ValueError("Finish setup needs an interactive terminal on a supported host. See docs/installation.md.")
+        model = json.loads(compose("config", "--format", "json", capture_output=True, text=True).stdout)
+        finish_full_setup(offer_trust, full_browser_address(model), args.username)
     elif args.action == "configure":
         configure(getattr(args, "prepared_configuration", None))
     elif args.action == "sources":
@@ -1290,19 +1370,7 @@ def dispatch(args, parser):
             "Exported only the public root certificate. Follow docs/installation.md to enroll trust explicitly."
         )
     elif args.action == "bootstrap":
-        generated = args.generate_password
-        compose(
-            "exec",
-            *(["-T"] if generated else []),
-            "api",
-            "python",
-            "-m",
-            "local_accounts",
-            "init",
-            "--username",
-            args.username,
-            *(["--generate-password"] if generated else []),
-        )
+        bootstrap_account(args.username, generated=args.generate_password)
     elif args.action == "runner":
         # The installed image set (.active-images.json after an update or restore)
         # is selected by compose(), unlike a plain `docker compose run`.

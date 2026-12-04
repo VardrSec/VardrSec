@@ -83,7 +83,9 @@ class EncryptionTests(unittest.TestCase):
             fixtures.RecoveryTests().snapshot(source)
             # Cover a current Full bundle, including optional portable launchers.
             metadata = json.loads((source / "snapshot.json").read_text())
-            for name in recovery.FULL_FILES + recovery.LAUNCHER_FILES:
+            for name in recovery.TRUST_HELPERS:
+                (source / name).write_text("# synthetic " + name)
+            for name in recovery.FULL_FILES + recovery.LAUNCHER_FILES + recovery.TRUST_HELPERS:
                 if not (source / name).exists():
                     (source / name).write_bytes((Path(recovery.__file__).parent / name).read_bytes())
                 metadata["files"][name] = recovery.digest(source / name)

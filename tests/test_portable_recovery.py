@@ -24,6 +24,8 @@ class PortableRecoveryTests(unittest.TestCase):
                 data = (b'POSTGRES_APP_PASSWORD=' + b'a' * 64 + b'\n'
                         if name == '.env' else (repository / name).read_bytes())
                 (source / name).write_bytes(data)
+            for name in recovery.TRUST_HELPERS:
+                (source / name).write_text("# synthetic " + name)
             configuration = {'name': 'synthetic', 'services': {
                 service: {'environment': {name: 'synthetic' for name in names}}
                 for service, names in recovery.PERSISTED_ENV.items()}}
@@ -66,6 +68,7 @@ import recovery, database_roles, updater, backup_crypto, vardrsec, installation_
 for module in (recovery, database_roles, updater, backup_crypto, vardrsec, installation_mode):
     assert pathlib.Path(module.__file__).parent == bundle
 assert 'database_roles.py' in backup_crypto.ALLOWED
+assert set(recovery.TRUST_HELPERS) <= backup_crypto.ALLOWED
 process = MagicMock()
 process.__enter__.return_value = process
 process.stdin = io.BytesIO()
@@ -88,6 +91,8 @@ with patch.object(recovery, 'command') as command, \
     # Windows TEMP may use its 8.3 alias; restore deliberately resolves its root.
     apply.assert_called_once_with(restored.resolve(), 'vardrsec-restore-portable', restoring=True)
 assert (restored / 'database_roles.py').read_bytes() == (bundle / 'database_roles.py').read_bytes()
+for name in recovery.TRUST_HELPERS:
+    assert (restored / name).read_bytes() == (bundle / name).read_bytes()
 assert json.loads((restored / 'restore-receipt.json').read_text())['database_verified'] is True
 assert recovery.validate(bundle) == metadata
 '''
