@@ -1,4 +1,5 @@
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -6,6 +7,23 @@ import unittest
 from unittest.mock import Mock, call, patch
 
 import vardrsec
+
+
+class DatabaseBuildInputs(unittest.TestCase):
+    def test_checked_out_sources_match_recipe_checksums(self):
+        db = Path(__file__).resolve().parents[1] / "db"
+        for recipe, source in (
+            ("Dockerfile", "glibc/glibc_2.41-12+deb13u4+vardr3.dsc"),
+            ("build-krb5.sh", "krb5-CVE-2026-71199.patch"),
+        ):
+            with self.subTest(source=source):
+                path = db / source
+                digest = hashlib.sha256(path.read_bytes()).hexdigest()
+                self.assertTrue(
+                    f"{digest}  {path.name}'" in (db / recipe).read_text(),
+                    f"db/{recipe} has no matching SHA-256 for {path.name} ({digest})",
+                )
+
 
 class BuildOrdering(unittest.TestCase):
     def setUp(self):
