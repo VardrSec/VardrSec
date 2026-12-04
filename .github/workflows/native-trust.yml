@@ -31,3 +31,12 @@ jobs:
           "$RUNNER_TEMP/vardrsec-browser/node_modules/.bin/playwright" install --only-shell chromium
       - name: Verify actual native certificate enrollment and removal
         run: python tests/native_trust/acceptance.py
+  ubuntu-finish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify consent, enrollment, repeat sign-in setup and removal on a disposable host
+        run: python3 tests/native_trust/ubuntu_finish.py

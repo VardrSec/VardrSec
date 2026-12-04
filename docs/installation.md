@@ -312,7 +312,18 @@ macOS (explicit privileged trust enrollment):
 sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain trust/root.crt
 ```
 
-Debian/Ubuntu:
+**Ubuntu 24.04 (system trust).** An interactive Full install shows the public CA's
+SHA-256 fingerprint. Choose **Yes** to add this CA for all users and applications
+that use the system CA store. The default is **No**. Ubuntu may ask for your
+`sudo` password. Finish setup prints the local CA filename for removal and the
+sign-in URL. On a headless host, open the URL in your configured browser.
+To resume from the installed folder with services running:
+
+```sh
+python3 vardrsec.py finish-setup
+```
+
+For manual Debian or Ubuntu enrollment:
 
 ```sh
 sudo install -m 0644 trust/root.crt /usr/local/share/ca-certificates/vardrsec-local.crt
@@ -350,8 +361,10 @@ with the exact recorded fingerprint. This removes the certificate. The `-t` opti
 also requests trust-settings removal, but can hang in non-interactive hosted macOS
 sessions; complete and verify that cleanup interactively with Keychain Access.
 The native CI check requires browser rejection after certificate deletion and
-reports residual trust metadata separately. Linux: remove only
-`/usr/local/share/ca-certificates/vardrsec-local.crt` then run
+reports residual trust metadata separately. On Linux remove the exact public CA
+source you enrolled. Finish setup uses a `vardrsec-<sha256>.crt` filename in
+`/usr/local/share/ca-certificates/`; the manual example above uses
+`/usr/local/share/ca-certificates/vardrsec-local.crt`. Then run
 `sudo update-ca-certificates --fresh`. Remove browser-specific imports separately.
 Do not delete a CA still used by another retained installation.
 
