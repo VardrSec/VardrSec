@@ -49,8 +49,8 @@ inside the inert inner tar files; neither command extracts them.
   obtained from the same untrusted location as the archive is insufficient to
   establish authenticity.
 - These archives do not include transitive dependencies, base-image sources,
-  generated build inputs or all corresponding source. The [license/source
-  review](release-license-review-2026-11-11.md) remains separate.
+  generated build inputs or all corresponding source. See the
+  [license inventory](release-license-inventory.md#before-release-approval) for the separate release review.
 - Versions describe source snapshots. Component source pins may precede later
   component versions; the included `versions.json` and manifest are authoritative.
 - No approval, release-readiness flag or published-image metadata is changed.
