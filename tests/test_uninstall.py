@@ -61,6 +61,21 @@ class UninstallTests(unittest.TestCase):
         self.assertTrue(self.cert.exists())
         self.assertTrue(self.env.exists())
 
+    def test_command_only_registration_is_reported_and_removed_after_confirmation(self):
+        self.env.unlink()
+        self.cert.unlink()
+        with patch("uninstall._powershell_command", return_value=True) as command:
+            self.cli("--dry-run")
+            command.assert_called_once_with(self.root, "Inspect")
+            command.reset_mock()
+            with patch("builtins.input", return_value="n"):
+                self.cli()
+            command.assert_called_once_with(self.root, "Inspect")
+            command.reset_mock()
+            self.cli("--yes")
+            self.assertEqual([c.args for c in command.call_args_list],
+                             [(self.root, "Inspect"), (self.root, "Remove")])
+
     def test_mismatched_ca_or_native_store_failure_preserves_proof_before_teardown(self):
         self.read_ca.return_value = b"other"
         with self.assertRaisesRegex(ValueError, "differs"):

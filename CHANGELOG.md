@@ -8,6 +8,9 @@
 
 ## Unreleased
 
+- The Windows installer registers a per-user `vardrsec` command for PowerShell.
+  Existing installations can enable it with `.\install.ps1 --register-command`.
+
 - Add `vardrsec.py uninstall` to remove a Full or Mapless installation, including
   its Docker data and local certificate trust.
 

@@ -53,6 +53,11 @@ Windows PowerShell:
 .\install.ps1 --full
 ```
 
+After setup, type `vardrsec --help` in PowerShell to see every distribution
+command. The command works from any directory and in new PowerShell sessions.
+For an existing checkout, pull the update and run `.\install.ps1 --register-command`
+once from its folder. This also selects which checkout to use if you have several.
+
 Ubuntu:
 
 ```sh
@@ -70,7 +75,8 @@ If interrupted before installation state exists, fix the cause and retry the
 same installer. It preserves existing configuration and source checkouts. Once
 state volumes exist, installation refuses: use the failed step or `start` rather
 than deleting state. If services started before CA export failed, run
-`python3 vardrsec.py export-ca` (Windows: `py -3`) and continue below.
+`python3 vardrsec.py export-ca` and continue below. In PowerShell you can run
+`py -3 .\vardrsec.py export-ca` even if setup stopped before command registration.
 See [installation safeguards](#installation-safeguards) for the exact boundaries.
 
 ### Reuse a qualified PostgreSQL image
@@ -189,7 +195,7 @@ If you need a first account, run the command for your platform:
 
 ```powershell
 # Windows
-py -3 vardrsec.py bootstrap --username operator
+vardrsec bootstrap --username operator
 ```
 
 ```sh
@@ -236,8 +242,9 @@ not a fresh installer or `down --volumes`.
 ## Configuration reference
 
 The rest of this guide documents configuration, trust, diagnostics and safety
-boundaries for that same installation. Commands use Ubuntu's `python3`; replace
-it with `py -3` on Windows (or a verified Python 3.10+ `python` command).
+boundaries for that same installation. In PowerShell, replace
+`python3 vardrsec.py` in the examples with `vardrsec`. When an example contains
+a standalone `--` separator, type `'--'` with the quotes so PowerShell passes it through.
 
 Configuration creates random database/signing secrets and refuses to overwrite
 `.env`. Protect it with user-only permissions/ACLs. Never commit it or print
@@ -316,7 +323,7 @@ prints the enrolled certificate's thumbprint for removal. With services running,
 you can return to these prompts from the installed folder:
 
 ```powershell
-py -3 vardrsec.py finish-setup
+vardrsec finish-setup
 ```
 
 For manual enrollment in PowerShell:
@@ -417,7 +424,7 @@ In Windows PowerShell, read the Runner key privately and send a one-shot report:
 ```powershell
 $key = Read-Host 'Runner API key' -AsSecureString
 $env:VARDRMAP_API_KEY = [System.Net.NetworkCredential]::new('', $key).Password
-py -3 vardrsec.py doctor
+vardrsec doctor
 .\runner.ps1 heartbeat
 ```
 
@@ -470,13 +477,13 @@ them. Never use `down --volumes` on a retained installation. Core start/stop com
 
 ## Uninstall VardrSec
 
-Open a terminal in the folder you installed from. In PowerShell run:
+In PowerShell, run this from any folder to remove the registered installation:
 
 ```powershell
-python .\vardrsec.py uninstall
+vardrsec uninstall
 ```
 
-On Ubuntu or macOS, use `python3 ./vardrsec.py uninstall`. Both Full and Mapless
+On Ubuntu or macOS, run `python3 ./vardrsec.py uninstall` from the installation folder. Both Full and Mapless
 use the same command. It lists the Docker resources and local files it found.
 Answer **y** to permanently erase the listed data, including accounts, engagements
 and Runner history in this installation. To see the list without making changes,
@@ -500,7 +507,8 @@ that browser’s settings. A restored copy using the same CA shares its trust.
 
 Docker-based Runner and Gate are included in the uninstall. If you also installed
 VardrRunner separately with pipx, add `--include-pipx-runner` to remove that
-package and any packages injected into that pipx environment. The preview names
+package and any packages injected into that pipx environment. Interactive
+uninstall also offers this choice. The preview names
 them. Its independent host profile can contain other work. Docker’s shared build
 cache is kept. The source checkout,
 backups, exports, and files that the command identifies as user-owned stay on

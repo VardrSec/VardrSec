@@ -133,6 +133,23 @@ class RecoveryTests(unittest.TestCase):
                 archive.assert_not_called()
                 self.assertFalse((Path(directory) / "backup").exists())
 
+    def test_powershell_command_is_optional_for_full_and_mapless_snapshots(self):
+        name = recovery.POWERSHELL_COMMAND
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.assertEqual(recovery.launcher_files(root), ())
+            (root / name).write_text("# command registration")
+            self.assertEqual(recovery.launcher_files(root), (name,))
+            for version, base in ((5, recovery.FULL_FILES), (6, recovery.MAPLESS_FILES)):
+                self.assertEqual(recovery.snapshot_files(version), base)
+                self.assertEqual(recovery.snapshot_files(version, metadata={"files": [name]}), base + (name,))
+            with self.assertRaisesRegex(ValueError, "Full or Mapless"):
+                recovery.snapshot_files(4, metadata={"files": [name]})
+            (root / name).unlink()
+            (root / name).mkdir()
+            with self.assertRaisesRegex(ValueError, "regular file"):
+                recovery.launcher_files(root)
+
     def test_trust_helpers_are_independently_optional_for_full_snapshots(self):
         for included in ((), ("windows_trust.py",), ("ubuntu_trust.py",), recovery.TRUST_HELPERS):
             with self.subTest(included=included), tempfile.TemporaryDirectory() as directory:
@@ -409,6 +426,7 @@ class RecoveryTests(unittest.TestCase):
             for name in recovery.MAPLESS_FILES + recovery.LAUNCHER_FILES:
                 if name != installation_mode.MARKER:
                     (source / name).write_bytes((repository / name).read_bytes())
+            (source / recovery.POWERSHELL_COMMAND).write_text("# synthetic command registration")
             installation_mode.write_mode(source, "mapless")
             configuration = {"name": "synthetic", "services": {"runner": {}}}
             process = MagicMock()
@@ -443,7 +461,7 @@ class RecoveryTests(unittest.TestCase):
             self.assertFalse(any((bundle / name).exists() for name in (".env", "database.dump", "Caddyfile")))
             self.assertEqual(installation_mode.read_mode(restored), "mapless")
             self.assertEqual(installation_mode.read_project(restored), "vardrsec-restore-mapless")
-            for name in recovery.LAUNCHER_FILES:
+            for name in recovery.LAUNCHER_FILES + (recovery.POWERSHELL_COMMAND,):
                 self.assertEqual((restored / name).read_bytes(), (source / name).read_bytes())
             active = json.loads((restored / ".active-images.mapless.json").read_text())
             self.assertEqual(active["name"], "vardrsec-restore-mapless")
