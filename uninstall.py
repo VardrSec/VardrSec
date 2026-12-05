@@ -11,6 +11,7 @@ import re
 import ssl
 import stat
 import subprocess
+import sys
 import tempfile
 
 from installation_mode import read_mode, read_project
@@ -118,6 +119,41 @@ def _show(label, items):
         print(f"{label}: " + ", ".join(map(str, items)))
 
 
+def _powershell_command(root, action):
+    helper = Path(__file__).with_name("powershell_command.ps1")
+    if os.name != "nt" or not (root / helper.name).is_file() or not helper.is_file():
+        return False
+    shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    result = subprocess.run(
+        [str(shell), "-NoLogo", "-NoProfile", "-NonInteractive", "-File", str(helper),
+         "-Action", action, "-Installation", str(root)],
+        capture_output=True, text=True,
+    )
+    if result.returncode:
+        raise ValueError(f"Could not {action.lower()} the PowerShell command: {result.stderr.strip()}")
+    return result.stdout.strip() == "registered"
+
+
+def _select_pipx_runner(args):
+    if args.include_pipx_runner:
+        return uninstall_files.inspect_pipx_runner()
+    if args.yes or args.dry_run or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return False
+    try:
+        packages = uninstall_files.inspect_pipx_runner()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        print("Could not verify a separate pipx VardrRunner environment. It will be kept.")
+        return False
+    if packages:
+        try:
+            reply = input(f"Also remove the separate pipx environment ({', '.join(packages)})? [y/N] ")
+        except EOFError:
+            return False
+        if reply.strip().lower() in ("y", "yes"):
+            return packages
+    return False
+
+
 def uninstall(root, args):
     project = installed_project(root)
     files = uninstall_files.inspect_files(root)
@@ -125,7 +161,7 @@ def uninstall(root, args):
     run_docker = partial(uninstall_docker._docker, command=command)
     docker = uninstall_docker.plan(root, project, run=run_docker) if project else None
     exported = exported_ca(root)
-    pipx_runner = args.include_pipx_runner and uninstall_files.inspect_pipx_runner()
+    registered = _powershell_command(root, "Inspect")
     print(f"Installation folder: {root}")
     if docker:
         print(f"Docker project: {project}")
@@ -137,6 +173,9 @@ def uninstall(root, args):
     _show("Installation files", files.files)
     _show("Source caches", files.caches)
     _show("Kept", files.retained)
+    if registered:
+        print("Remove the current user's vardrsec PowerShell command for this checkout.")
+    pipx_runner = _select_pipx_runner(args)
     if pipx_runner:
         _show("Packages in the separate pipx VardrRunner environment", pipx_runner)
         print("The independent Runner profile (~/.vardrmap) stays on disk.")
@@ -144,7 +183,7 @@ def uninstall(root, args):
         print("Public CA SHA-256: " + hashlib.sha256(exported).digest().hex(":").upper())
     if exported is not None or (docker and (docker.proxy_id or docker.proxy_volume)):
         print("Remove this installation's exact CA from the host trust store.")
-    if not (docker or files.files or files.caches or exported or pipx_runner):
+    if not (docker or files.files or files.caches or exported or pipx_runner or registered):
         print("No installed distribution state found.")
         return
     if args.dry_run:
@@ -173,6 +212,8 @@ def uninstall(root, args):
     if pipx_runner:
         uninstall_files.remove_pipx_runner(pipx_runner)
     uninstall_files.remove_files(root, files)
+    if registered:
+        _powershell_command(root, "Remove")
     if docker:
         (root / uninstall_docker.RETRY).unlink(missing_ok=True)
     print("VardrSec uninstalled. The distribution checkout is available for a fresh install.")

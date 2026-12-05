@@ -36,7 +36,7 @@ Windows PowerShell:
 
 ```powershell
 .\install.ps1 --mapless
-py -3 vardrsec.py doctor
+vardrsec doctor
 .\runner.ps1 workspace create "Local assessment"
 ```
 
@@ -49,8 +49,9 @@ python3 vardrsec.py doctor
 ```
 
 Both installers delegate to `vardrsec.py install --mapless`. The remaining
-examples use `python3`; on Windows replace it with `py -3` and use one line
-instead of Bash's `\` continuations. Keep the returned workspace ID.
+examples use `python3 vardrsec.py`; in PowerShell use `vardrsec` and use one line
+instead of Bash's `\` continuations. Type a standalone `--` separator as `'--'`
+so PowerShell passes it through. Keep the returned workspace ID.
 The mode marker selects the Mapless model on subsequent commands. Installation
 builds the pinned Runner/Gate toolkit and creates a stopped Runner container.
 Nuclei is not bundled; its [optional native Runner path](../README.md#optional-nuclei)
