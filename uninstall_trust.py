@@ -24,8 +24,14 @@ try {
         if ([Convert]::ToBase64String($entry.RawData) -cne $public) {
             throw "A different certificate has the same thumbprint in $location."
         }
-        Remove-Item -LiteralPath $path -ErrorAction Stop
-        if (Test-Path -LiteralPath $path) { throw "The certificate is still in $location." }
+        try {
+            Remove-Item -LiteralPath $path -ErrorAction Stop
+            if (Test-Path -LiteralPath $path) { throw "The certificate is still in $location." }
+        } catch {
+            [Console]::Error.WriteLine($_.Exception.Message)
+            if ($location -eq 'CurrentUser') { exit 3 }
+            exit 4
+        }
     }
 } finally { $cert.Dispose() }
 """
@@ -35,13 +41,21 @@ def _remove_windows(der):
     powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
     # EncodedCommand preserves embedded PowerShell quotes on the Win32 command line.
     script = base64.b64encode(_WINDOWS_REMOVE.encode("utf-16le")).decode("ascii")
+    # The Cert: provider refuses CurrentUser Root removal if its host forbids UI.
+    flags = [] if sys.stdin.isatty() else ["-NonInteractive"]
     result = subprocess.run(
-        [str(powershell), "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", script],
+        [str(powershell), "-NoLogo", "-NoProfile", *flags, "-EncodedCommand", script],
         input=base64.b64encode(der) + b"\n",
     )
+    if result.returncode == 3:
+        raise ValueError("Could not confirm removal of the current-user root certificate. "
+                         "Retry vardrsec uninstall in a local interactive PowerShell window "
+                         "and approve the Windows certificate prompt.")
+    if result.returncode == 4:
+        raise ValueError("Could not remove the machine-wide root certificate. "
+                         "Retry from an elevated terminal under the same account.")
     if result.returncode:
-        raise ValueError("Could not remove the exact Windows root certificate. If you enrolled it "
-                         "machine-wide, retry from an elevated terminal under the same account.")
+        raise ValueError("Could not verify removal of the exact Windows root certificate.")
 
 
 def _remove_ubuntu(der):

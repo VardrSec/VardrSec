@@ -27,12 +27,21 @@ class UninstallTrustTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Restore the helper"):
                 trust._remove_ubuntu(self.der)
 
-    def test_windows_failure_propagates_and_der_goes_only_on_stdin(self):
-        with patch.object(os, "environ", {**os.environ, "SystemRoot": "C:/Windows"}), \
-                patch.object(trust.subprocess, "run", return_value=Mock(returncode=1)) as run, \
-                self.assertRaisesRegex(ValueError, "elevated terminal"):
-            trust._remove_windows(self.der)
-        self.assertEqual(run.call_args.kwargs["input"], base64.b64encode(self.der) + b"\n")
+    def test_windows_allows_consent_from_a_terminal_and_sends_der_on_stdin(self):
+        for interactive in (True, False):
+            with self.subTest(interactive=interactive), patch.dict(os.environ, SystemRoot="C:/Windows"), \
+                    patch.object(sys.stdin, "isatty", return_value=interactive), \
+                    patch.object(trust.subprocess, "run", return_value=Mock(returncode=0)) as run:
+                trust._remove_windows(self.der)
+                self.assertEqual("-NonInteractive" in run.call_args.args[0], not interactive)
+                self.assertEqual(run.call_args.kwargs["input"], base64.b64encode(self.der) + b"\n")
+
+    def test_windows_reports_the_store_that_needs_attention(self):
+        for code, message in ((3, "interactive PowerShell"), (4, "elevated terminal"), (1, "verify removal")):
+            with self.subTest(code=code), patch.dict(os.environ, SystemRoot="C:/Windows"), \
+                    patch.object(trust.subprocess, "run", return_value=Mock(returncode=code)), \
+                    self.assertRaisesRegex(ValueError, message):
+                trust._remove_windows(self.der)
 
     @unittest.skipUnless(os.name == "nt", "uses the native PowerShell runtime")
     def test_windows_removes_only_matching_entries_using_in_memory_stores(self):
@@ -51,7 +60,12 @@ $entries[$user] = $sample
 $entries['unrelated'] = $sample
 function Test-Path($LiteralPath) { $entries.ContainsKey($LiteralPath) }
 function Get-Item($LiteralPath) { $entries[$LiteralPath] }
-function Remove-Item($LiteralPath) { $entries.Remove($LiteralPath) }
+function Remove-Item($LiteralPath) {
+    if ($LiteralPath -eq $user -and [Environment]::GetCommandLineArgs() -contains '-NonInteractive') {
+        throw 'The operation is on user root store and UI is not allowed.'
+    }
+    $entries.Remove($LiteralPath)
+}
 function Supply-Der { [Console]::SetIn([IO.StringReader]::new([Convert]::ToBase64String($sample.RawData))) }
 """
         check = r"""
@@ -68,11 +82,8 @@ if (!$entries.ContainsKey($user)) { throw 'unrelated certificate removed' }
 exit 0
 """
         script = harness + "\nfunction Remove-TestRoots {\n" + trust._WINDOWS_REMOVE + "\n}\n" + check
-        powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-        encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
-        result = subprocess.run([str(powershell), "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
-                                capture_output=True, text=True, timeout=30)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        with patch.object(trust, "_WINDOWS_REMOVE", script), patch.object(sys.stdin, "isatty", return_value=True):
+            trust._remove_windows(self.der)
 
     def test_ubuntu_unlinks_only_matching_sources_and_refreshes_bundle(self):
         for legacy_der in (self.der, b"another installation"):

@@ -20,8 +20,7 @@ class PowerShellInstallerTests(unittest.TestCase):
         self.root.mkdir()
         self.modules = self.root.parent / "modules"
         self.modules.mkdir()
-        self.env = {**os.environ, "PSModulePath": str(self.modules) + os.pathsep + os.environ.get("PSModulePath", ""),
-                    "VARDR_TEST_MODULE_ROOT": str(self.modules), "VARDR_TEST_INSTALL_EXIT": "0"}
+        self.env = {**os.environ, "VARDR_TEST_MODULE_ROOT": str(self.modules), "VARDR_TEST_INSTALL_EXIT": "0"}
         self.shell = str(Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe")
         shutil.copyfile(ROOT / "install.ps1", self.root / "install.ps1")
         shutil.copyfile(ROOT / "powershell_command.ps1", self.root / "module-helper.ps1")
@@ -37,8 +36,8 @@ class PowerShellInstallerTests(unittest.TestCase):
             "print('forwarded ' + repr(sys.argv[1:]))\n")
 
     def ps(self, *args):
-        # Windows PowerShell can reconstruct PSModulePath when launched from pwsh.
-        setup = "$env:PSModulePath = $env:VARDR_TEST_MODULE_ROOT + ';' + $env:PSModulePath; "
+        # Keep the user's installed vardrsec command out of this disposable checkout.
+        setup = "$env:PSModulePath = $env:VARDR_TEST_MODULE_ROOT + ';' + (Join-Path $PSHOME 'Modules'); "
         if args[0] == "-File":
             command = "& " + " ".join("'" + v.replace("'", "''") + "'" for v in args[1:]) + "; exit $LASTEXITCODE"
         else:

@@ -224,7 +224,7 @@ def main(root, argv):
     parser.add_argument("--installation", type=Path, metavar="FOLDER",
                         help="Uninstall an older distribution from its installation folder")
     parser.add_argument("--dry-run", action="store_true", help="Preview the installation and resources to remove")
-    parser.add_argument("--yes", action="store_true", help="Confirm permanent removal without prompting")
+    parser.add_argument("-y", "--yes", action="store_true", help="Skip the VardrSec uninstall confirmation")
     parser.add_argument("--include-pipx-runner", action="store_true",
                         help="Also uninstall this user's separate pipx vardrrunner package")
     parser.add_argument("--ca-sha256", type=_fingerprint, metavar="FINGERPRINT",
