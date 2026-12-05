@@ -201,9 +201,24 @@ Enter a passphrase privately, restart your browser and sign in at the HTTPS addr
 printed by the installer. Firefox or another browser with a separate trust store
 may need the same public CA imported explicitly.
 
-## 4. Connect Runner and perform the first assessment
+## 4. Organize your first engagement
 
-Follow [bootstrap and diagnostics](#bootstrap-and-diagnostics) to generate a
+You can organize a program's scope in the dashboard as soon as you sign in.
+These steps only save records in Map. You can connect Runner later.
+
+1. Under **Create your first engagement**, enter the HackerOne program name,
+   change **Engagement type** from **Pentest** to **Bug Bounty**, and select
+   **Create Engagement**. You can also record the program URL in **Engagement URL**.
+2. **Scope** opens after you create the first Bug Bounty engagement. Under
+   **Import from a scope CSV**, paste the contents of
+   the program's HackerOne scope CSV into **Scope CSV** and select **Preview**.
+3. Review the in-scope, out-of-scope, duplicate and skipped counts. Select
+   **Import** to save the new items. If you have no CSV, use **Add In-Scope Asset**
+   or **Add Out-of-Scope Asset** to record assets individually.
+
+## 5. Connect Runner and perform the first assessment
+
+When you want to use the bundled Runner, follow [bootstrap and diagnostics](#bootstrap-and-diagnostics) to generate a
 Runner-only key and check contact. Then follow the
 [first-assessment walkthrough](#first-assessment-walkthrough) for the explicit
 manual Gate workflow. Queueing alone does not execute work.
@@ -389,10 +404,8 @@ your shell environment when invoking `python3 vardrsec.py doctor`; do not put th
 in shell command arguments or an image. Runner mounts only the public CA read-only.
 The initial local user retains the normal organization/ownership permission rules.
 
-The Connect Runner panel's native installation, `init` and tool-install commands
-apply to native components. Full already includes its pinned Runner and Gate
-toolkit: use **Generate Runner Key**, then the distribution `doctor`, `heartbeat`
-and `runner --` commands below with the installed images.
+Full includes the pinned Runner and Gate toolkit. Use **Generate Runner Key** in
+Settings, then run the distribution commands below from your installation folder.
 
 Alternatively, in a private terminal, generate a secure password instead of typing
 one: `python3 vardrsec.py bootstrap --username operator --generate-password`.

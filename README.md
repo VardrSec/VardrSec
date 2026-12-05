@@ -51,7 +51,8 @@ Existing installations change only through their explicit controlled update path
 
 ## Start using the platform
 
-For Full, follow the [first-assessment walkthrough](docs/installation.md#first-assessment-walkthrough).
+After signing in to Full, [create your first engagement and import HackerOne scope](docs/installation.md#4-organize-your-first-engagement).
+When you want to run an assessment, follow the [first-assessment walkthrough](docs/installation.md#first-assessment-walkthrough).
 See a [sanitized assessment from policy through evidence and retest](docs/assessment-example.md).
 Create an engagement, record written authorization and scope, review expected
 access for each identity, and explicitly execute the approved work. Queueing a

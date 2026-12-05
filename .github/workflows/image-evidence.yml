@@ -186,6 +186,16 @@ jobs:
             docker rm "$id" >/dev/null
             trap - EXIT
           done
+          {
+            echo '### Native source checksum manifests'
+            echo '```text'
+            sha256sum artifacts/native-source-delivery/*/SHA256SUMS
+            echo '```'
+            echo '### Database libxml2 verification receipt'
+            echo '```json'
+            cat artifacts/native-source-delivery/libxml2-runtime-custody.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Preserve exact-image runtime notice evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -193,15 +203,7 @@ jobs:
           name: runtime-notice-evidence
           path: artifacts/runtime-notices/
           if-no-files-found: error
-          retention-days: 30
-      - name: Preserve verified native corresponding-source delivery
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: native-source-delivery
-          path: artifacts/native-source-delivery/
-          if-no-files-found: error
-          retention-days: 30
+          retention-days: 1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with:
           go-version: '1.27.4'
@@ -245,7 +247,7 @@ jobs:
             artifacts/gosu-build-info.txt
             artifacts/gosu-go-reachability.txt
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
       - name: Verify the configured proxy JWK ingress boundary
         run: python tests/proxy_jwk_boundary.py --caddy "$RUNNER_TEMP/caddy"
       - name: Preserve proxy boundary evidence
@@ -255,7 +257,7 @@ jobs:
           name: proxy-jwk-boundary
           path: artifacts/proxy-jwk-boundary/receipt.json
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 1
       - name: Preserve exact proxy source and binary custody
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -263,7 +265,7 @@ jobs:
           name: proxy-source-custody
           path: artifacts/native-source-delivery/proxy-go-jose-v3/
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 1
       - name: Preserve raw proxy reachability
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -271,7 +273,7 @@ jobs:
           name: proxy-go-reachability
           path: artifacts/proxy-go-reachability.txt
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
       - name: Preserve image evidence, including blocked findings
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -279,7 +281,7 @@ jobs:
           name: development-image-evidence
           path: artifacts/image-evidence/run-*/reports/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
 
   component-inputs:
     needs: guides

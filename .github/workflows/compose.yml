@@ -160,7 +160,7 @@ jobs:
           name: mapless-installed-gate-acceptance
           path: artifacts/installed-gate/mapless.json
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 1
   installation:
     needs: [guides, database]
     if: >-
@@ -276,7 +276,7 @@ jobs:
           name: installed-acl-runtime
           path: artifacts/acl-runtime/
           if-no-files-found: ignore
-          retention-days: 30
+          retention-days: 1
       - name: Verify read-only glibc locale and environment exposure (CVE-2026-84243)
         run: python tests/glibc_locale_acceptance.py
       - name: Verify least-privilege database role (fresh install, existing-volume upgrade, recovery)
@@ -288,7 +288,7 @@ jobs:
           name: database-role-receipt
           path: artifacts/role-receipt/
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 1
       - name: Verify container privilege posture (register decision R1)
         run: python tests/container_capabilities_acceptance.py
       - name: Preserve container capability receipt
@@ -298,7 +298,7 @@ jobs:
           name: container-capabilities
           path: artifacts/container-capabilities/
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 1
       - name: Preserve glibc locale receipt
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -306,7 +306,7 @@ jobs:
           name: glibc-locale-exposure
           path: artifacts/glibc-locale/
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 1
       - name: Remove only the disposable Ubuntu installation CA
         if: always()
         run: python tests/ubuntu_installation.py cleanup
@@ -317,7 +317,7 @@ jobs:
           name: installed-gate-acceptance
           path: artifacts/installed-gate/
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 1
       - name: Verify portable recovery and migration failure
         run: python tests/recovery_acceptance.py
       - name: Stop restored disposable fixture

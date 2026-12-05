@@ -91,4 +91,4 @@ jobs:
           name: kerberos-image-acceptance
           path: artifacts/kerberos-image/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 1

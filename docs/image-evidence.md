@@ -118,8 +118,8 @@ connectivity; it does not upload image archives or reports to a scanning service
 
 The exported archive for each service is deleted after scanning, including on
 failure. Reports and the cache remain under ignored `artifacts/image-evidence/`.
-CI retains only the reports/logs/receipt for seven days, including partial failure
-evidence. Use this workflow for the declared development builds; review metadata
+Downloadable reports, diagnostic logs and receipts expire after one day, including
+those from failed runs. Use this workflow for the declared development builds; review metadata
 before sharing reports from private images. No platform volumes, credentials or
 engagement data are mounted. No images, signatures or releases are published.
 

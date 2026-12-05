@@ -162,7 +162,7 @@ def map_source_revision():
 
 # Exact shipped Full model, normalized for checkout line endings. Updating the
 # model requires reviewing this fresh-install boundary alongside its tests.
-STANDARD_FULL_SHA256 = "5e747c413208170125cbdfd1109e64ecca282558092cab31631da34ea8752fda"
+STANDARD_FULL_SHA256 = "6ecd2041734e070e36be13c68193aa42c98b8693cac0cdcdcff1feb7968939e1"
 STANDARD_MAPLESS_SHA256 = "80653a1435ab148ec6943a4145e0a0d52675a51a3f2eef245c95100cfc921e6f"
 
 
@@ -1126,7 +1126,7 @@ Installed. Remaining manual steps (they change your machine, so they are never a
        sudo update-ca-certificates
      Firefox keeps its own store; see docs/installation.md. Restart the browser.
   2. Create the first account:  python3 vardrsec.py bootstrap --username operator
-  3. Open {browser_address} and follow the first-assessment walkthrough in docs/installation.md.
+  3. Open {browser_address} and sign in. See "Organize your first engagement" in docs/installation.md.
 No scans were started."""
 
 
@@ -1139,7 +1139,7 @@ Installed. Remaining manual steps in PowerShell:
        $cert.Thumbprint
      Record the thumbprint for removal. Firefox keeps its own store; see docs/installation.md.
   2. Create the first account:  python vardrsec.py bootstrap --username operator
-  3. Open {browser_address} and follow the first-assessment walkthrough in docs/installation.md.
+  3. Open {browser_address} and sign in. See "Organize your first engagement" in docs/installation.md.
 No scans were started."""
     if sys.platform == "darwin":
         return "Installed. Follow docs/installation.md for explicit macOS CA enrollment, then run python3 vardrsec.py bootstrap --username operator. No scans were started."

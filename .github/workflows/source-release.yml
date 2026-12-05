@@ -35,25 +35,19 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/source-snapshot"
-          mkdir "$out"
-          python source_release.py create --root . --map-repo .sources/map --runner-repo .sources/runner --gate-repo .sources/gate --output "$out/source-a.tar.gz"
+          first="$RUNNER_TEMP/source-a.tar.gz"
+          second="$RUNNER_TEMP/source-b.tar.gz"
+          python source_release.py create --root . --map-repo .sources/map --runner-repo .sources/runner --gate-repo .sources/gate --output "$first"
           sleep 2
-          python source_release.py create --root . --map-repo .sources/map --runner-repo .sources/runner --gate-repo .sources/gate --output "$RUNNER_TEMP/source-b.tar.gz"
-          cmp "$out/source-a.tar.gz" "$RUNNER_TEMP/source-b.tar.gz"
-          digest=$(sha256sum "$out/source-a.tar.gz" | cut -d ' ' -f 1)
+          python source_release.py create --root . --map-repo .sources/map --runner-repo .sources/runner --gate-repo .sources/gate --output "$second"
+          cmp "$first" "$second"
+          digest=$(sha256sum "$first" | cut -d ' ' -f 1)
           commit=$(git rev-parse HEAD)
-          python source_release.py verify "$out/source-a.tar.gz" --sha256 "$digest" --commit "$commit"
-          printf '%s  source-a.tar.gz\n' "$digest" > "$out/SHA256SUMS"
-          printf 'distribution_commit=%s\npython=%s\ngit=%s\nscope=unpublished Git-tracked source snapshot only; no images or dependencies\n' "$commit" "$(python --version)" "$(git --version)" > "$out/verification.txt"
-          echo 'Source snapshot reproduced byte-for-byte twice and verified. This does not clear image, license, authenticity or publication gates.' >> "$GITHUB_STEP_SUMMARY"
-      - name: Retain verified source snapshot for review (not a release)
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: source-snapshot-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/source-snapshot/
-          if-no-files-found: error
-          retention-days: 30
+          python source_release.py verify "$first" --sha256 "$digest" --commit "$commit"
+          {
+            echo 'The two source snapshots matched byte for byte and passed verification.'
+            printf '\n- Distribution commit: `%s`\n- SHA-256: `%s`\n- Toolchain: %s, %s\n' "$commit" "$digest" "$(python --version)" "$(git --version)"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   component-inputs:
     uses: ./.github/workflows/component-inputs.yml

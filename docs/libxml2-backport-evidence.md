@@ -43,7 +43,7 @@ hashes, the exact reviewed CVE-2026-6653 patch, its applied ledger entry, all fo
 bounded entity-regression results and the tested library hash against the stopped
 database image's native-file inventory. The runtime evidence must identify that
 same image and distribution commit and a completed export. A mismatch fails CI.
-The receipt is retained with the existing native-source artifact. This comparison
+The image-evidence job summary includes the verification receipt. This comparison
 does not execute the image, suppress a scanner finding, change the strict
 vulnerability gate, or grant release clearance.
 
