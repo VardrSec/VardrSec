@@ -95,17 +95,20 @@ class UninstallTests(unittest.TestCase):
         self.inventory.return_value = replace(self.docker, containers=("1" * 64,))
         (self.root / ".active-images.json").write_text('{"services":{}}')
         receipt = self.root / uninstall_docker.RETRY
+        args = ("--include-pipx-runner", "--yes", "--ca-sha256", hashlib.sha256(self.der).hexdigest())
         with patch("uninstall_files.inspect_pipx_runner", return_value=("vardrrunner",)), \
-             patch("uninstall_files.remove_pipx_runner", side_effect=ValueError("pipx failed")):
+             patch("uninstall_files.remove_pipx_runner", side_effect=[ValueError("pipx failed"), None]):
             with self.assertRaisesRegex(ValueError, "pipx failed"):
-                self.cli("--include-pipx-runner", "--yes")
-        self.read_ca.assert_called_once_with("proxy", "/data", self.socket)
-        self.assertTrue(self.env.exists() and receipt.exists())
-        self.inventory.return_value = replace(self.docker, daemon="other", proxy_id=None)
-        with self.assertRaisesRegex(ValueError, "differ from the recorded"):
-            self.cli("--yes")
-        self.inventory.return_value = replace(self.docker, proxy_id=None)
-        self.cli("--yes")
+                self.cli(*args)
+            self.read_ca.assert_called_once_with("proxy", "/data", self.socket)
+            self.assertTrue(self.env.exists() and receipt.exists())
+            self.assertFalse(self.cert.exists())
+            self.inventory.return_value = replace(self.docker, daemon="other", proxy_id=None)
+            with self.assertRaisesRegex(ValueError, "differ from the recorded"):
+                self.cli(*args)
+            self.inventory.return_value = replace(self.docker, proxy_id=None)
+            self.cli(*args)
+        self.untrust.assert_called_once_with(self.der)
         self.assertFalse(self.env.exists() or receipt.exists())
 
     def test_wrong_empty_daemon_preserves_frozen_install_and_trust_even_with_fingerprint(self):

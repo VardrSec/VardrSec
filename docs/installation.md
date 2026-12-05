@@ -491,7 +491,11 @@ Full uninstall removes this installation’s public CA from the host trust store
 before deleting its proxy data. Windows or the system trust utility may ask for
 permission. If you previously removed the proxy and its volume, supply the SHA-256
 fingerprint recorded at install with `--ca-sha256 FINGERPRINT` to verify the
-remaining export. Separately imported browser certificates require removal in
+remaining export. On retry, once the export and proxy CA are gone, the command
+skips the trust step. For a frozen installation, Docker cleanup still requires
+a matching project container, a verified project-volume CA matching the export,
+or this checkout’s uninstall receipt from the same Docker engine.
+Separately imported browser certificates require removal in
 that browser’s settings. A restored copy using the same CA shares its trust.
 
 Docker-based Runner and Gate are included in the uninstall. If you also installed

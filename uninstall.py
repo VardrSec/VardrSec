@@ -98,8 +98,11 @@ def verified_ca(plan, exported, fingerprint, command):
         raise ValueError("Only an exported certificate remains. Supply the original install's "
                          "SHA-256 fingerprint with --ca-sha256 to verify its identity.")
     certificate = der or exported
-    if fingerprint and (not certificate or hashlib.sha256(certificate).hexdigest() != fingerprint):
-        raise ValueError("The supplied fingerprint does not match the installation certificate.")
+    if fingerprint:
+        if certificate is None:
+            print("No public certificate remains to verify. Skipping host trust removal.")
+        elif hashlib.sha256(certificate).hexdigest() != fingerprint:
+            raise ValueError("The supplied fingerprint does not match the installation certificate.")
     return certificate, der is not None and der == exported
 
 
