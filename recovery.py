@@ -42,6 +42,7 @@ MAPLESS_FILES = (
 LAUNCHER_FILES = ("install.ps1", "install.sh", "runner.ps1", "runner.sh")
 ONBOARDING_FILES = ("worker_prepare.py", "worker_job.py", "worker_build.py")
 TRUST_HELPERS = ("windows_trust.py", "ubuntu_trust.py")
+UNINSTALL_FILES = ("uninstall.py", "uninstall_docker.py", "uninstall_files.py", "uninstall_trust.py")
 VOLUMES = {
     "runner-state": ("runner", "/home/runner/.vardrmap"),
     "proxy-data": ("proxy", "/data"),
@@ -378,6 +379,15 @@ def launcher_files(root):
     return present
 
 
+def uninstall_files(root):
+    present = tuple(name for name in UNINSTALL_FILES if os.path.lexists(root / name))
+    if present and (present != UNINSTALL_FILES or any(
+        (root / name).is_symlink() or not (root / name).is_file() for name in present
+    )):
+        raise ValueError("Uninstall helpers must be a complete regular-file set")
+    return present
+
+
 def onboarding_files(root):
     present = tuple(name for name in ONBOARDING_FILES if os.path.lexists(root / name))
     if present and (present != ONBOARDING_FILES or any(
@@ -418,7 +428,7 @@ def backup_mapless(root, destination):
         raise ValueError("Snapshot must pin the Runner image ID")
     volume = volume_name(info, VOLUMES["runner-state"][1])
     destination.mkdir(parents=True, mode=0o700)
-    for name in MAPLESS_FILES + launcher_files(root):
+    for name in MAPLESS_FILES + launcher_files(root) + uninstall_files(root):
         private_write(destination / name, (root / name).read_bytes())
     archive = destination / "runner-state.tar.gz"
     with archive.open("xb") as output:
@@ -527,7 +537,7 @@ def backup(root, destination):
     infos = {name: container(root, name) for name in SERVICES}
     images = {name: info["Image"] for name, info in infos.items()}
     destination.mkdir(parents=True, mode=0o700)
-    for name in FULL_FILES + ((MARKER,) if (root / MARKER).exists() else ()) + launcher_files(root) + onboarding_files(root):
+    for name in FULL_FILES + ((MARKER,) if (root / MARKER).exists() else ()) + launcher_files(root) + onboarding_files(root) + uninstall_files(root):
         private_write(destination / name, (root / name).read_bytes())
     for name, (service, mount) in VOLUMES.items():
         path = destination / f"{name}.tar.gz"
@@ -588,6 +598,10 @@ def snapshot_files(version, *, metadata=None):
     if scripts is None:
         raise ValueError("Unsupported snapshot version")
     recorded = set((metadata or {}).get("files", {}))
+    if recorded.intersection(UNINSTALL_FILES):
+        if version not in (5, 6) or not set(UNINSTALL_FILES).issubset(recorded):
+            raise ValueError("Snapshot uninstall helpers must be complete")
+        scripts += UNINSTALL_FILES
     if version == 5 and MARKER in recorded:
         scripts += (MARKER,)
     if recorded.intersection(LAUNCHER_FILES):
