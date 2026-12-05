@@ -46,6 +46,7 @@ services:
     build:
       context: ${MAP_SOURCE:-./.sources/map}/frontend
       args:
+        NEXT_PUBLIC_VARDRSEC_INSTALLATION: full
         NEXT_PUBLIC_API_URL: https://localhost:${HTTPS_PORT:-8443}/backend
         NEXT_PUBLIC_VARDRMAP_REVISION: ${VARDRMAP_SOURCE_REVISION:-}
     environment:

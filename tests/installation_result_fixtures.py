@@ -62,6 +62,9 @@ class InstallationResults(unittest.TestCase):
         self.fail(f"Unexpected Docker invocation: {args}")
 
     def test_full(self):
+        config = vardrsec.compose("--profile", "tools", "config", "--format", "json", capture_output=True, text=True)
+        web_build = json.loads(config.stdout)["services"]["web"]["build"]
+        self.assertEqual(web_build["args"]["NEXT_PUBLIC_VARDRSEC_INSTALLATION"], "full")
         selection = self.root / ".active-images.json"
         db_image = IMAGES["vardrsec-db:offline"]
         self.assertEqual(vardrsec.select_full_installation(db_image), "https://localhost:9443")
