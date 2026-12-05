@@ -71,10 +71,12 @@ class UninstallTests(unittest.TestCase):
             with patch("builtins.input", return_value="n"):
                 self.cli()
             command.assert_called_once_with(self.root, "Inspect")
-            command.reset_mock()
-            self.cli("--yes")
-            self.assertEqual([c.args for c in command.call_args_list],
-                             [(self.root, "Inspect"), (self.root, "Remove")])
+            for option in ("-y", "--yes"):
+                with self.subTest(option=option), patch("builtins.input", side_effect=AssertionError("unexpected prompt")):
+                    command.reset_mock()
+                    self.cli(option)
+                    self.assertEqual([c.args for c in command.call_args_list],
+                                     [(self.root, "Inspect"), (self.root, "Remove")])
 
     def test_mismatched_ca_or_native_store_failure_preserves_proof_before_teardown(self):
         self.read_ca.return_value = b"other"

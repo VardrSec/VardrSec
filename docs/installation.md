@@ -487,7 +487,8 @@ On Ubuntu or macOS, run `python3 ./vardrsec.py uninstall` from the installation 
 use the same command. It lists the Docker resources and local files it found.
 Answer **y** to permanently erase the listed data, including accounts, engagements
 and Runner history in this installation. To see the list without making changes,
-add `--dry-run`. Use `--yes` to confirm in a script.
+add `--dry-run`. Use `-y` or `--yes` to skip VardrSec’s confirmation. Windows
+may still ask you to approve removing the certificate from your account.
 
 To remove an older installation, run the command from a checkout containing the
 uninstaller and add `--installation "PATH-TO-THE-OLD-INSTALLATION"`.
