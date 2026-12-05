@@ -413,34 +413,37 @@ def main():
         if result:
             raise SystemExit(result)
         return
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "action",
-        choices=(
-            "install",
-            "configure",
-            "sources",
-            "source-notices",
-            "build",
-            "start",
-            "stop",
-            "uninstall",
-            "export-ca",
-            "finish-setup",
-            "bootstrap",
-            "database-role",
-            "doctor",
-            "backup",
-            "restore",
-            "update",
-            "cancel-update",
-            "seal-backup",
-            "unseal-backup",
-            "runner",
-            "mcp-config",
-            "worker",
-        ),
+    commands = {
+        "install": "Set up a new Full or Mapless installation.",
+        "uninstall": "Remove this installation and its stored data.",
+        "start": "Start Full services or prepare the Mapless Runner.",
+        "stop": "Stop services and keep their data.",
+        "doctor": "Run offline diagnostics for this installation.",
+        "configure": "Create the local configuration for a Full installation.",
+        "sources": "Fetch the pinned component sources.",
+        "source-notices": "Collect license notices from the component sources.",
+        "build": "Build the distribution's container images.",
+        "database-role": "Prepare the database account used by the API.",
+        "export-ca": "Export the public root certificate.",
+        "finish-setup": "Finish certificate trust and sign-in setup.",
+        "bootstrap": "Create the first local account.",
+        "backup": "Back up the installation and its data.",
+        "restore": "Restore a backup into a separate installation.",
+        "seal-backup": "Encrypt an existing backup.",
+        "unseal-backup": "Decrypt an encrypted backup.",
+        "update": "Back up the installation and rehearse an update before applying it.",
+        "cancel-update": "Cancel a pending update.",
+        "runner": "Pass a command to the installed VardrRunner.",
+        "worker": "Manage the optional local worker.",
+        "mcp-config": "Print the local Runner configuration for an MCP client.",
+    }
+    width = max(map(len, commands))
+    rows = "\n".join(f"  {name:<{width}}  {summary}" for name, summary in commands.items())
+    parser = argparse.ArgumentParser(
+        description=f"Manage a VardrSec installation.\n\nCommands:\n{rows}",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
+    parser.add_argument("action", metavar="COMMAND", choices=commands)
     parser.add_argument("--username", default="operator")
     parser.add_argument(
         "--generate-password",

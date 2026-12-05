@@ -14,6 +14,15 @@ import vardrsec
 
 
 class LifecycleTests(unittest.TestCase):
+    def test_top_level_help_lists_uninstall_and_delegated_commands(self):
+        result = subprocess.run([sys.executable, str(vardrsec.ROOT / "vardrsec.py"), "--help"],
+                                capture_output=True, text=True, check=True)
+        self.assertIn("Commands:\n", result.stdout)
+        self.assertRegex(result.stdout, r"(?m)^  uninstall\s+Remove this installation and its stored data\.$")
+        for name in ("source-notices", "worker", "mcp-config", "doctor"):
+            with self.subTest(name=name):
+                self.assertRegex(result.stdout, rf"(?m)^  {name}  +\S")
+
     def test_configuration_never_overwrites_keys_or_prints_them(self):
         with (
             tempfile.TemporaryDirectory() as directory,
