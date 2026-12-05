@@ -1,4 +1,5 @@
 import contextlib
+from dataclasses import replace
 import hashlib
 import io
 import os
@@ -7,11 +8,12 @@ import ssl
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 import recovery
 import uninstall
 import uninstall_docker
+from uninstall_docker import authorize as check_ownership
 import vardrsec
 
 
@@ -32,6 +34,8 @@ class UninstallTests(unittest.TestCase):
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
         self.inventory = stack.enter_context(patch("uninstall_docker.plan", return_value=self.docker))
+        self.socket = ("docker", "--host", "unix:///fixture.sock")
+        stack.enter_context(patch("uninstall_docker.local_command", return_value=self.socket))
         self.authorize = stack.enter_context(patch("uninstall_docker.authorize"))
         self.remove_docker = stack.enter_context(patch("uninstall_docker.remove"))
         self.read_ca = stack.enter_context(patch("uninstall._docker_ca", return_value=self.der))
@@ -46,7 +50,7 @@ class UninstallTests(unittest.TestCase):
         with patch.object(os, "environ", {**os.environ, "COMPOSE_PROJECT_NAME": "other"}):
             self.cli("--dry-run")
             self.assertFalse((self.root / ".update-lock").exists())
-            self.inventory.assert_called_once_with(self.root, "recorded")
+            self.inventory.assert_called_once_with(self.root, "recorded", run=ANY)
             with patch("builtins.input", return_value="n"):
                 self.cli()
         self.assertIn("Uninstall cancelled", self.out.getvalue())
@@ -86,6 +90,35 @@ class UninstallTests(unittest.TestCase):
         self.assertEqual((self.root / "user-notes.txt").read_text(), "keep")
         self.assertIn("No installed distribution state found", self.out.getvalue())
 
+    def test_host_failure_retains_daemon_bound_proof_until_success(self):
+        self.authorize.side_effect = check_ownership
+        self.inventory.return_value = replace(self.docker, containers=("1" * 64,))
+        (self.root / ".active-images.json").write_text('{"services":{}}')
+        receipt = self.root / uninstall_docker.RETRY
+        with patch("uninstall_files.inspect_pipx_runner", return_value=("vardrrunner",)), \
+             patch("uninstall_files.remove_pipx_runner", side_effect=ValueError("pipx failed")):
+            with self.assertRaisesRegex(ValueError, "pipx failed"):
+                self.cli("--include-pipx-runner", "--yes")
+        self.read_ca.assert_called_once_with("proxy", "/data", self.socket)
+        self.assertTrue(self.env.exists() and receipt.exists())
+        self.inventory.return_value = replace(self.docker, daemon="other", proxy_id=None)
+        with self.assertRaisesRegex(ValueError, "differ from the recorded"):
+            self.cli("--yes")
+        self.inventory.return_value = replace(self.docker, proxy_id=None)
+        self.cli("--yes")
+        self.assertFalse(self.env.exists() or receipt.exists())
+
+    def test_wrong_empty_daemon_preserves_frozen_install_and_trust_even_with_fingerprint(self):
+        self.authorize.side_effect = check_ownership
+        self.inventory.return_value = replace(self.docker, proxy_id=None)
+        (self.root / ".active-images.json").write_text('{"services":{}}')
+        with self.assertRaisesRegex(ValueError, "original local Docker engine"):
+            self.cli("--yes", "--ca-sha256", hashlib.sha256(self.der).hexdigest())
+        self.assertTrue(self.cert.exists() and self.env.exists())
+        self.assertFalse((self.root / uninstall_docker.RETRY).exists())
+        self.untrust.assert_not_called()
+        self.remove_docker.assert_not_called()
+
     def test_export_only_requires_recorded_fingerprint(self):
         self.env.unlink()
         with self.assertRaisesRegex(ValueError, "original install"):
@@ -112,7 +145,7 @@ class UninstallTests(unittest.TestCase):
             self.cli("--include-pipx-runner", "--yes")
             remove.assert_called_once_with(("vardrrunner", "mcp"))
         self.untrust.assert_not_called()
-        self.inventory.assert_called_with(self.root, "ml")
+        self.inventory.assert_called_with(self.root, "ml", run=ANY)
 
     def test_uninstall_helpers_round_trip_without_changing_old_snapshot_formats(self):
         for version in (5, 6):
@@ -131,7 +164,7 @@ class UninstallTests(unittest.TestCase):
             (self.root / name).touch()
         with tempfile.TemporaryDirectory() as source:
             uninstall.main(Path(source), ["--installation", str(self.root), "--dry-run"])
-            self.inventory.assert_called_once_with(self.root.resolve(), "recorded")
+            self.inventory.assert_called_once_with(self.root.resolve(), "recorded", run=ANY)
             self.inventory.reset_mock()
             (self.root / "snapshot.json").touch()
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):

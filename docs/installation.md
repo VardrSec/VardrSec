@@ -484,6 +484,8 @@ add `--dry-run`. Use `--yes` to confirm in a script.
 
 To remove an older installation, run the command from a checkout containing the
 uninstaller and add `--installation "PATH-TO-THE-OLD-INSTALLATION"`.
+Use the same local Docker engine you used to install. If uninstall stops midway,
+correct the reported problem and rerun the command from the same installation.
 
 Full uninstall removes this installation’s public CA from the host trust store
 before deleting its proxy data. Windows or the system trust utility may ask for

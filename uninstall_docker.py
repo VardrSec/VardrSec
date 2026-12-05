@@ -37,8 +37,25 @@ class DockerPlan:
     container_names: tuple = ()
 
 
-def _docker(root, *args):
-    reply = subprocess.run(["docker", *args], cwd=root, text=True, capture_output=True)
+def local_command(root):
+    """Resolve the active Docker context once and pin its local socket for this operation."""
+    endpoint = os.environ.get("DOCKER_HOST")
+    context = os.environ.get("DOCKER_CONTEXT")
+    if context or not endpoint:
+        context = context or _docker(root, "context", "show")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", context):
+            raise ValueError("Cannot identify the Docker context for uninstall.")
+        endpoint = _docker(root, "context", "inspect", context, "--format", "{{.Endpoints.docker.Host}}")
+    if not endpoint.startswith(("unix:///", "npipe:////./pipe/")):
+        raise ValueError("Uninstall requires a local Docker engine. Select the installation's local context.")
+    command = ("docker", "--host", endpoint)
+    if _docker(root, "info", "--format", "{{.OSType}}", command=command) != "linux":
+        raise ValueError("Uninstall requires the installation's local Linux Docker engine.")
+    return command
+
+
+def _docker(root, *args, command=("docker",)):
+    reply = subprocess.run([*command, *args], cwd=root, text=True, capture_output=True)
     if reply.returncode:
         raise ValueError("Docker uninstall command failed: " + (reply.stderr.strip() or " ".join(args[:2])))
     return reply.stdout.strip()
@@ -192,10 +209,7 @@ def authorize(root, project, expected, *, verified_orphan_ca=False, run=_docker)
     scope = {"root": str(root), "project": project, "daemon": expected.daemon}
     bindings = [list(row) for row in expected.bindings]
     if os.path.lexists(path):
-        info = path.lstat()
-        if not stat.S_ISREG(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
-            raise ValueError("The uninstall retry receipt must be a regular file.")
-        receipt = json.loads(path.read_text(encoding="utf-8"))
+        receipt = _receipt(root)
         if (not isinstance(receipt, dict) or any(receipt.get(k) != v for k, v in scope.items())
                 or not isinstance(receipt.get("bindings"), list)
                 or not isinstance(receipt.get("containers"), list)
@@ -203,13 +217,33 @@ def authorize(root, project, expected, *, verified_orphan_ca=False, run=_docker)
                 or any(row not in receipt["bindings"] for row in bindings)):
             raise ValueError("The remaining Docker resources differ from the recorded uninstall.")
         return
+    frozen = any(os.path.lexists(root / name) for name in (".active-images.json", ".active-images.mapless.json"))
     orphaned = not expected.containers and (
-        expected.volumes or expected.networks or (read_mode(root) == "mapless" and expected.images))
+        frozen or expected.volumes or expected.networks or (read_mode(root) == "mapless" and expected.images))
     if orphaned and not (verified_orphan_ca and expected.proxy_volume and not (root / "restore-receipt.json").exists()):
         raise ValueError("No container binds these Docker resources to this checkout. "
-                         "Reconcile ownership before uninstalling them.")
-    if bindings:
+                         "Select the installation's original local Docker engine before uninstalling.")
+    if bindings or expected.containers:
         save(path, {**scope, "bindings": bindings, "containers": list(expected.containers)})
+
+
+def _receipt(root):
+    path = root / RETRY
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+        raise ValueError("The uninstall retry receipt must be a regular file.")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def retry_project(root):
+    if not os.path.lexists(root / RETRY):
+        return None
+    record = _receipt(root)
+    if (not isinstance(record, dict) or record.get("root") != str(root.resolve())
+            or not isinstance(record.get("project"), str)
+            or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,62}", record["project"])):
+        raise ValueError("The uninstall retry receipt does not identify this installation.")
+    return record["project"]
 
 
 def remove(root, project, *, expected, run=_docker):
@@ -230,4 +264,3 @@ def remove(root, project, *, expected, run=_docker):
                 raise ValueError(f"Image alias {name} changed during uninstall.")
             # Remove only the installation alias. Other tags for the same ID survive.
             run(root, "image", "rm", "--no-prune", name)
-    (root / RETRY).unlink(missing_ok=True)

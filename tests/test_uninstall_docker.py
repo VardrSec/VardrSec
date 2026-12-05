@@ -1,10 +1,12 @@
 """Destructive uninstall paths run only against this in-memory Docker inventory."""
 
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import uninstall_docker as uninstall
@@ -172,7 +174,18 @@ class UninstallDockerTests(unittest.TestCase):
         self.engine.fail = None
         self.remove(preview)
         self.assertFalse(self.plan().volumes)
-        self.assertFalse((self.root / uninstall.RETRY).exists())
+        self.assertTrue((self.root / uninstall.RETRY).exists())
+
+    def test_local_command_rejects_remote_engine_and_pins_resolved_socket(self):
+        with patch.object(os, "environ", {"DOCKER_HOST": "ssh://other"}), patch.object(uninstall, "_docker") as run:
+            with self.assertRaisesRegex(ValueError, "local Docker engine"):
+                uninstall.local_command(self.root)
+            run.assert_not_called()
+        with patch.object(os, "environ", {"DOCKER_CONTEXT": "desktop"}), \
+             patch.object(uninstall, "_docker", side_effect=["npipe:////./pipe/example", "linux"]) as run:
+            command = uninstall.local_command(self.root)
+            self.assertEqual(command, ("docker", "--host", "npipe:////./pipe/example"))
+            run.assert_called_with(self.root, "info", "--format", "{{.OSType}}", command=command)
 
     def test_unbound_orphans_require_live_ca_match_or_an_existing_retry_proof(self):
         self.engine.containers.clear()

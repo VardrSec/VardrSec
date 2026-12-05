@@ -28,7 +28,7 @@ class UninstallTrustTests(unittest.TestCase):
                 trust._remove_ubuntu(self.der)
 
     def test_windows_failure_propagates_and_der_goes_only_on_stdin(self):
-        with patch.dict(os.environ, {"SystemRoot": "C:/Windows"}), \
+        with patch.object(os, "environ", {**os.environ, "SystemRoot": "C:/Windows"}), \
                 patch.object(trust.subprocess, "run", return_value=Mock(returncode=1)) as run, \
                 self.assertRaisesRegex(ValueError, "elevated terminal"):
             trust._remove_windows(self.der)

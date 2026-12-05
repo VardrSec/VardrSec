@@ -205,11 +205,11 @@ def _safe_stream(stream):
 
 
 @contextmanager
-def _inert_volume(volume, *, readonly):
+def _inert_volume(volume, *, readonly, docker_command=("docker",)):
     """Mount a volume for Docker's archive API; never start component image code."""
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", volume):
         raise ValueError("Invalid Docker volume name")
-    found = json.loads(command("docker", "volume", "inspect", volume,
+    found = json.loads(command(*docker_command, "volume", "inspect", volume,
                                capture_output=True, text=True, timeout=20).stdout)
     if len(found) != 1 or found[0].get("Name") != volume:
         raise ValueError("Expected one existing state volume")
@@ -224,7 +224,7 @@ def _inert_volume(volume, *, readonly):
         archive.addfile(marker, io.BytesIO(nonce.encode()))
     image = identifier = None
     try:
-        imported = command("docker", "import", "-", input=layer.getvalue(),
+        imported = command(*docker_command, "import", "-", input=layer.getvalue(),
                            capture_output=True, timeout=120).stdout.decode().strip()
         if not IMAGE_ID.fullmatch(imported):
             raise ValueError("Could not identify inert volume image")
@@ -232,7 +232,7 @@ def _inert_volume(volume, *, readonly):
         mount = f"type=volume,source={volume},target=/state,volume-nocopy"
         if readonly:
             mount += ",readonly"
-        result = command("docker", "create", "--name", name, "--network", "none",
+        result = command(*docker_command, "create", "--name", name, "--network", "none",
                          "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
                          "--mount", mount, "--entrypoint", "/__vardrsec_never_start__",
                          image, capture_output=True, text=True, timeout=30)
@@ -248,7 +248,7 @@ def _inert_volume(volume, *, readonly):
             if operation is None:
                 continue
             try:
-                result = command("docker", *operation, check=False, capture_output=True, timeout=30)
+                result = command(*docker_command, *operation, check=False, capture_output=True, timeout=30)
                 cleanup_failed |= result.returncode != 0
             except (OSError, subprocess.SubprocessError):
                 cleanup_failed = True

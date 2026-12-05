@@ -3,6 +3,7 @@
 import argparse
 from contextlib import nullcontext
 from dataclasses import replace
+from functools import partial
 import hashlib
 import os
 from pathlib import Path
@@ -34,13 +35,13 @@ def installed_project(root):
     if mode == "mapless":
         if os.path.lexists(env):
             raise ValueError("Conflicting Full and Mapless state in this checkout.")
-        return read_project(root) or "vardrsec"
+        return read_project(root) or uninstall_docker.retry_project(root) or "vardrsec"
     if os.path.lexists(root / ".active-images.mapless.json"):
         raise ValueError("The installed Mapless image selection conflicts with the mode marker.")
     if not os.path.lexists(env):
         if os.path.lexists(root / ".active-images.json"):
             raise ValueError("The Full installation is missing its .env project configuration.")
-        return None
+        return uninstall_docker.retry_project(root)
     _regular(env, 1024 * 1024)
     values = {}
     for line in env.read_text(encoding="utf-8-sig").splitlines():
@@ -69,11 +70,11 @@ def exported_ca(root):
     return ssl.PEM_cert_to_DER_cert(path.read_text(encoding="ascii"))
 
 
-def _docker_ca(container, prefix):
+def _docker_ca(container, prefix, command):
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "root.crt"
         source = f"{container}:{prefix}/caddy/pki/authorities/local/root.crt"
-        result = subprocess.run(["docker", "cp", source, str(path)], capture_output=True,
+        result = subprocess.run([*command, "cp", source, str(path)], capture_output=True,
                                 text=True, timeout=30)
         if result.returncode:
             if "could not find the file" in result.stderr.lower():
@@ -83,13 +84,13 @@ def _docker_ca(container, prefix):
         return ssl.PEM_cert_to_DER_cert(path.read_text(encoding="ascii"))
 
 
-def verified_ca(plan, exported, fingerprint):
+def verified_ca(plan, exported, fingerprint, command):
     der = None
     if plan and plan.proxy_id:
-        der = _docker_ca(plan.proxy_id, "/data")
+        der = _docker_ca(plan.proxy_id, "/data", command)
     elif plan and plan.proxy_volume:
-        with recovery._inert_volume(plan.proxy_volume, readonly=True) as container:
-            der = _docker_ca(container, "/state")
+        with recovery._inert_volume(plan.proxy_volume, readonly=True, docker_command=command) as container:
+            der = _docker_ca(container, "/state", command)
     if der is not None and exported is not None and der != exported:
         raise ValueError("The exported certificate differs from the project's proxy CA. "
                          "Reconcile the two fingerprints before uninstalling.")
@@ -117,7 +118,9 @@ def _show(label, items):
 def uninstall(root, args):
     project = installed_project(root)
     files = uninstall_files.inspect_files(root)
-    docker = uninstall_docker.plan(root, project) if project else None
+    command = uninstall_docker.local_command(root) if project else None
+    run_docker = partial(uninstall_docker._docker, command=command)
+    docker = uninstall_docker.plan(root, project, run=run_docker) if project else None
     exported = exported_ca(root)
     pipx_runner = args.include_pipx_runner and uninstall_files.inspect_pipx_runner()
     print(f"Installation folder: {root}")
@@ -152,9 +155,9 @@ def uninstall(root, args):
         if confirmed not in ("y", "yes"):
             print("Uninstall cancelled.")
             return
-    certificate, matches_proxy_export = verified_ca(docker, exported, args.ca_sha256)
+    certificate, matches_proxy_export = verified_ca(docker, exported, args.ca_sha256, command)
     if docker:
-        uninstall_docker.authorize(root, project, docker, verified_orphan_ca=matches_proxy_export)
+        uninstall_docker.authorize(root, project, docker, verified_orphan_ca=matches_proxy_export, run=run_docker)
     if certificate is not None:
         uninstall_trust.remove_trust(certificate)
         # Trust is gone. Remove its local export before dismantling the proxy,
@@ -163,10 +166,12 @@ def uninstall(root, args):
             (root / "trust" / "root.crt").unlink()
             files = replace(files, files=tuple(name for name in files.files if name != "trust/root.crt"))
     if docker:
-        uninstall_docker.remove(root, project, expected=docker)
+        uninstall_docker.remove(root, project, expected=docker, run=run_docker)
     if pipx_runner:
         uninstall_files.remove_pipx_runner(pipx_runner)
     uninstall_files.remove_files(root, files)
+    if docker:
+        (root / uninstall_docker.RETRY).unlink(missing_ok=True)
     print("VardrSec uninstalled. The distribution checkout is available for a fresh install.")
 
 
