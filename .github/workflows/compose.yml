@@ -64,9 +64,24 @@ jobs:
           go install filippo.io/age/cmd/age@v1.3.2 filippo.io/age/cmd/age-keygen@v1.3.2
           echo "$GOBIN" >> "$GITHUB_PATH"
       - run: python -m unittest discover -s tests -p 'test_*.py'
+  installation-fixtures:
+    name: ${{ matrix.mode }} installation fixtures
+    needs: guides
+    if: github.event_name == 'pull_request' && needs.guides.outputs.guide_only != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        mode: [full, mapless]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify image selection, resume and rejection on the shipped Compose model
+        run: python3 tests/installation_result_fixtures.py InstallationResults.test_${{ matrix.mode }} -v
   mapless-installation:
     needs: guides
-    if: ${{ !cancelled() && needs.guides.outputs.guide_only != 'true' && (github.event_name != 'workflow_dispatch' || inputs.unit_only != true) }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.guides.outputs.guide_only != 'true' && (github.event_name != 'workflow_dispatch' || inputs.unit_only != true) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -149,7 +164,7 @@ jobs:
   installation:
     needs: [guides, database]
     if: >-
-      ${{ !cancelled() && needs.guides.outputs.guide_only != 'true' &&
+      ${{ !cancelled() && github.event_name != 'pull_request' && needs.guides.outputs.guide_only != 'true' &&
       (needs.database.result == 'success' || needs.database.result == 'skipped') &&
       (github.event_name != 'workflow_dispatch' || inputs.unit_only != true) }}
     runs-on: ubuntu-24.04
@@ -318,7 +333,7 @@ jobs:
         if: always()
         run: python -c "from pathlib import Path; import recovery; recovery.compose(Path.cwd(), '--profile', 'tools', 'down', '--volumes', '--remove-orphans', project='vardrsec-compose-review')"
   controlled-updates:
-    needs: [guides, database]
+    needs: [guides, database, component-inputs]
     if: >-
       ${{ !cancelled() && needs.guides.outputs.guide_only != 'true' &&
       (needs.database.result == 'success' || needs.database.result == 'skipped') &&
@@ -326,9 +341,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
+      - name: Free hosted runner disk for image builds
+        if: runner.environment == 'github-hosted'
+        run: |
+          sudo rm -rf -- /usr/local/lib/android/sdk /usr/share/dotnet /usr/local/.ghcup /opt/ghc
+          df -h /
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Load the verified component pins
+        uses: ./.github/actions/component-sources
+        with:
+          artifact-id: ${{ needs.component-inputs.outputs.artifact-id }}
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.12'
@@ -475,3 +499,12 @@ jobs:
         with:
           key: ${{ steps.native-key.outputs.key }}
           path: ${{ runner.temp }}/vardrsec-native.gpg
+
+  component-inputs:
+    needs: guides
+    if: ${{ !cancelled() && needs.guides.outputs.guide_only != 'true' && (github.event_name != 'workflow_dispatch' || inputs.unit_only != true) }}
+    uses: ./.github/workflows/component-inputs.yml
+    secrets:
+      VARDRSEC_MAP_READ_KEY: ${{ secrets.VARDRSEC_MAP_READ_KEY }}
+      VARDRSEC_RUNNER_READ_KEY: ${{ secrets.VARDRSEC_RUNNER_READ_KEY }}
+      VARDRSEC_GATE_READ_KEY: ${{ secrets.VARDRSEC_GATE_READ_KEY }}

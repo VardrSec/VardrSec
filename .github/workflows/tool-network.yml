@@ -8,9 +8,43 @@ permissions:
 jobs:
   guides:
     uses: ./.github/workflows/guide-changes.yml
-  tool-network:
+  rehearsal-network-smoke:
     needs: guides
     if: ${{ !cancelled() && needs.guides.outputs.guide_only != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify container connectivity and isolation on disposable bridges
+        env:
+          VARDRSEC_TEST_REHEARSAL_IMAGE: python:3.12-slim-trixie@sha256:12316debbfb86890f6b2d825820612741ba527ad5a44e3902759141d572bfe8f
+        run: |
+          docker pull "$VARDRSEC_TEST_REHEARSAL_IMAGE"
+          python3 -m unittest discover -s tests -p test_rehearsal.py -v
+  network-policy-fixtures:
+    name: Network policy fixtures (${{ matrix.os }})
+    needs: guides
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.guides.outputs.guide_only != 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.12'
+      - name: Validate network ownership, attachments, and address ranges from offline Docker inspection fixtures
+        run: python -m unittest discover -s tests -p test_worker_runtime.py -k network_ -k resource_capture -v
+  tool-network:
+    needs: guides
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.guides.outputs.guide_only != 'true' }}
     strategy:
       fail-fast: false
       matrix:

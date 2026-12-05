@@ -15,16 +15,25 @@ jobs:
     secrets:
       VARDRSEC_DB_CACHE_KEY: ${{ secrets.VARDRSEC_DB_CACHE_KEY }}
   collect-evidence:
-    needs: [guides, database]
+    needs: [guides, database, component-inputs]
     if: >-
       ${{ !cancelled() && needs.guides.outputs.guide_only != 'true' &&
       (needs.database.result == 'success' || needs.database.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
+      - name: Free hosted runner disk for image builds
+        if: runner.environment == 'github-hosted'
+        run: |
+          sudo rm -rf -- /usr/local/lib/android/sdk /usr/share/dotnet /usr/local/.ghcup /opt/ghc
+          df -h /
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Load the verified component pins
+        uses: ./.github/actions/component-sources
+        with:
+          artifact-id: ${{ needs.component-inputs.outputs.artifact-id }}
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.12'
@@ -271,3 +280,12 @@ jobs:
           path: artifacts/image-evidence/run-*/reports/
           if-no-files-found: error
           retention-days: 7
+
+  component-inputs:
+    needs: guides
+    if: ${{ !cancelled() && needs.guides.outputs.guide_only != 'true' }}
+    uses: ./.github/workflows/component-inputs.yml
+    secrets:
+      VARDRSEC_MAP_READ_KEY: ${{ secrets.VARDRSEC_MAP_READ_KEY }}
+      VARDRSEC_RUNNER_READ_KEY: ${{ secrets.VARDRSEC_RUNNER_READ_KEY }}
+      VARDRSEC_GATE_READ_KEY: ${{ secrets.VARDRSEC_GATE_READ_KEY }}
