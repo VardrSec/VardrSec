@@ -431,7 +431,7 @@ def main():
         "restore": "Restore a backup into a separate installation.",
         "seal-backup": "Encrypt an existing backup.",
         "unseal-backup": "Decrypt an encrypted backup.",
-        "update": "Back up the installation and rehearse an update before applying it.",
+        "update": "Back up the installation, rehearse the update, then apply it.",
         "cancel-update": "Cancel a pending update.",
         "runner": "Pass a command to the installed VardrRunner.",
         "worker": "Manage the optional local worker.",
