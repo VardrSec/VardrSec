@@ -37,6 +37,10 @@ Choose **one** guide and follow it from prerequisites through the first result:
 Both guides use the exact component pins. Normal startup does not execute
 assessments. Managed workers are a separate opt-in after Full setup.
 
+To remove an installation, run `python vardrsec.py uninstall` from its folder.
+The command lists what it will remove and asks for confirmation. See
+[uninstalling VardrSec](docs/installation.md#uninstall-vardrsec).
+
 ### Optional Nuclei
 
 This revision stops bundling Nuclei in the Full/Mapless toolkit. Gate and the other

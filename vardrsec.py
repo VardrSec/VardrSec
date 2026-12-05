@@ -18,6 +18,9 @@ import sys
 import tempfile
 import uuid
 
+if __name__ == "__main__" and sys.argv[1:2] == ["uninstall"]:
+    sys.dont_write_bytecode = True
+
 from installation_mode import MARKER, compose_files, read_mode, read_project, validate_runner_subnet, write_mode
 
 ROOT = Path(__file__).resolve().parent
@@ -379,6 +382,10 @@ def _component_sources(names, *, prepare):
 
 
 def main():
+    if sys.argv[1:2] == ["uninstall"]:
+        import uninstall
+
+        return uninstall.main(ROOT, sys.argv[2:])
     if sys.argv[1:2] == ["mcp-config"]:
         argparse.ArgumentParser(
             prog="vardrsec.py mcp-config",
@@ -417,6 +424,7 @@ def main():
             "build",
             "start",
             "stop",
+            "uninstall",
             "export-ca",
             "finish-setup",
             "bootstrap",

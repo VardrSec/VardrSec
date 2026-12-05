@@ -42,6 +42,7 @@ MAPLESS_FILES = (
 LAUNCHER_FILES = ("install.ps1", "install.sh", "runner.ps1", "runner.sh")
 ONBOARDING_FILES = ("worker_prepare.py", "worker_job.py", "worker_build.py")
 TRUST_HELPERS = ("windows_trust.py", "ubuntu_trust.py")
+UNINSTALL_FILES = ("uninstall.py", "uninstall_docker.py", "uninstall_files.py", "uninstall_trust.py")
 VOLUMES = {
     "runner-state": ("runner", "/home/runner/.vardrmap"),
     "proxy-data": ("proxy", "/data"),
@@ -204,11 +205,11 @@ def _safe_stream(stream):
 
 
 @contextmanager
-def _inert_volume(volume, *, readonly):
+def _inert_volume(volume, *, readonly, docker_command=("docker",)):
     """Mount a volume for Docker's archive API; never start component image code."""
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", volume):
         raise ValueError("Invalid Docker volume name")
-    found = json.loads(command("docker", "volume", "inspect", volume,
+    found = json.loads(command(*docker_command, "volume", "inspect", volume,
                                capture_output=True, text=True, timeout=20).stdout)
     if len(found) != 1 or found[0].get("Name") != volume:
         raise ValueError("Expected one existing state volume")
@@ -223,7 +224,7 @@ def _inert_volume(volume, *, readonly):
         archive.addfile(marker, io.BytesIO(nonce.encode()))
     image = identifier = None
     try:
-        imported = command("docker", "import", "-", input=layer.getvalue(),
+        imported = command(*docker_command, "import", "-", input=layer.getvalue(),
                            capture_output=True, timeout=120).stdout.decode().strip()
         if not IMAGE_ID.fullmatch(imported):
             raise ValueError("Could not identify inert volume image")
@@ -231,7 +232,7 @@ def _inert_volume(volume, *, readonly):
         mount = f"type=volume,source={volume},target=/state,volume-nocopy"
         if readonly:
             mount += ",readonly"
-        result = command("docker", "create", "--name", name, "--network", "none",
+        result = command(*docker_command, "create", "--name", name, "--network", "none",
                          "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
                          "--mount", mount, "--entrypoint", "/__vardrsec_never_start__",
                          image, capture_output=True, text=True, timeout=30)
@@ -247,7 +248,7 @@ def _inert_volume(volume, *, readonly):
             if operation is None:
                 continue
             try:
-                result = command("docker", *operation, check=False, capture_output=True, timeout=30)
+                result = command(*docker_command, *operation, check=False, capture_output=True, timeout=30)
                 cleanup_failed |= result.returncode != 0
             except (OSError, subprocess.SubprocessError):
                 cleanup_failed = True
@@ -378,6 +379,15 @@ def launcher_files(root):
     return present
 
 
+def uninstall_files(root):
+    present = tuple(name for name in UNINSTALL_FILES if os.path.lexists(root / name))
+    if present and (present != UNINSTALL_FILES or any(
+        (root / name).is_symlink() or not (root / name).is_file() for name in present
+    )):
+        raise ValueError("Uninstall helpers must be a complete regular-file set")
+    return present
+
+
 def onboarding_files(root):
     present = tuple(name for name in ONBOARDING_FILES if os.path.lexists(root / name))
     if present and (present != ONBOARDING_FILES or any(
@@ -418,7 +428,7 @@ def backup_mapless(root, destination):
         raise ValueError("Snapshot must pin the Runner image ID")
     volume = volume_name(info, VOLUMES["runner-state"][1])
     destination.mkdir(parents=True, mode=0o700)
-    for name in MAPLESS_FILES + launcher_files(root):
+    for name in MAPLESS_FILES + launcher_files(root) + uninstall_files(root):
         private_write(destination / name, (root / name).read_bytes())
     archive = destination / "runner-state.tar.gz"
     with archive.open("xb") as output:
@@ -527,7 +537,7 @@ def backup(root, destination):
     infos = {name: container(root, name) for name in SERVICES}
     images = {name: info["Image"] for name, info in infos.items()}
     destination.mkdir(parents=True, mode=0o700)
-    for name in FULL_FILES + ((MARKER,) if (root / MARKER).exists() else ()) + launcher_files(root) + onboarding_files(root):
+    for name in FULL_FILES + ((MARKER,) if (root / MARKER).exists() else ()) + launcher_files(root) + onboarding_files(root) + uninstall_files(root):
         private_write(destination / name, (root / name).read_bytes())
     for name, (service, mount) in VOLUMES.items():
         path = destination / f"{name}.tar.gz"
@@ -588,6 +598,10 @@ def snapshot_files(version, *, metadata=None):
     if scripts is None:
         raise ValueError("Unsupported snapshot version")
     recorded = set((metadata or {}).get("files", {}))
+    if recorded.intersection(UNINSTALL_FILES):
+        if version not in (5, 6) or not set(UNINSTALL_FILES).issubset(recorded):
+            raise ValueError("Snapshot uninstall helpers must be complete")
+        scripts += UNINSTALL_FILES
     if version == 5 and MARKER in recorded:
         scripts += (MARKER,)
     if recorded.intersection(LAUNCHER_FILES):

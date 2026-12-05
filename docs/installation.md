@@ -468,6 +468,44 @@ See [networking and VPN guidance](networking.md) for choosing native or containe
 `python3 vardrsec.py stop` stops services and retains all volumes. `start` reuses
 them. Never use `down --volumes` on a retained installation. Core start/stop commands do not start scans; explicit execution commands do.
 
+## Uninstall VardrSec
+
+Open a terminal in the folder you installed from. In PowerShell run:
+
+```powershell
+python .\vardrsec.py uninstall
+```
+
+On Ubuntu or macOS, use `python3 ./vardrsec.py uninstall`. Both Full and Mapless
+use the same command. It lists the Docker resources and local files it found.
+Answer **y** to permanently erase the listed data, including accounts, engagements
+and Runner history in this installation. To see the list without making changes,
+add `--dry-run`. Use `--yes` to confirm in a script.
+
+To remove an older installation, run the command from a checkout containing the
+uninstaller and add `--installation "PATH-TO-THE-OLD-INSTALLATION"`.
+Use the same local Docker engine you used to install. If uninstall stops midway,
+correct the reported problem and rerun the command from the same installation.
+
+Full uninstall removes this installation’s public CA from the host trust store
+before deleting its proxy data. Windows or the system trust utility may ask for
+permission. If you previously removed the proxy and its volume, supply the SHA-256
+fingerprint recorded at install with `--ca-sha256 FINGERPRINT` to verify the
+remaining export. On retry, once the export and proxy CA are gone, the command
+skips the trust step. For a frozen installation, Docker cleanup still requires
+a matching project container, a verified project-volume CA matching the export,
+or this checkout’s uninstall receipt from the same Docker engine.
+Separately imported browser certificates require removal in
+that browser’s settings. A restored copy using the same CA shares its trust.
+
+Docker-based Runner and Gate are included in the uninstall. If you also installed
+VardrRunner separately with pipx, add `--include-pipx-runner` to remove that
+package and any packages injected into that pipx environment. The preview names
+them. Its independent host profile can contain other work. Docker’s shared build
+cache is kept. The source checkout,
+backups, exports, and files that the command identifies as user-owned stay on
+disk. You can reinstall from the same checkout.
+
 ## First assessment walkthrough
 
 Use only a target you own or are explicitly authorized to test. Steps 1–5 and 7

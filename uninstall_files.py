@@ -1,0 +1,221 @@
+"""Remove local files created by the distribution and, by request, a pipx Runner."""
+
+from dataclasses import dataclass
+import errno
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+
+from installation_mode import MARKER
+
+
+# Keep installation identity until all filesystem work that can fail has finished.
+IDENTITY = (".active-images.json", ".active-images.mapless.json", MARKER, ".env")
+FILES = (".last-update.json", ".update-state.json", ".update-private.yaml",
+         "restore-receipt.json", ".managed-worker.json")
+SOURCES = {"map": "VardrMap", "runner": "VardrRunner", "gate": "VardrGate"}
+
+
+@dataclass(frozen=True)
+class FilePlan:
+    files: tuple
+    caches: tuple
+    retained: tuple
+
+
+def _kind(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return "absent"
+    if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+        return "link"
+    if stat.S_ISREG(info.st_mode):
+        return "file"
+    if stat.S_ISDIR(info.st_mode):
+        return "directory"
+    return "special"
+
+
+def _clean_component(path, pin):
+    if _kind(path / ".git") != "directory":
+        return False
+    # The installer fetches a single commit and checks it out detached. Even
+    # a clean worktree may have saved branches, tags, stashes or linked worktrees.
+    if os.path.lexists(path / ".git" / "worktrees"):
+        return False
+
+    def git(*args):
+        return subprocess.run(
+            ["git", "--no-optional-locks", "-c", "core.fsmonitor=false",
+             "-C", str(path), *args], check=True, capture_output=True,
+        ).stdout.strip()
+
+    try:
+        toplevel = Path(os.fsdecode(git("rev-parse", "--show-toplevel")))
+        git_dir = Path(os.fsdecode(git("rev-parse", "--absolute-git-dir")))
+        if toplevel != path or git_dir != path / ".git":
+            return False
+        head = git("rev-parse", "HEAD").decode("ascii")
+        if not re.fullmatch(r"[0-9a-f]{40}", head):
+            return False
+        if head != pin:
+            # Pulling new distribution code may update the pin without replacing
+            # its old cached checkout. Git retains the installer's exact fetch.
+            fetched = path / ".git" / "FETCH_HEAD"
+            expected = f"{head}\t\t'{head}' of https://github.com/VardrSec/{SOURCES[path.name]}"
+            if (_kind(fetched) != "file" or fetched.stat().st_size > 1024
+                    or fetched.read_bytes().rstrip(b"\r\n") != expected.encode("ascii")):
+                return False
+        return (not git("for-each-ref", "--count=1", "--format=%(refname)")
+                and not git("status", "--porcelain", "--untracked-files=all", "--ignored"))
+    except (OSError, subprocess.CalledProcessError):
+        return False
+
+
+def _worker_note(root):
+    description = "External managed-worker preparation, credentials and admission files"
+    try:
+        pointer = root / ".managed-worker.json"
+        if pointer.stat().st_size > 16384:
+            return description
+        preparation = Path(json.loads(pointer.read_bytes())["preparation"])
+        if preparation.is_absolute() and preparation.name == "preparation.json":
+            return f"{description} (see {str(preparation)!r})"
+    except (TypeError, KeyError, ValueError, OSError):
+        pass
+    return description
+
+
+def inspect_files(root):
+    root = Path(root).resolve(strict=True)
+    files, caches, retained = [], [], []
+
+    def inspect_file(name):
+        kind = _kind(root / name)
+        if kind == "file":
+            if name == ".env":
+                path = root / name
+                if path.stat().st_size > 1024 * 1024:
+                    retained.append(".env (unexpected size)")
+                    return
+                text = path.read_text(encoding="utf-8-sig")
+                keys = set(re.findall(r"(?m)^\s*(?:export\s+)?(\w+)\s*=", text))
+                if not {"POSTGRES_PASSWORD", "BACKEND_JWT_SECRET", "AUTH_SECRET"} <= keys:
+                    retained.append(".env (not a recognized Full installation configuration)")
+                    return
+            files.append(name)
+        elif kind != "absent":
+            retained.append(f"{name} (unexpected type)")
+
+    for name in FILES:
+        inspect_file(name)
+    if ".managed-worker.json" in files:
+        retained.append(_worker_note(root))
+
+    for directory in (".sources", "trust", "__pycache__"):
+        path = root / directory
+        kind = _kind(path)
+        if kind == "absent":
+            continue
+        if kind != "directory":
+            retained.append(f"{directory} (unexpected type)")
+            continue
+        entries = sorted(path.iterdir())
+        pins = {}
+        if directory == ".sources" and entries:
+            manifest = root / "versions.json"
+            if _kind(manifest) == "file":
+                pins = json.loads(manifest.read_bytes())["components"]
+        for entry in entries:
+            name = entry.relative_to(root).as_posix()
+            if name == "trust/root.crt":
+                inspect_file(name)
+            elif directory == "__pycache__" and entry.suffix == ".pyc" and (
+                root / (entry.name.split(".")[0] + ".py")
+            ).is_file():
+                inspect_file(name)
+            elif (directory == ".sources" and entry.name in SOURCES and _kind(entry) == "directory"
+                  and _clean_component(entry, pins.get(entry.name, {}).get("commit", ""))):
+                caches.append(name)
+            else:
+                retained.append(f"{name} (user files or unverified cache)")
+
+    for name in IDENTITY:
+        inspect_file(name)
+    return FilePlan(tuple(files), tuple(caches), tuple(retained))
+
+
+def _readonly_git_file(func, path, error):
+    # Git marks object files read-only on Windows. Never change permissions on
+    # a link or a shared hardlink in order to remove it.
+    if os.name == "nt" and isinstance(error[1], PermissionError) and func in (os.unlink, os.remove):
+        item = Path(path)
+        if _kind(item) == "file" and item.stat().st_nlink == 1:
+            item.chmod(stat.S_IREAD | stat.S_IWRITE)
+            func(path)
+            return
+    raise error[1]
+
+
+def remove_files(root, plan):
+    root = Path(root).resolve(strict=True)
+    current = inspect_files(root)
+    # Imports during Docker or native trust cleanup can create additional
+    # bytecode after preview. All other observed files must still agree.
+    def durable(plan):
+        return tuple(f for f in plan.files if not f.startswith("__pycache__/")), plan.caches, plan.retained
+
+    if durable(current) != durable(plan):
+        raise ValueError("Installation files changed since the preview. Run uninstall again.")
+    for name in plan.caches:
+        shutil.rmtree(root / name, onerror=_readonly_git_file)
+    for name in current.files:
+        if name not in IDENTITY:
+            (root / name).unlink()
+    for directory in ("trust", ".sources", "__pycache__"):
+        path = root / directory
+        if _kind(path) == "directory":
+            try:
+                path.rmdir()
+            except OSError as exc:
+                if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST):
+                    raise
+    for name in IDENTITY:
+        if name in plan.files:
+            (root / name).unlink()
+
+
+def inspect_pipx_runner():
+    """List the main package and any injections removed with this single pipx venv."""
+    if not shutil.which("pipx"):
+        return False
+    result = subprocess.run(["pipx", "list", "--json"], check=True, capture_output=True)
+    try:
+        venvs = json.loads(result.stdout)["venvs"]
+        if not isinstance(venvs, dict):
+            raise ValueError
+        if "vardrrunner" not in venvs:
+            return False
+        metadata = venvs["vardrrunner"]["metadata"]
+        injected = metadata.get("injected_packages", {})
+        if (metadata["main_package"]["package"] == "vardrrunner" and isinstance(injected, dict)
+                and all(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name) for name in injected)):
+            return ("vardrrunner", *sorted(injected))
+    except (TypeError, KeyError, ValueError):
+        pass
+    raise ValueError("Cannot identify a dedicated pipx VardrRunner environment. Review pipx list first.")
+
+
+def remove_pipx_runner(expected):
+    current = inspect_pipx_runner()
+    if current:
+        if current != expected:
+            raise ValueError("The pipx VardrRunner environment changed. Review uninstall again.")
+        subprocess.run(["pipx", "uninstall", "vardrrunner"], check=True)
+        if inspect_pipx_runner():
+            raise ValueError("pipx still lists VardrRunner after uninstall.")

@@ -8,6 +8,9 @@
 
 ## Unreleased
 
+- Add `vardrsec.py uninstall` to remove a Full or Mapless installation, including
+  its Docker data and local certificate trust.
+
 - The bundled `vardrgate coverage` reports how many cases are defined, executed
   and conclusive for each OpenAPI operation when given saved Gate results.
 - Fresh component checkouts preserve the LF bytes used by Linux image checksums
