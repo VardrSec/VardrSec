@@ -69,4 +69,4 @@ jobs:
             ${{ runner.temp }}/kerberos-vm/qualification/result-prepare/vm/
             ${{ runner.temp }}/kerberos-vm/qualification/result-build/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 1

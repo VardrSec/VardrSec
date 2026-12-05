@@ -17,6 +17,19 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.12'
+      - name: Check artifact retention
+        shell: bash
+        run: |
+          shopt -s nullglob
+          for workflow in .github/workflows/*.{yml,yaml}; do
+            if ! yq -e '
+              [.jobs[].steps[]? | select((.uses // "") | test("(?i)^actions/upload-artifact@"))
+               | select((.with["retention-days"] | to_string) != "1")] | length == 0
+            ' "$workflow" > /dev/null; then
+              echo "::error file=$workflow::Set retention-days to 1 on each artifact upload."
+              exit 1
+            fi
+          done
       - name: Validate development source manifest
         run: |
           python - <<'PY'
