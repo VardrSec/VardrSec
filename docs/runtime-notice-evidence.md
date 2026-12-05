@@ -78,13 +78,14 @@ status nor the presence of a license filename is legal approval.
 Tests use synthetic tar inputs only. Actual candidate-image extraction belongs in
 CI and remains unverified until that run and its artifact/receipt checks succeed.
 
-## Separate source-delivery artifact
+## Native source verification in CI
 
-The [image-evidence workflow](../.github/workflows/image-evidence.yml) defines
-which source directories, build records, and package checksums it collects in
-`native-source-delivery`. Use this artifact to verify the selected packages
-against the exact image under review. Each collection covers only the inputs
-listed in the workflow.
+The [image-evidence workflow](../.github/workflows/image-evidence.yml) extracts
+the selected package sources from the images under review and checks them on
+the runner. The job summary records the SHA-256 digests of their checksum
+manifests and the database libxml2 verification receipt. GitHub retains the
+smaller downloadable reports from PR and main checks for one day. The full
+source bundle stays on the runner until the job ends.
 
 The native hash allowlist also covers versioned `libxml2` and `libpcap` shared
 library payloads under `/usr/lib` (including multiarch directories). These are
