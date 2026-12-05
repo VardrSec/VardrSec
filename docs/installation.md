@@ -206,10 +206,11 @@ may need the same public CA imported explicitly.
 You can organize a program's scope in the dashboard as soon as you sign in.
 These steps only save records in Map. You can connect Runner later.
 
-1. In the sidebar, find **New Engagement**. Enter the HackerOne program name,
+1. Under **Create your first engagement**, enter the HackerOne program name,
    change **Engagement type** from **Pentest** to **Bug Bounty**, and select
    **Create Engagement**. You can also record the program URL in **Engagement URL**.
-2. Open **Scope** and find **Import from a scope CSV**. Paste the contents of
+2. **Scope** opens after you create the first Bug Bounty engagement. Under
+   **Import from a scope CSV**, paste the contents of
    the program's HackerOne scope CSV into **Scope CSV** and select **Preview**.
 3. Review the in-scope, out-of-scope, duplicate and skipped counts. Select
    **Import** to save the new items. If you have no CSV, use **Add In-Scope Asset**
