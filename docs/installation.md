@@ -468,6 +468,8 @@ as well. If commands are not registered (or on macOS), use
 `python3 /path/to/vardrsec/vardrsec.py uninstall -y`. The same command works for
 Full and Mapless. Linux command cleanup removes only this checkout's recognized
 registration; it preserves other commands and does not edit shell profiles.
+If the Linux command directory cannot be inspected safely, uninstall reports
+that it was kept and continues removing the selected installation.
 
 Uninstall permanently deletes the selected VardrSec installation, including
 VardrMap accounts and engagements, Docker resources and installation images,

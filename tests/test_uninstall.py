@@ -107,6 +107,23 @@ class UninstallTests(unittest.TestCase):
             self.assertEqual(linux_command.inspect(self.root), ())
             self.assertTrue((home / ".local/bin").is_dir())
 
+    @unittest.skipUnless(sys.platform == "linux", "Linux launcher ownership")
+    def test_unsafe_linux_command_directory_does_not_block_uninstall(self):
+        self.env.unlink()
+        self.cert.unlink()
+        home = self.root / "home"
+        outside = self.root / "outside"
+        home.mkdir(mode=0o700)
+        outside.mkdir()
+        (outside / "vardrsec").write_text("keep")
+        (home / ".local").symlink_to(outside, target_is_directory=True)
+        with patch.dict(os.environ, {"HOME": str(home)}):
+            self.cli("--dry-run")
+            self.cli("--yes")
+        self.assertIn("Linux command registration could not be safely inspected", self.out.getvalue())
+        self.assertEqual((outside / "vardrsec").read_text(), "keep")
+        self.assertTrue((home / ".local").is_symlink())
+
     def test_mismatched_ca_or_native_store_failure_preserves_proof_before_teardown(self):
         self.read_ca.return_value = b"other"
         with self.assertRaisesRegex(ValueError, "differs"):

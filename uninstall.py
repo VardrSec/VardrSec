@@ -151,7 +151,12 @@ def uninstall(root, args):
     docker = uninstall_docker.plan(root, project, run=run_docker) if project else None
     exported = exported_ca(root)
     registered = _powershell_command(root, "Inspect")
-    linux_registered = linux_command.inspect(root) if linux_command else ()
+    linux_registered = ()
+    if linux_command:
+        try:
+            linux_registered = linux_command.inspect(root)
+        except (OSError, ValueError, RuntimeError) as error:
+            print(f"Linux command registration could not be safely inspected; keeping it: {error}")
     # Native tools and sibling repositories are user-scoped, not owned by
     # this Compose installation. Only inventory them with explicit consent.
     packages = ()
