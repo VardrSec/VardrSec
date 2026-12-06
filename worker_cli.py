@@ -150,14 +150,30 @@ def runtime_id(value):
 
 
 def parser():
-    result = Parser(description=__doc__)
+    result = Parser(
+        prog="vardrsec worker",
+        usage="%(prog)s <action> [options]",
+        description=__doc__,
+        epilog="Discover the worker workflow without starting execution:\n"
+               "  vardrsec worker prepare --help\n"
+               "  vardrsec worker status --help\n"
+               "  vardrsec worker job-review --help\n\n"
+               "See docs/local-managed-setup.md before enabling a managed worker.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     actions = result.add_subparsers(dest="action", required=True, parser_class=Parser)
     prepare = actions.add_parser("prepare", help="Explicitly prepare issuer custody and public worker metadata; never start work")
     for name in ("private-root", "admission-root", "worker-image", "issuer-id", "context", "credential-file"):
         prepare.add_argument("--" + name)
     prepare.add_argument("--credential-name", action="append", default=[])
-    for name in ("configure", "start", "job-review", "job-approve", "job-register"):
-        action = actions.add_parser(name)
+    for name, summary in (
+        ("configure", "Configure a prepared worker"),
+        ("start", "Start an explicitly configured worker"),
+        ("job-review", "Prepare a job review for explicit approval"),
+        ("job-approve", "Approve a reviewed job"),
+        ("job-register", "Register an approved job"),
+    ):
+        action = actions.add_parser(name, help=summary, description=summary)
         action.add_argument("--setup", help="Prepared metadata; defaults to this installation's explicit setup pointer")
         if name in {"configure", "start", "job-review", "job-register"}:
             action.add_argument("--username", default="operator")
@@ -228,8 +244,15 @@ def parser():
         action.add_argument("--username", default="operator")
         action.add_argument("--password-stdin", action="store_true",
                             help="Explicitly read one bounded password line from stdin")
-    for name in ("status", "disable", "stop", "report-exit", "reconcile", "revoke"):
-        action = actions.add_parser(name)
+    for name, summary in (
+        ("status", "Inspect a selected worker's state"),
+        ("disable", "Disable worker admission"),
+        ("stop", "Stop the selected worker"),
+        ("report-exit", "Report an observed worker exit"),
+        ("reconcile", "Reconcile recorded and observed worker state"),
+        ("revoke", "Revoke the selected worker's admission"),
+    ):
+        action = actions.add_parser(name, help=summary, description=summary)
         action.add_argument("--runtime-id", required=True, type=runtime_id)
         action.add_argument("--private-root", required=True)
         if name == "stop":
