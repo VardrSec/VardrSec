@@ -303,7 +303,13 @@ def assemble(root, destination, repositories, *, include_sources=False):
 
 
 def main(argv, *, root):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        prog="vardrsec source-notices", description=__doc__,
+        epilog="Examples:\n"
+               "  vardrsec source-notices --destination notices\n"
+               "  vardrsec source-notices --destination notices-with-source --include-sources",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     parser.add_argument(
         "--destination",
         type=Path,
@@ -317,7 +323,8 @@ def main(argv, *, root):
     )
     for name in REPOSITORIES:
         parser.add_argument(
-            "--" + name + "-repo", type=Path, default=Path(root) / ".sources" / name
+            "--" + name + "-repo", type=Path, default=Path(root) / ".sources" / name,
+            help=f"Use a local {name} repository instead of the pinned source cache"
         )
     args = parser.parse_args(argv)
     try:
