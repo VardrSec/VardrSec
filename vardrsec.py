@@ -388,6 +388,8 @@ CLI_PRIMARY_GROUPS = (
     ("Setup", {
         "install": "Set up a new Full or Mapless installation in a separate checkout.",
         "finish-setup": "Finish certificate trust and sign-in setup (Full only).",
+        "connect": "Verify and save the bundled Runner connection (Full only).",
+        "disconnect": "Remove this user's saved Runner connection (Full only).",
     }),
     ("Management", {
         "status": "Show observed installation health and remaining setup.",
@@ -430,7 +432,7 @@ CLI_ADVANCED_GROUPS = (
 
 CLI_GROUPS = CLI_PRIMARY_GROUPS + CLI_ADVANCED_GROUPS
 CLI_COMMANDS = {name: summary for _, group in CLI_GROUPS for name, summary in group.items()}
-CLI_FULL_ONLY = frozenset({"finish-setup", "bootstrap", "export-ca", "worker",
+CLI_FULL_ONLY = frozenset({"finish-setup", "connect", "disconnect", "bootstrap", "export-ca", "worker",
                            "configure", "database-role"})
 
 CLI_EXAMPLES = {
@@ -462,6 +464,15 @@ CLI_EXAMPLES = {
                       "vardrsec database-role\nvardrsec database-role --backup backup-dir"),
     "export-ca": ("Full only. Exports the public CA, not the private key; does not enroll trust.", "vardrsec export-ca"),
     "finish-setup": ("Full only. Certificate enrollment requires explicit consent.", "vardrsec finish-setup"),
+    "connect": ("Full only. Generate a Runner key in Map Settings, then paste it at the hidden prompt.\n"
+                "Verifies this installation and Runner scope before saving in your host credential store.\n"
+                "Windows uses Credential Manager; Ubuntu needs an unlocked Secret Service keyring.\n"
+                "No plaintext fallback, worker enrollment or assessment execution is performed.",
+                "vardrsec connect\nvardrsec connect --replace"),
+    "disconnect": ("Remove only this user's protected connection for this installation.\n"
+                   "Works with services stopped. Revoke the API key separately in Map Settings.\n"
+                   "Retains Runner identity, assessment data and separate managed-worker credentials.",
+                   "vardrsec disconnect"),
     "bootstrap": ("Full only. The default username is operator. Enter the password privately.",
                   "vardrsec bootstrap --username operator"),
     "backup": ("Protect backups: they can contain credentials and assessment data.",
@@ -505,6 +516,10 @@ def add_cli_options(parser, command=None):
     option("--json", ("status", "doctor", "version"), action="store_true",
            help="Write the versioned distribution JSON report (doctor always uses JSON)")
     option("--details", ("status",), action="store_true", help="Include every check and its observed detail")
+    option("--replace", ("connect",), action="store_true",
+           help="Verify a replacement key before replacing the saved connection")
+    option("--reconnect", ("finish-setup",), action="store_true",
+           help="Authenticate the owner and replace the exact revoked contact credential")
     option("--username", ("install", "finish-setup", "bootstrap"), default="operator",
            help="Local account name (default: operator); Full only")
     option("--generate-password", ("bootstrap",), action="store_true",
@@ -676,8 +691,8 @@ def cli_overview(*, advanced=False, mode=None):
         )
     if mode == "full":
         next_step = (
-            "Full: finish setup, then use the VardrMap dashboard.\n"
-            "Follow docs/installation.md to connect Runner and explicitly execute queued work.\n"
+            "Full: finish setup, generate a Runner key in Map Settings, then run vardrsec connect.\n"
+            "Run vardrsec doctor and continue in the VardrMap dashboard. See docs/installation.md for execution limits.\n"
         )
     elif mode == "mapless":
         next_step = (
@@ -819,6 +834,8 @@ def main():
     if sys.argv[1:2] == ["worker"]:
         if read_mode(ROOT) == "mapless":
             raise ValueError("Mapless has no Map queue worker; use runner --controlled for an explicitly authorized local job")
+        if sys.argv[2:3] == ["configure"] and os.path.lexists(ROOT / ".runner-connection.json"):
+            raise ValueError("Run vardrsec disconnect before managed-worker enrollment; its separate credential custody does not replace the ordinary host connection")
         # Host primitives own the installation lock. The ordinary outer guard
         # must not acquire it again, and no normal startup enters this branch.
         import worker_cli
@@ -872,11 +889,15 @@ def main():
             )
         args.runner_args = extra
     elif extra:
+        if args.action in ("connect", "disconnect"):
+            parser.error("Connection commands accept no credential arguments. Use vardrsec connect and its hidden prompt.")
         parser.error("unrecognized arguments: " + " ".join(extra))
     if args.json or args.details:
         parser.error("Reporting options require status, doctor or version; put Runner options after --")
     if args.generate_password and args.action != "bootstrap":
         parser.error("--generate-password is only valid with bootstrap")
+    if args.replace and args.action != "connect":
+        parser.error("--replace is only valid with connect")
     if args.recipient is not None and args.action not in ("backup", "seal-backup"):
         parser.error("--recipient is only valid with backup or seal-backup")
     if args.network_grant and args.action != "runner":
@@ -1271,7 +1292,7 @@ def _queue_target_network(docker, model, name):
 
 
 def guarded_queue_run(private, retention, mounts, command, environment_names, *, export_volume=None,
-                      target_network=None, has_grant=False):
+                      target_network=None, has_grant=False, connection=None):
     """Start only the fixed firewall bootstrap using the selected local Runner image."""
     if read_mode(ROOT) != "full" or command[:2] != ["jobs", "run"]:
         raise ValueError("The queue network bootstrap is restricted to Full jobs run")
@@ -1306,6 +1327,15 @@ def guarded_queue_run(private, retention, mounts, command, environment_names, *,
     process_env.update(COMPOSE_REMOVE_ORPHANS="0", COMPOSE_IGNORE_ORPHANS="1")
     for key in ("VARDRMAP_URL", "VARDRMAP_API_KEY", "REQUESTS_CA_BUNDLE"):
         process_env[key] = service["environment"][key]
+    if connection:
+        import connection_transport
+        from runner_connection import binding_for_observer
+
+        observer, protected_key, ca_sha256 = connection
+        if (model["name"] != observer.project or image != observer.images["runner"]
+                or process_env["VARDRMAP_URL"] != binding_for_observer(observer)["backend"]):
+            raise ValueError("The queue installation changed after connection verification")
+        process_env.pop("VARDRMAP_API_KEY", None)
     process_env["VARDRRUNNER_INFRA_NETWORKS"] = _queue_infrastructure(docker, model)
     target_id, target_subnets = _queue_target_network(docker, model, target_network) if target_network else (None, set())
     ranges = os.environ.get("VARDRRUNNER_PROTECTED_NETWORKS", "")
@@ -1340,6 +1370,12 @@ def guarded_queue_run(private, retention, mounts, command, environment_names, *,
         "networks": {"runner": {"external": True, "name": model["networks"]["runner"]["name"]}},
         "volumes": {"runner-state": state},
     }
+    if connection:
+        connection_name = retention[retention.index("--name") + 1]
+        runner = spec["services"]["runner"]
+        runner["entrypoint"] = ["/usr/local/bin/python", "-I", "-B", "-c", connection_transport.QUEUE_SOURCE]
+        runner["environment"].remove("VARDRMAP_API_KEY")
+        runner["labels"] = {"com.vardrsec.connection": connection_name}
     if target_id:
         spec["networks"]["target"] = {"external": True, "name": target_id}
         spec["services"]["runner"]["networks"].append("target")
@@ -1350,6 +1386,14 @@ def guarded_queue_run(private, retention, mounts, command, environment_names, *,
     if export_volume:
         run(*docker, "volume", "create", export_volume, capture_output=True)
     try:
+        if connection:
+            return connection_transport.run(
+                [*docker, "compose", "--env-file", str(empty_env), "-f", str(selection), "-p", project,
+                 "run", *retention, "--no-deps", "--pull", "never", *mounts, "runner", *command],
+                docker=docker, name=connection_name, image=image, backend=process_env["VARDRMAP_URL"],
+                key=protected_key, ca_sha256=ca_sha256,
+                user="0:0", cwd=ROOT, env=process_env,
+            )
         return run(*docker, "compose", "--env-file", str(empty_env), "-f", str(selection), "-p", project, "run", *retention,
                    "--no-deps", "--pull", "never", *mounts, "runner", *command, env=process_env, check=False)
     except BaseException:
@@ -1387,6 +1431,30 @@ def invoke_runner(args):
         output = output.expanduser().resolve()
         if os.path.lexists(output) or not output.parent.is_dir():
             raise ValueError("Export destination must be new with an existing parent; execution was not started")
+    connection = None
+    # Help, the local console and standalone workspace operations retain their
+    # original terminal behavior without fetching a Map credential. Explicit
+    # connected operations preserve stdin through the private runtime handoff.
+    if (not controlled and read_mode(ROOT) == "full" and command and command[0] not in ("workspace", "--help", "-h", "--version")
+            and not any(flag in command for flag in ("--help", "-h"))
+            and os.path.lexists(ROOT / ".runner-connection.json")):
+        if command[0] in ("login", "logout", "init"):
+            raise ValueError("Manage this saved Full connection with vardrsec connect or vardrsec disconnect; independent Runner authentication is separate")
+        if any(name.upper() in {"VARDRMAP_API_KEY", "VARDRMAP_URL", "REQUESTS_CA_BUNDLE", "PATH", "HOME",
+                               "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR"}
+               or name.upper().startswith(("LD_", "PYTHON")) for name in flags[1::2]):
+            raise ValueError("A saved Runner connection cannot be combined with endpoint, credential or Python environment overrides")
+        import runner_connection
+
+        if command == ["heartbeat"] and not flags and inputs is None and output is None and not grant:
+            record = runner_connection.inspect_connection(ROOT)
+            if record and record["schema_version"] == 2:
+                if record["stage"] != "active":
+                    raise ValueError("Contact enrollment is pending. Resume finish-setup.")
+                runner_connection.check_contact(runner_connection.observe(ROOT), record, report=True)
+                print("Map acknowledged this installation's contact.")
+                return subprocess.CompletedProcess(command, 0)
+        connection = runner_connection.for_runner(ROOT)
     with tempfile.TemporaryDirectory(prefix="vardrsec-input-") as private:
         if grant:
             staged_grant = Path(private) / "network-grant.json"
@@ -1423,20 +1491,39 @@ def invoke_runner(args):
                 run("docker", "volume", "create", export_volume, capture_output=True)
             flags += ["--volume", f"{export_volume}:/exports"]
         retention = ["--name", name] if name else ["--rm"]
+        connection_name = name or ("vardrsec-connection-" + uuid.uuid4().hex if connection else None)
+        if connection and not name:
+            retention += ["--name", connection_name]
         if queue:
             result = guarded_queue_run(private, retention, flags, command, environment_names,
                                        export_volume=export_volume, target_network=target_network,
-                                       has_grant=bool(grant))
+                                       has_grant=bool(grant), **({"connection": connection} if connection else {}))
         else:
             # A bare registered command must override Compose's default
             # ["--help"] with an explicit empty CLI invocation. Runner still
             # decides whether stdin/stdout allow its interactive console.
             runner_command = ["--local"] if controlled else (command or (["--"] if component_cli else []))
-            result = compose(
-                "run", *retention, "--no-deps", *(["--pull", "never"] if component_cli else []),
-                *flags, "runner", *runner_command,
-                **({"controlled": True} if controlled else {}), check=False,
-            )
+            if connection:
+                import connection_transport
+
+                observer, protected_key, ca_sha256 = connection
+                selected = [arg for path in compose_files(ROOT) for arg in ("-f", str(path))]
+                result = connection_transport.run(
+                    [*observer.docker, "compose", *selected, "-p", observer.project, "run", *retention,
+                     "--no-deps", "--pull", "never", "--user", "10001:10001", "--entrypoint", "/usr/local/bin/python",
+                     "--label", "com.vardrsec.connection=" + connection_name, *flags,
+                     "runner", "-I", "-B", "-c", connection_transport.RUNNER_SOURCE, *runner_command],
+                    docker=observer.docker, name=connection_name, image=observer.images["runner"],
+                    backend=runner_connection.binding_for_observer(observer)["backend"],
+                    key=protected_key, ca_sha256=ca_sha256,
+                    user="10001:10001", cwd=ROOT, env=runner_connection._environment(),
+                )
+            else:
+                result = compose(
+                    "run", *retention, "--no-deps", *(["--pull", "never"] if component_cli else []),
+                    *flags, "runner", *runner_command,
+                    **({"controlled": True} if controlled else {}), check=False,
+                )
         if result.returncode:
             if name:
                 print(f"Invocation stopped with retained container {name} and export volume {export_volume}; inspect audit evidence before recovery. No automatic replay.", file=sys.stderr)
@@ -1551,6 +1638,8 @@ Installed. Remaining manual steps (they change your machine, so they are never a
      Firefox keeps its own store; see docs/installation.md. Restart the browser.
   2. Create the first account:  python3 vardrsec.py bootstrap --username operator
   3. Open {browser_address} and sign in. See "Organize your first engagement" in docs/installation.md.
+  4. From a desktop terminal, run vardrsec finish-setup to connect as the account owner.
+  5. Run vardrsec doctor and resolve any remaining setup before assessments.
 No scans were started."""
 
 
@@ -1564,6 +1653,8 @@ Installed. Remaining manual steps in PowerShell:
      Record the thumbprint for removal. Firefox keeps its own store; see docs/installation.md.
   2. Create the first account:  python vardrsec.py bootstrap --username operator
   3. Open {browser_address} and sign in. See "Organize your first engagement" in docs/installation.md.
+  4. From a desktop terminal, run vardrsec finish-setup to connect as the account owner.
+  5. Run vardrsec doctor and resolve any remaining setup before assessments.
 No scans were started."""
     if sys.platform == "darwin":
         return "Installed. Follow docs/installation.md for explicit macOS CA enrollment, then run python3 vardrsec.py bootstrap --username operator. No scans were started."
@@ -1614,27 +1705,73 @@ def bootstrap_account(username, *, generated=False):
             "init", "--username", username, *(["--generate-password"] if generated else []))
 
 
-def finish_full_setup(offer_trust, browser_address, username):
+def finish_full_setup(offer_trust, browser_address, username, *, reconnect=False):
     import webbrowser
+    import getpass
+    import warnings
+    import runner_connection as connection
+    from credential_store import get_store
 
-    if not offer_trust(verify_browser_ca(browser_address)):
+    consented_ca = verify_browser_ca(browser_address)
+    if not offer_trust(consented_ca):
         print("Certificate trust skipped. You can run finish-setup later.")
         return
-    while True:
-        answer = input(f"Create the first account ({username})? Enter n if you already have one [Y/n]: ").strip().lower()
-        if answer in ("", "y", "yes"):
-            bootstrap_account(username)
-            break
-        if answer in ("n", "no"):
-            break
+    observer = connection.observe(ROOT)
+    if observer.ca != consented_ca or browser_address != f"https://localhost:{observer.port}":
+        raise ValueError("The installation identity changed after certificate consent.")
+    record = connection.inspect_connection(ROOT)
+    if record and record["schema_version"] == 1:
+        connection.verify_and_report(observer, connection.key_for_observer(observer))
+    elif record and record["stage"] == "active" and not reconnect:
+        connection.check_contact(observer, record, report=True)
+    else:
+        if observer.model["services"]["runner"].get("environment", {}).get("VARDRMAP_API_KEY"):
+            raise ValueError("Clear the existing Runner environment credential before installation contact enrollment.")
+        store = get_store(record["provider"] if record else None, for_enrollment=True)
+        client = connection.contact_client(observer)
+        create = False
+        if record is None and not reconnect:
+            answer = input(f"Create the first account ({username}) and connect this installation? [Y/n]: ").strip().lower()
+            create = answer in ("", "y", "yes")
+            if not create and input(f"Sign in as {username} to enroll this installation? [y/N]: ").strip().lower() not in ("y", "yes"):
+                print("Connection setup deferred.")
+                return
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            try:
+                while True:
+                    password = getpass.getpass(f"Password for {username}: ")
+                    if not create:
+                        break
+                    if not (15 <= len(password) <= 128 and password.strip()):
+                        print("Choose a passphrase of 15–128 characters.")
+                    elif password == getpass.getpass("Confirm password: "):
+                        break
+                    else:
+                        print("Passwords do not match. Try again.")
+            except getpass.GetPassWarning:
+                raise ValueError("A private terminal is required for account setup.") from None
+        try:
+            if create:
+                result = compose("exec", "-T", "api", "python", "-m", "local_accounts", "init",
+                                 "--username", username, "--password-stdin", input=json.dumps(password).encode(),
+                                 capture_output=True, check=False, timeout=60)
+                if result.returncode:
+                    raise ValueError("Account creation was not confirmed. Use a valid 15–128 character password or sign in as the existing owner.")
+            with client.owner_session(username, password) as session:
+                connection.enroll_contact(observer, store, session, reconnect=reconnect)
+        finally:
+            password = None
+    print("Installation contact verified. Execution requires separate authorization.")
     print(f"Sign in at {browser_address}", flush=True)
     if sys.platform == "win32" or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
         webbrowser.open(browser_address)
+    print("Map Settings shows the last installation contact. Run vardrsec doctor for local diagnostics.")
 
 
 def dispatch(args, parser):
     mapless = read_mode(ROOT) == "mapless" or (args.action in ("install", "sources") and getattr(args, "mapless", False))
-    if mapless and args.action in ("configure", "database-role", "bootstrap", "export-ca", "finish-setup"):
+    if mapless and args.action in ("configure", "database-role", "bootstrap", "export-ca", "finish-setup", "connect", "disconnect"):
         raise ValueError(f"{args.action} is a Full installation operation; Mapless state is retained. See docs/mapless.md")
     if args.action == "install":
         if mapless:
@@ -1718,12 +1855,18 @@ def dispatch(args, parser):
             except (OSError, ValueError, EOFError, KeyboardInterrupt, subprocess.SubprocessError) as error:
                 print(f"Installation succeeded. Finish setup stopped: {error}", file=sys.stderr)
                 print("Run vardrsec.py finish-setup again or follow docs/installation.md.", file=sys.stderr)
+    elif args.action in ("connect", "disconnect"):
+        import runner_connection
+
+        if args.action == "connect":
+            return runner_connection.connect(ROOT, replace=getattr(args, "replace", False))
+        return runner_connection.disconnect(ROOT)
     elif args.action == "finish-setup":
         offer_trust = interactive_trust_provider()
         if offer_trust is None:
             raise ValueError("Finish setup needs an interactive terminal on a supported host. See docs/installation.md.")
         model = json.loads(compose("config", "--format", "json", capture_output=True, text=True).stdout)
-        finish_full_setup(offer_trust, full_browser_address(model), args.username)
+        finish_full_setup(offer_trust, full_browser_address(model), args.username, reconnect=getattr(args, "reconnect", False))
     elif args.action == "configure":
         configure(getattr(args, "prepared_configuration", None))
     elif args.action == "sources":

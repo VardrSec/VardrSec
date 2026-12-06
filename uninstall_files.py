@@ -17,8 +17,9 @@ from installation_mode import MARKER
 
 # Keep installation identity until all filesystem work that can fail has finished.
 IDENTITY = (".active-images.json", ".active-images.mapless.json", MARKER, ".env")
+CONNECTION_FILE = ".runner-connection.json"
 FILES = (".last-update.json", ".update-state.json", ".update-private.yaml",
-         "restore-receipt.json", ".managed-worker.json")
+         "restore-receipt.json", ".managed-worker.json", CONNECTION_FILE)
 SOURCES = {"map": "VardrMap", "runner": "VardrRunner", "gate": "VardrGate"}
 COMPONENT_PACKAGES = tuple(name.lower() for name in SOURCES.values())
 # The original VardrGate v0.1.0 release documents, verified against the tagged source.
@@ -172,6 +173,8 @@ def _readonly_git_file(func, path, error):
 
 def remove_files(root, plan):
     root = Path(root).resolve(strict=True)
+    if os.path.lexists(root / CONNECTION_FILE):
+        raise ValueError("Disconnect the saved Runner credential before removing installation files.")
     current = inspect_files(root)
     # Imports during Docker or native trust cleanup can create additional
     # bytecode after preview. All other observed files must still agree.

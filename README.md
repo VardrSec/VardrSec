@@ -29,6 +29,8 @@ history is preserved rather than automatically imported into Full.
 Choose **one** guide and follow it from prerequisites through the first result:
 
 - **[Full: install → trust → account → assessment](docs/installation.md).** Use this for the Map web workspace and connected Runner.
+  Fresh setup saves a contact-only credential for your host account and installation.
+  Settings shows the last verified contact. Use `vardrsec finish-setup` to resume.
   The guide covers optional **Finish setup** prompts for certificate trust and first sign-in.
   Allow at least 4 GiB for the database build guest plus Docker overhead.
   The first uncached database build can take tens of minutes.

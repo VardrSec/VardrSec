@@ -1,10 +1,12 @@
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -172,6 +174,63 @@ class QueueLauncherTests(unittest.TestCase):
             vardrsec.invoke_runner(argparse.Namespace(
                 runner_args=["--", "--env", "USER_TOKEN", "--env=VARDRRUNNER_ALLOW_PRIVATE_TARGETS", "--", *self.command]))
             self.assertEqual(invoked.call_count, 2)
+
+    def test_protected_connection_uses_handoff_without_bypassing_queue_network_bootstrap(self):
+        import connection_transport
+
+        image = "sha256:" + "a" * 64
+        backend = "https://vardrsec.localhost:8443/backend"
+        key = "vmap_" + "protected_queue_credential" * 2
+        ca = b"synthetic-public-ca"
+        ca_sha256 = hashlib.sha256(ca).hexdigest()
+        name = "vardrsec-invocation-" + "b" * 32
+        self.model["services"]["runner"]["environment"].update(VARDRMAP_URL=backend, VARDRMAP_API_KEY="")
+        observer = SimpleNamespace(root=self.root, mode="full", project="synthetic", ca=ca, port=8443,
+                                   images={"runner": image}, model=self.model)
+        result = subprocess.CompletedProcess([], 0)
+
+        def handed_off(command, **options):
+            spec = json.loads(Path(command[command.index("-f") + 1]).read_text())
+            runner = spec["services"]["runner"]
+            self.assertEqual(options["backend"], backend)
+            self.assertEqual(options["image"], image)
+            self.assertEqual(options["user"], "0:0")
+            self.assertEqual((options["key"], options["ca_sha256"]), (key, ca_sha256))
+            self.assertEqual(options["name"], name)
+            self.assertEqual(options["docker"], ("docker",))
+            self.assertEqual(options["cwd"], self.root)
+            self.assertEqual(runner["entrypoint"], ["/usr/local/bin/python", "-I", "-B", "-c",
+                                                   connection_transport.QUEUE_SOURCE])
+            self.assertEqual(runner["labels"], {connection_transport.LABEL: name})
+            self.assertEqual(runner["user"], "0:0")
+            self.assertEqual(runner["cap_drop"], ["ALL"])
+            self.assertEqual(set(runner["cap_add"]), {"NET_ADMIN", "SETUID", "SETGID", "SETPCAP"})
+            self.assertEqual(runner["security_opt"], ["no-new-privileges:true"])
+            self.assertEqual(runner["networks"], ["runner"])
+            self.assertEqual(spec["networks"], {"runner": {"external": True, "name": "synthetic_runner"}})
+            self.assertNotIn("VARDRMAP_API_KEY", runner["environment"])
+            self.assertNotIn("VARDRMAP_API_KEY", options["env"])
+            self.assertEqual(options["env"]["VARDRMAP_URL"], backend)
+            self.assertEqual(options["env"]["REQUESTS_CA_BUNDLE"], "/trust/root.crt")
+            self.assertEqual(options["env"]["VARDRRUNNER_INFRA_NETWORKS"], "192.0.2.1/32")
+            self.assertEqual(json.loads(options["env"]["VARDR_QUEUE_INPUT_JSON"]), {"USER_TOKEN": "job-token"})
+            self.assertEqual(command[-4:], ["runner", *self.command])
+            self.assertNotIn(key, repr(command) + json.dumps(spec) + repr(options["env"]))
+            self.assertEqual(Path(command[command.index("--env-file") + 1]).read_bytes(), b"")
+            return result
+
+        with (patch.object(vardrsec, "ROOT", self.root),
+              patch.object(vardrsec, "_queue_docker", return_value=("docker",)),
+              patch.object(vardrsec, "_queue_infrastructure", return_value="192.0.2.1/32"),
+              patch.object(vardrsec, "compose", return_value=subprocess.CompletedProcess([], 0, json.dumps(self.model))),
+              patch.object(vardrsec, "run", return_value=subprocess.CompletedProcess([], 0, image)) as inspected,
+              patch.object(connection_transport, "run", side_effect=handed_off) as transport,
+              patch.dict(os.environ, {"VARDRMAP_API_KEY": "discarded-ambient-key", "USER_TOKEN": "job-token"}, clear=True)):
+            observed = vardrsec.guarded_queue_run(self.root, ["--rm", "--name", name], [], self.command,
+                                                ["USER_TOKEN"], connection=(observer, key, ca_sha256))
+        self.assertIs(observed, result)
+        inspected.assert_called_once()
+        transport.assert_called_once()
 
     def test_target_bridge_requires_isolation_and_no_core_overlap(self):
         name, network_id = "synthetic_gate_fixture", "a" * 64

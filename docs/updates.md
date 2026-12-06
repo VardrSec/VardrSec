@@ -37,9 +37,13 @@ The public origin must match the installed frontend build and authentication
 configuration. The database image must remain identical; PostgreSQL image/major
 upgrades and Compose configuration changes require separate procedures.
 
-Supply a valid Runner API key in `VARDRMAP_API_KEY` for the original installation's
-post-adoption authentication check. The example uses Ubuntu's `python3`. On Windows,
-invoke the host CLI with `py -3 vardrsec.py`.
+Use a verified connection created with `vardrsec connect` for the original
+installation's post-adoption authentication check. The updater retrieves it before
+maintenance, retains it only in process memory, and uses it only against the
+original project/backend/CA after image adoption. Rehearsal remains standalone
+and receives no saved key or connection reference. The explicit session-only
+`VARDRMAP_API_KEY` route remains available for automation. The example uses
+Ubuntu's `python3`; registered Windows users can invoke `vardrsec update`.
 
 ```sh
 python3 vardrsec.py update --candidate /private/candidate.json \
