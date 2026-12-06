@@ -22,6 +22,9 @@ def run_cli(root, *args):
 
 
 class RecipientOptionTests(unittest.TestCase):
+    def test_encrypted_allowlist_includes_portable_command_and_uninstall_helpers(self):
+        self.assertTrue(set(recovery.COMMAND_HELPERS + recovery.UNINSTALL_FILES) <= backup_crypto.ALLOWED)
+
     def test_only_omitting_recipient_selects_plaintext(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(recovery, "backup") as backup:
             root = Path(folder)
@@ -85,7 +88,8 @@ class EncryptionTests(unittest.TestCase):
             metadata = json.loads((source / "snapshot.json").read_text())
             for name in recovery.TRUST_HELPERS:
                 (source / name).write_text("# synthetic " + name)
-            for name in recovery.FULL_FILES + recovery.LAUNCHER_FILES + recovery.TRUST_HELPERS:
+            for name in (recovery.FULL_FILES + recovery.LAUNCHER_FILES + recovery.TRUST_HELPERS
+                         + recovery.COMMAND_HELPERS + recovery.UNINSTALL_FILES):
                 if not (source / name).exists():
                     (source / name).write_bytes((Path(recovery.__file__).parent / name).read_bytes())
                 metadata["files"][name] = recovery.digest(source / name)

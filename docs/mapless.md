@@ -44,8 +44,9 @@ Ubuntu:
 
 ```sh
 ./install.sh --mapless
-python3 vardrsec.py doctor
-./runner.sh workspace create "Local assessment"
+# If requested by the installer, add ~/.local/bin to this shell's PATH first.
+vardrsec doctor
+vardrrunner workspace create "Local assessment"
 ```
 
 Both installers delegate to `vardrsec.py install --mapless`. The remaining
@@ -55,9 +56,10 @@ so PowerShell passes it through. Keep the returned workspace ID.
 After successful installation, the installer displays the Mapless command
 help automatically. Use `vardrsec --help` to show it again and
 `vardrsec advanced --help` for additional operations, or use the equivalent
-`python3 vardrsec.py` commands on Ubuntu. For ordinary CLI work after Windows command registration, use `vardrrunner --help`,
-`vardrrunner` or `vardrrunner doctor --standalone --offline`. On Ubuntu use the
-existing `./runner.sh` wrapper. For signing-volume access, controlled execution
+`python3 vardrsec.py` commands if registration is not available. For ordinary
+CLI work after registration, use `vardrrunner --help`, `vardrrunner` or
+`vardrrunner doctor --standalone --offline`. The existing shell wrappers remain
+available from the checkout. For signing-volume access, controlled execution
 and host file transfers, use the explicit distribution wrapper below. No
 independent Runner installation is needed.
 The mode marker selects the Mapless model on subsequent commands. Installation

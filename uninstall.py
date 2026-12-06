@@ -12,6 +12,7 @@ import shutil
 import ssl
 import stat
 import subprocess
+import sys
 import tempfile
 
 from installation_mode import read_mode, read_project
@@ -20,6 +21,11 @@ import uninstall_docker
 import uninstall_files
 import uninstall_trust
 import updater
+
+# Older restored snapshots do not carry the Linux registration helper.
+linux_command = None
+if sys.platform == "linux" and Path(__file__).with_name("linux_command.py").is_file():
+    import linux_command
 
 
 def _regular(path, limit):
@@ -145,6 +151,12 @@ def uninstall(root, args):
     docker = uninstall_docker.plan(root, project, run=run_docker) if project else None
     exported = exported_ca(root)
     registered = _powershell_command(root, "Inspect")
+    linux_registered = ()
+    if linux_command:
+        try:
+            linux_registered = linux_command.inspect(root)
+        except (OSError, ValueError, RuntimeError) as error:
+            print(f"Linux command registration could not be safely inspected; keeping it: {error}")
     # Native tools and sibling repositories are user-scoped, not owned by
     # this Compose installation. Only inventory them with explicit consent.
     packages = ()
@@ -190,6 +202,7 @@ def uninstall(root, args):
     _show("Kept", files.retained)
     if registered:
         print("Remove the current user's vardrsec PowerShell command for this checkout, including vardrrunner if registered.")
+    _show("Remove this installation's Linux commands", linux_registered)
     for package in packages:
         _show(f"Packages in the pipx {package[0]} environment", package)
     _show("Orphaned pipx launchers", [path for path, _ in launchers])
@@ -199,14 +212,16 @@ def uninstall(root, args):
     for tool in uninstall_files.COMPONENT_PACKAGES:
         if not any(package[0] == tool for package in packages) and (executable := shutil.which(tool)) and (
             not standalone_gate or Path(executable).resolve() != standalone_gate[0][0].resolve()
-        ) and not any(Path(executable).resolve() == path.resolve() for path, _ in launchers):
+        ) and not any(Path(executable).resolve() == path.resolve() for path, _ in launchers) and not any(
+            Path(executable).resolve() == path.resolve() for path in linux_registered
+        ):
             print(f"Separately installed executable requires removal through its original install method: {executable}")
     if exported is not None:
         print("Public CA SHA-256: " + hashlib.sha256(exported).digest().hex(":").upper())
     if exported is not None or (docker and (docker.proxy_id or docker.proxy_volume)):
         print("Remove this installation's exact CA from the host trust store.")
     if not (docker or files.files or files.caches or exported or packages or launchers or standalone_gate or
-            profile or registered or checkout or components):
+            profile or registered or linux_registered or checkout or components):
         print("No installed distribution state found.")
         return
     if args.dry_run:
@@ -248,6 +263,8 @@ def uninstall(root, args):
     uninstall_files.remove_files(root, files)
     if registered:
         _powershell_command(root, "Remove")
+    if linux_registered:
+        linux_command.remove(root, linux_registered)
     if docker:
         (root / uninstall_docker.RETRY).unlink(missing_ok=True)
     return checkout

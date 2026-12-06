@@ -666,7 +666,7 @@ def cli_overview(*, advanced=False, mode=None):
     elif mode == "mapless":
         next_step = (
             "Mapless: after diagnostics, work through the bundled Runner.\n"
-            "On Windows after registration, use vardrrunner --help.\n"
+            "After command registration, use vardrrunner --help.\n"
             "Use .\\runner.ps1 --help (PowerShell) or ./runner.sh --help (Ubuntu) from this checkout.\n"
             "Follow docs/mapless.md for the first assessment.\n"
         )
@@ -854,7 +854,7 @@ def main():
         parser.description = cli_overview(mode=mode)
         print()
         if os.name != "nt":
-            print("From this checkout, use python3 vardrsec.py in place of vardrsec.")
+            print("If commands are not registered, use python3 vardrsec.py from this checkout.")
             print()
         parser.print_help()
     return result

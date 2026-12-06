@@ -56,15 +56,15 @@ Windows PowerShell:
 After a successful installation, the installer displays the primary command
 help automatically. Certificate trust, first account setup or Runner connection
 may still be pending; follow the remaining setup instructions. Type
-`vardrsec --help` in PowerShell to see the distribution's installation,
+`vardrsec --help` to see the distribution's installation,
 management and maintenance commands again. For additional setup,
 component access and recovery commands, use `vardrsec advanced --help`.
 These commands retain their direct syntax (for example, `vardrsec export-ca`).
 The registered commands `vardrsec` and `vardrrunner` work from any directory and
-in new PowerShell sessions. `vardrrunner --help` displays the pinned Runner's
+in new shells once registered. `vardrrunner --help` displays the pinned Runner's
 own help; `vardrrunner jobs run` takes the same guarded Full queue path as
 `vardrsec runner '--' jobs run`. A bare `vardrrunner` opens Runner's own console
-when a terminal is attached; start Full queue jobs from PowerShell instead, since
+when a terminal is attached; start Full queue jobs from the host shell instead, since
 the console has no host egress bootstrap. For reviewed host files, credential
 environment references and explicit network grants, follow the existing wrapper examples.
 Registration refuses existing independent commands rather than overwriting them.
@@ -77,6 +77,15 @@ Ubuntu:
 ```sh
 ./install.sh --full
 ```
+
+The Linux installer registers both commands in the current user's
+`~/.local/bin` after a successful installation. If that directory is not on PATH,
+follow the printed instruction to add it for the current shell. No shell profile
+is edited and no `sudo` is needed for command registration. For an existing or
+restored checkout, run `./install.sh --register-command` from its folder; this
+explicitly switches both commands together without reinstalling. An independent
+command on PATH or an occupied registration path is preserved and must be
+resolved before registration succeeds.
 
 Both launchers call the same Python installer. The direct equivalents are
 `py -3 vardrsec.py install --full` and `python3 vardrsec.py install --full`.
@@ -454,8 +463,13 @@ In PowerShell, open a folder outside the installation and run:
 vardrsec uninstall -y
 ```
 
-On Ubuntu or macOS, run `python3 /path/to/vardrsec/vardrsec.py uninstall -y`
-from outside the checkout. The same command works for Full and Mapless.
+On Ubuntu the registered `vardrsec uninstall -y` works from outside the checkout
+as well. If commands are not registered (or on macOS), use
+`python3 /path/to/vardrsec/vardrsec.py uninstall -y`. The same command works for
+Full and Mapless. Linux command cleanup removes only this checkout's recognized
+registration; it preserves other commands and does not edit shell profiles.
+If the Linux command directory cannot be inspected safely, uninstall reports
+that it was kept and continues removing the selected installation.
 
 Uninstall permanently deletes the selected VardrSec installation, including
 VardrMap accounts and engagements, Docker resources and installation images,

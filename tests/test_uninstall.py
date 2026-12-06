@@ -84,6 +84,46 @@ class UninstallTests(unittest.TestCase):
                     self.assertEqual([c.args for c in command.call_args_list],
                                      [(self.root, "Inspect"), (self.root, "Remove")])
 
+    @unittest.skipUnless(sys.platform == "linux", "Linux launcher ownership")
+    def test_linux_command_only_registration_respects_preview_and_confirmation(self):
+        self.env.unlink()
+        self.cert.unlink()
+        (self.root / "vardrsec.py").write_text("# fixture\n")
+        home = self.root / "home"
+        home.mkdir(mode=0o700)
+        with patch.dict(os.environ, {"HOME": str(home), "PATH": str(Path(sys.executable).parent)}):
+            import linux_command
+
+            linux_command.register(self.root)
+            owned = linux_command.inspect(self.root)
+            self.assertEqual(len(owned), 2)
+            self.cli("--dry-run")
+            self.assertIn("Linux commands", self.out.getvalue())
+            self.assertEqual(linux_command.inspect(self.root), owned)
+            with patch("builtins.input", return_value="n"):
+                self.cli()
+            self.assertEqual(linux_command.inspect(self.root), owned)
+            self.cli("--yes")
+            self.assertEqual(linux_command.inspect(self.root), ())
+            self.assertTrue((home / ".local/bin").is_dir())
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux launcher ownership")
+    def test_unsafe_linux_command_directory_does_not_block_uninstall(self):
+        self.env.unlink()
+        self.cert.unlink()
+        home = self.root / "home"
+        outside = self.root / "outside"
+        home.mkdir(mode=0o700)
+        outside.mkdir()
+        (outside / "vardrsec").write_text("keep")
+        (home / ".local").symlink_to(outside, target_is_directory=True)
+        with patch.dict(os.environ, {"HOME": str(home)}):
+            self.cli("--dry-run")
+            self.cli("--yes")
+        self.assertIn("Linux command registration could not be safely inspected", self.out.getvalue())
+        self.assertEqual((outside / "vardrsec").read_text(), "keep")
+        self.assertTrue((home / ".local").is_symlink())
+
     def test_mismatched_ca_or_native_store_failure_preserves_proof_before_teardown(self):
         self.read_ca.return_value = b"other"
         with self.assertRaisesRegex(ValueError, "differs"):

@@ -39,23 +39,22 @@ assessments. Managed workers are a separate opt-in after Full setup.
 
 After a successful installation, the installer displays the primary command
 help automatically. This does not certify component readiness or completed Full
-onboarding. Type `vardrsec --help` in PowerShell to show the same installation,
+onboarding. Type `vardrsec --help` to show the same installation,
 management and maintenance commands again. Use `vardrsec advanced --help` for
 additional setup, component access and recovery commands. All existing commands
 remain callable directly (for example, `vardrsec runner '--' --help`).
 Use `vardrsec <command> --help` for its options and examples. Help uses subtle
 terminal colors when supported; set `NO_COLOR=1` in the environment to disable
-colors. Redirected output remains plain text. On Ubuntu,
-run `python3 vardrsec.py --help` or `python3 vardrsec.py advanced --help` from
-the checkout. Full uses the Map dashboard and the documented Runner workflow.
-After Windows command registration, `vardrrunner --help` and `vardrrunner` access
-the installed container CLI directly from PowerShell. Mapless uses that CLI for
-ordinary work (`vardrrunner doctor --standalone --offline` for local diagnostics).
+colors. Redirected output remains plain text. The Windows and Ubuntu installers
+register `vardrsec` and `vardrrunner` for the current user; on Ubuntu follow any
+PATH guidance printed at the end of installation. Full uses the Map dashboard
+and the documented Runner workflow. Mapless uses `vardrrunner` for ordinary CLI
+work (`vardrrunner doctor --standalone --offline` for local diagnostics).
 Use the existing `vardrsec runner` wrapper for staged host input/output,
-authority volumes and network grants. On Ubuntu, continue using `./runner.sh`. From outside
-the checkout, use `vardrsec uninstall` to remove the
-installation and its local data. On Ubuntu pass the path to the checkout's
-`vardrsec.py` to `python3` followed by `uninstall`.
+authority volumes and network grants. From outside the checkout, use
+`vardrsec uninstall` to remove the installation and its local data. If the
+commands are not registered, pass the path to the checkout's `vardrsec.py`
+to Python followed by `uninstall`.
 The command lists what it will remove and asks for confirmation. See
 [uninstalling VardrSec](docs/installation.md#uninstall-vardrsec).
 
