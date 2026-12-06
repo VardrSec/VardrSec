@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 import tarfile
 
@@ -23,15 +24,36 @@ def map_pin():
     return component["commit"]
 
 
+# In this reviewed Dockerfile the two independent, digest-pinned stages copy
+# only these two directories. A new Dockerfile uses the entire frontend tree
+# until its stage dependencies have been reviewed.
+REVIEWED_DOCKERFILE = "b16f1ac44f6c8c9b9862d3697454e69e2be56beb"
+
+
+def native_inputs(mirror, revision):
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(mirror), *args])
+
+    dockerfile = git("rev-parse", "--verify", revision + ":frontend/Dockerfile").decode().strip()
+    if dockerfile != REVIEWED_DOCKERFILE:
+        return git("ls-tree", "-z", revision, "--", "frontend", ".gitattributes")
+    return git("ls-tree", "-z", revision, "--", "frontend/Dockerfile", "frontend/.dockerignore",
+               "frontend/Dockerfile.dockerignore", "frontend/openssl", "frontend/glibc",
+               ".gitattributes", "frontend/.gitattributes")
+
+
 def cache_key():
     password = os.environ["PASSPHRASE"]
     if not password:
         raise ValueError("Missing private cache passphrase")
     digest = hmac.new(password.encode(), digestmod=hashlib.sha256)
     for field in (os.environ["GITHUB_REPOSITORY"], os.environ["RUNNER_ARCH"], "linux/amd64",
-                  os.environ["ImageOS"], datetime.now(timezone.utc).strftime("%G-%V"), map_pin()):
+                  os.environ["ImageOS"], datetime.now(timezone.utc).strftime("%G-%V")):
         digest.update(field.encode() + b"\0")
-    for path in ("scripts/ci/native_cache.py", "scripts/ci/native_cache.sh", "scripts/ci/database_bundle.sh"):
+    mirror = Path(os.environ["RUNNER_TEMP"]) / "component-mirrors/map.git"
+    digest.update(native_inputs(mirror, map_pin()))
+    for path in (".github/actions/native-cache/action.yml", "scripts/ci/native_cache.py",
+                 "scripts/ci/native_cache.sh", "scripts/ci/database_bundle.sh"):
         digest.update((ROOT / path).read_bytes())
     return "full-native-v1-" + digest.hexdigest()
 
@@ -39,7 +61,11 @@ def cache_key():
 def unpack(archive_path, destination, key):
     # The caller has authenticated the complete ciphertext. Accept only the
     # exact cache identity and regular OCI blobs inside a fresh directory.
-    if not re.fullmatch(r"full-native-v1-[0-9a-f]{64}", key):
+    if key == "mapless-build-cache":
+        limit = 4 * 1024**3
+    elif re.fullmatch(r"full-native-v1-[0-9a-f]{64}", key):
+        limit = MAX_BYTES
+    else:
         raise ValueError("Invalid native cache identity")
     destination = Path(destination)
     store = destination / key
@@ -52,7 +78,7 @@ def unpack(archive_path, destination, key):
     with tarfile.open(archive_path, "r:") as archive:
         for member in archive:
             total += member.size
-            if member.name in seen or member.size < 0 or total > MAX_BYTES or len(seen) >= 4096:
+            if member.name in seen or member.size < 0 or total > limit or len(seen) >= 4096:
                 raise ValueError("Oversized or duplicate native cache entry")
             seen.add(member.name)
             if member.name in directories and member.isdir():

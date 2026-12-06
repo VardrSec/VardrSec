@@ -45,8 +45,17 @@ jobs:
           python-version: '3.12'
       - name: Validate network ownership, attachments, and address ranges from offline Docker inspection fixtures
         run: python -m unittest discover -s tests -p test_worker_runtime.py -k network_ -k resource_capture -v
-  tool-network:
+  component-inputs:
     needs: guides
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.guides.outputs.run_network != 'false' }}
+    uses: ./.github/workflows/component-inputs.yml
+    secrets:
+      VARDRSEC_MAP_READ_KEY: ${{ secrets.VARDRSEC_MAP_READ_KEY }}
+      VARDRSEC_RUNNER_READ_KEY: ${{ secrets.VARDRSEC_RUNNER_READ_KEY }}
+      VARDRSEC_GATE_READ_KEY: ${{ secrets.VARDRSEC_GATE_READ_KEY }}
+
+  tool-network:
+    needs: [guides, component-inputs]
     if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.guides.outputs.run_network != 'false' }}
     strategy:
       fail-fast: false
@@ -58,6 +67,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Load the verified component pins
+        uses: ./.github/actions/component-sources
+        with:
+          artifact-id: ${{ needs.component-inputs.outputs.artifact-id }}
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.12'

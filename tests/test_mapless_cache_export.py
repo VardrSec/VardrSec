@@ -12,6 +12,28 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts/ci/export_mapless_cache.
 
 @unittest.skipUnless(os.name == "posix", "The Mapless cache exporter runs only on Linux")
 class CacheBudgetTests(unittest.TestCase):
+    def test_private_cache_round_trip_and_rejected_key(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = root / "mapless-build-cache"
+            blobs = store / "blobs/sha256"
+            blobs.mkdir(parents=True)
+            (blobs / ("a" * 64)).write_bytes(b"layer")
+            (store / "index.json").write_bytes(b"index")
+            (store / "oci-layout").write_bytes(b"layout")
+            def transport(mode, password):
+                return subprocess.run(["bash", "scripts/ci/database_bundle.sh", mode],
+                                      cwd=SCRIPT.parents[2], capture_output=True, text=True,
+                                      env={**os.environ, "RUNNER_TEMP": tmp, "PASSPHRASE": password})
+            saved = transport("save-mapless", "fixture")
+            self.assertEqual(saved.returncode, 0, saved.stderr)
+            store.rename(root / "original")
+            self.assertNotEqual(transport("load-mapless", "wrong").returncode, 0)
+            self.assertFalse(store.exists())
+            loaded = transport("load-mapless", "fixture")
+            self.assertEqual(loaded.returncode, 0, loaded.stderr)
+            self.assertEqual((blobs / ("a" * 64)).read_bytes(), b"layer")
+
     def run_export(self, scenario):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
