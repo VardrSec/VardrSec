@@ -9,14 +9,19 @@ param(
 $ErrorActionPreference = 'Stop'
 $owner = (Get-Item -LiteralPath $Installation).FullName
 $documents = [Environment]::GetFolderPath('MyDocuments')
-$roots = if ($ModuleRoot) {
+$recoverDocuments = -not $ModuleRoot -and -not $documents -and $Action -ne 'Register'
+if ($recoverDocuments) {
+    # Recover the configured location without creating a missing directory.
+    $documents = [Environment]::GetFolderPath('MyDocuments', 'DoNotVerify')
+}
+$roots = @(if ($ModuleRoot) {
     [IO.Path]::GetFullPath($ModuleRoot)
 } elseif ($documents) {
-    Join-Path $documents 'WindowsPowerShell\Modules'
-    Join-Path $documents 'PowerShell\Modules'
-} else {
+    [IO.Path]::Combine($documents, 'WindowsPowerShell', 'Modules')
+    [IO.Path]::Combine($documents, 'PowerShell', 'Modules')
+} elseif ($Action -eq 'Register') {
     throw 'Cannot locate the current user Documents folder for PowerShell modules.'
-}
+})
 $prefix = '# VardrSec distribution command v1 '
 $template = @'
 function vardrsec {
@@ -53,8 +58,29 @@ function Get-Binding($path) {
     if ($text.Substring($split + 1) -cne $template) { return }
     try { return $text.Substring($prefix.Length, $split - $prefix.Length).TrimEnd("`r") | ConvertFrom-Json } catch { return }
 }
-$searched = @($env:PSModulePath.Split([IO.Path]::PathSeparator) | Where-Object { $_ } |
+$searched = @(([string]$env:PSModulePath).Split([IO.Path]::PathSeparator) | Where-Object { $_ } |
     ForEach-Object { [IO.Path]::GetFullPath($_).TrimEnd('\', '/') })
+if ($recoverDocuments) {
+    # Include conventional per-user module roots still visible to PowerShell
+    # (for example an old OneDrive location), not machine-wide module paths.
+    # Get-Binding still verifies the exact wrapper and installation owner.
+    $profile = [Environment]::GetFolderPath('UserProfile', 'DoNotVerify')
+    if ($profile) {
+        $profilePrefix = [IO.Path]::GetFullPath($profile).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+        $roots += @($searched | Where-Object {
+            if ($_ -notmatch '[\\/](WindowsPowerShell|PowerShell)[\\/]Modules$' -or
+                -not $_.StartsWith($profilePrefix, [StringComparison]::OrdinalIgnoreCase)) { return $false }
+            # A junction in an inferred root can redirect cleanup outside the profile.
+            for ($path = $_; $path.StartsWith($profilePrefix, [StringComparison]::OrdinalIgnoreCase);
+                 $path = [IO.Path]::GetDirectoryName($path)) {
+                $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+                if (-not $item -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+            }
+            return $true
+        })
+    }
+    $roots = @($roots | Sort-Object -Unique)
+}
 $visible = @($searched | Where-Object { $roots -contains $_ })
 if ($Action -eq 'Register') {
     if (-not $visible.Count) { throw 'The current user module directory is missing from PSModulePath.' }
@@ -65,8 +91,8 @@ if ($Action -eq 'Register') {
 }
 $registered = $false
 $paths = foreach ($root in $roots) {
-    $directory = Join-Path $root 'VardrSec'
-    $path = Join-Path $directory 'VardrSec.psm1'
+    $directory = [IO.Path]::Combine($root, 'VardrSec')
+    $path = [IO.Path]::Combine($directory, 'VardrSec.psm1')
     $item = Get-Item -LiteralPath $directory -Force -ErrorAction SilentlyContinue
     if ($item -and (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
         if ($Action -eq 'Register') { throw "The PowerShell module path is already occupied: $directory" }

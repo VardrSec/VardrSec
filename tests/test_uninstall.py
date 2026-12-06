@@ -40,7 +40,10 @@ class UninstallTests(unittest.TestCase):
         self.remove_docker = stack.enter_context(patch("uninstall_docker.remove"))
         self.read_ca = stack.enter_context(patch("uninstall._docker_ca", return_value=self.der))
         self.untrust = stack.enter_context(patch("uninstall_trust.remove_trust"))
-        stack.enter_context(patch("uninstall_files.inspect_pipx_package", return_value=False))
+        self.windows_root_absent = stack.enter_context(patch("uninstall_trust.windows_root_absent", return_value=False))
+        stack.enter_context(patch("uninstall_files.inspect_pipx_packages", return_value=()))
+        stack.enter_context(patch("uninstall_files.inspect_pipx_launchers", return_value=()))
+        stack.enter_context(patch("uninstall_files.inspect_component_checkouts", return_value=((), ())))
         stack.enter_context(patch("uninstall_files.runner_profile", return_value=None))
         stack.enter_context(patch("uninstall_files.inspect_windows_gate", return_value=()))
         self.out = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
@@ -116,7 +119,7 @@ class UninstallTests(unittest.TestCase):
         (self.root / ".active-images.json").write_text('{"services":{}}')
         receipt = self.root / uninstall_docker.RETRY
         args = ("--include-pipx-runner", "--yes", "--ca-sha256", hashlib.sha256(self.der).hexdigest())
-        with patch("uninstall_files.inspect_pipx_package", side_effect=lambda name: (name,) if name == "vardrrunner" else False), \
+        with patch("uninstall_files.inspect_pipx_packages", return_value=(("vardrrunner",),)), \
              patch("uninstall_files.remove_pipx_package", side_effect=[ValueError("pipx failed"), None]):
             with self.assertRaisesRegex(ValueError, "pipx failed"):
                 self.cli(*args)
@@ -153,7 +156,26 @@ class UninstallTests(unittest.TestCase):
         self.untrust.assert_called_once_with(self.der)
         self.inventory.assert_not_called()
 
-    def test_mapless_pipx_removal_is_part_of_uninstall(self):
+    def test_untrusted_windows_export_is_removed_without_touching_trust_stores(self):
+        self.env.unlink()
+        self.windows_root_absent.return_value = True
+        self.cli("-y")
+        self.windows_root_absent.assert_called_once_with(self.der)
+        self.untrust.assert_not_called()
+        self.assertFalse(self.cert.exists())
+
+    def test_default_uninstall_does_not_inspect_shared_native_or_sibling_resources(self):
+        with contextlib.ExitStack() as stack:
+            for name in ("inspect_pipx_packages", "inspect_pipx_launchers",
+                         "inspect_windows_gate", "runner_profile", "inspect_component_checkouts"):
+                stack.enter_context(patch("uninstall_files." + name,
+                                          side_effect=AssertionError("Unexpected global inventory: " + name)))
+            self.cli("--dry-run")
+            self.cli("-y")
+        self.remove_docker.assert_called_once()
+        self.assertFalse(self.env.exists())
+
+    def test_mapless_pipx_removal_requires_native_opt_in(self):
         self.env.unlink()
         self.cert.unlink()
         from installation_mode import write_mode
@@ -161,11 +183,11 @@ class UninstallTests(unittest.TestCase):
         (self.root / ".active-images.mapless.json").write_text(
             '{"name":"ml","services":{"runner":{"image":"sha256:' + "a" * 64 + '"}}}')
         self.inventory.return_value = uninstall_docker.DockerPlan("daemon", (), (), (), (), (), None, None, ())
-        with patch("uninstall_files.inspect_pipx_package", side_effect=lambda name: (name, "mcp") if name == "vardrrunner" else False), \
+        with patch("uninstall_files.inspect_pipx_packages", return_value=(("vardrrunner", "mcp"),)), \
              patch("uninstall_files.remove_pipx_package") as remove:
-            self.cli("--dry-run")
+            self.cli("--include-native", "--dry-run")
             remove.assert_not_called()
-            self.cli("-y")
+            self.cli("--include-native", "-y")
             remove.assert_called_once_with(("vardrrunner", "mcp"))
         self.untrust.assert_not_called()
         self.inventory.assert_called_with(self.root, "ml", run=ANY)

@@ -96,6 +96,9 @@ def verified_ca(plan, exported, fingerprint, command):
         raise ValueError("The exported certificate differs from the project's proxy CA. "
                          "Reconcile the two fingerprints before uninstalling.")
     if exported is not None and der is None and not fingerprint:
+        if uninstall_trust.windows_root_absent(exported):
+            print("The exported certificate is absent from both Windows Root stores. Removing only the local export.")
+            return None, False
         raise ValueError("Only an exported certificate remains. Supply the original install's "
                          "SHA-256 fingerprint with --ca-sha256 to verify its identity.")
     certificate = der or exported
@@ -142,17 +145,39 @@ def uninstall(root, args):
     docker = uninstall_docker.plan(root, project, run=run_docker) if project else None
     exported = exported_ca(root)
     registered = _powershell_command(root, "Inspect")
-    tools = ("vardrrunner", "vardrgate")
-    packages = [package for tool in tools if (package := uninstall_files.inspect_pipx_package(tool))]
-    standalone_gate = uninstall_files.inspect_windows_gate() if os.name == "nt" else ()
-    profile = uninstall_files.runner_profile()
+    # Native tools and sibling repositories are user-scoped, not owned by
+    # this Compose installation. Only inventory them with explicit consent.
+    packages = ()
+    launchers = ()
+    if args.include_native or args.include_pipx_runner:
+        packages = uninstall_files.inspect_pipx_packages()
+        launchers = uninstall_files.inspect_pipx_launchers()
+        if not args.include_native:
+            packages = tuple(package for package in packages if package[0] == "vardrrunner")
+            launchers = tuple(item for item in launchers if item[0].stem.casefold() == "vardrrunner")
+    standalone_gate = uninstall_files.inspect_windows_gate() if args.include_native and os.name == "nt" else ()
+    profile = uninstall_files.runner_profile() if args.include_native else None
     checkout = uninstall_files.clean_checkout(root, files)
+    components, kept_components = (uninstall_files.inspect_component_checkouts(root)
+                                   if args.include_component_checkouts else ((), ()))
     print(f"Installation folder: {root}")
-    print("Uninstall permanently removes the listed VardrSec, VardrMap, VardrRunner, and VardrGate files and data.")
+    print("Uninstall permanently removes the listed installation files and data.")
+    if args.include_native:
+        print("Explicit native cleanup: shared tools, pipx environments and Runner profile may serve other installations.")
+    elif args.include_pipx_runner:
+        print("Explicit native cleanup: the unsuffixed Runner pipx environment and orphaned launcher.")
+    else:
+        print("Native tools and shared Runner profile kept (opt in with --include-native).")
+    if args.include_component_checkouts:
+        print("Explicit component cleanup: verified clean sibling repositories may be independent clones.")
+    else:
+        print("Sibling component checkouts kept (opt in with --include-component-checkouts).")
     if checkout:
         print(f"Remove the Git checkout, including its source files: {root}")
     elif os.path.lexists(root / ".git"):
         print(f"Git checkout kept because it could not be verified as a clean VardrSec clone: {root}")
+    _show("Remove verified clean component checkouts", components)
+    _show("Component checkouts kept because they could contain local work", kept_components)
     if docker:
         print(f"Docker project: {project}")
         _show("Containers", docker.container_names or docker.containers)
@@ -167,26 +192,28 @@ def uninstall(root, args):
         print("Remove the current user's vardrsec PowerShell command for this checkout.")
     for package in packages:
         _show(f"Packages in the pipx {package[0]} environment", package)
+    _show("Orphaned pipx launchers", [path for path, _ in launchers])
     _show("Standalone Windows VardrGate files", [path for path, _ in standalone_gate])
     if profile:
         print(f"Remove the VardrRunner profile, including settings and local files: {profile}")
-    for tool in tools:
+    for tool in uninstall_files.COMPONENT_PACKAGES:
         if not any(package[0] == tool for package in packages) and (executable := shutil.which(tool)) and (
             not standalone_gate or Path(executable).resolve() != standalone_gate[0][0].resolve()
-        ):
+        ) and not any(Path(executable).resolve() == path.resolve() for path, _ in launchers):
             print(f"Separately installed executable requires removal through its original install method: {executable}")
     if exported is not None:
         print("Public CA SHA-256: " + hashlib.sha256(exported).digest().hex(":").upper())
     if exported is not None or (docker and (docker.proxy_id or docker.proxy_volume)):
         print("Remove this installation's exact CA from the host trust store.")
-    if not (docker or files.files or files.caches or exported or packages or standalone_gate or
-            profile or registered or checkout):
+    if not (docker or files.files or files.caches or exported or packages or launchers or standalone_gate or
+            profile or registered or checkout or components):
         print("No installed distribution state found.")
         return
     if args.dry_run:
         print("Preview only. No changes made.")
         return
-    if checkout and Path.cwd().resolve().is_relative_to(root):
+    deleting = (*components, root) if checkout else components
+    if any(Path.cwd().resolve().is_relative_to(path) for path in deleting):
         raise ValueError("Change to a folder outside this checkout, then run vardrsec uninstall again.")
     if not args.yes:
         try:
@@ -210,10 +237,14 @@ def uninstall(root, args):
         uninstall_docker.remove(root, project, expected=docker, run=run_docker)
     for package in packages:
         uninstall_files.remove_pipx_package(package)
+    if launchers or packages:
+        uninstall_files.remove_pipx_launchers(launchers, package_names=tuple(package[0] for package in packages))
     if standalone_gate:
         uninstall_files.remove_windows_gate(standalone_gate)
     if profile:
         uninstall_files.remove_runner_profile(profile)
+    for path in components:
+        uninstall_files.remove_checkout(path, path.name)
     uninstall_files.remove_files(root, files)
     if registered:
         _powershell_command(root, "Remove")
@@ -228,6 +259,10 @@ def main(root, argv):
                         help="Uninstall an older distribution from its installation folder")
     parser.add_argument("--dry-run", action="store_true", help="Preview the installation and resources to remove")
     parser.add_argument("-y", "--yes", action="store_true", help="Skip the VardrSec uninstall confirmation")
+    parser.add_argument("--include-native", action="store_true",
+                        help="Also remove verified user-wide native VardrSec tools and the shared Runner profile")
+    parser.add_argument("--include-component-checkouts", action="store_true",
+                        help="Also remove verified clean sibling VardrMap, VardrRunner and VardrGate clones")
     parser.add_argument("--include-pipx-runner", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--ca-sha256", type=_fingerprint, metavar="FINGERPRINT",
                         help="Verify a remaining public certificate against its originally recorded SHA-256")

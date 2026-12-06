@@ -12,7 +12,8 @@
   Existing installations can enable it with `.\install.ps1 --register-command`.
 
 - Add `vardrsec.py uninstall` to remove a Full or Mapless installation, including
-  its Docker data and local certificate trust.
+  its Docker data and local certificate trust. Shared native tools, Runner
+  profiles, and clean sibling component repositories require explicit opt-in.
 
 - The bundled `vardrgate coverage` reports how many cases are defined, executed
   and conclusive for each OpenAPI operation when given saved Gate results.

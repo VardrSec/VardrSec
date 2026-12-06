@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
+import zipfile
 
 import uninstall_files as uninstall
 
@@ -121,6 +122,52 @@ class FileRemovalTests(unittest.TestCase):
 
 
 class PipxRemovalTests(unittest.TestCase):
+    @patch("uninstall_files.shutil.which", return_value="pipx")
+    @patch("uninstall_files.subprocess.run")
+    def test_inventory_includes_suffixed_gate_and_map(self, run, which):
+        run.return_value.stdout = json.dumps({"venvs": {
+            "vardrgate-old": {"metadata": {"main_package": {"package": "vardrgate", "suffix": "-old"}}},
+            "vardrmap": {"metadata": {"main_package": {"package": "vardrmap"}}},
+            "unrelated": {"metadata": {"main_package": {"package": "unrelated"}}},
+        }})
+        self.assertEqual(uninstall.inspect_pipx_packages(), (("vardrgate-old",), ("vardrmap",)))
+
+    def test_orphan_requires_pipx_path_matching_entrypoint_and_missing_environment(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            venvs = root / "venvs"
+            environment = venvs / "vardrrunner"
+            path = root / "vardrrunner.exe"
+            interpreter = environment / "Scripts" / "python.exe"
+            path.write_bytes(b'MZ-fixture#!"' + os.fsencode(interpreter) + b'"\n')
+            with zipfile.ZipFile(path, "a") as launcher:
+                launcher.writestr("__main__.py", "from vardrrunner.cli import app\n")
+            digest = uninstall._orphaned_launcher(path, venvs)
+            self.assertTrue(digest)
+            self.assertIsNone(uninstall._orphaned_launcher(path, root / "outside"))
+            environment.mkdir(parents=True)
+            self.assertIsNone(uninstall._orphaned_launcher(path, venvs))
+            environment.rmdir()
+            with patch("uninstall_files.inspect_pipx_launchers", return_value=((path, digest),)):
+                uninstall.remove_pipx_launchers(((path, digest),))
+            self.assertFalse(path.exists())
+
+    def test_post_uninstall_launcher_cleanup_stays_with_selected_packages(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            previewed = root / "vardrmap.exe"
+            selected = root / "vardrrunner.exe"
+            unrelated = root / "vardrgate.exe"
+            for path in (previewed, selected, unrelated):
+                path.write_bytes(path.name.encode("ascii"))
+            candidates = tuple((path, uninstall._sha256(path))
+                               for path in (previewed, selected, unrelated))
+            with patch("uninstall_files.inspect_pipx_launchers", return_value=candidates):
+                uninstall.remove_pipx_launchers((candidates[0],), package_names=("vardrrunner",))
+            self.assertFalse(previewed.exists())
+            self.assertFalse(selected.exists())
+            self.assertTrue(unrelated.is_file())
+
     @patch("uninstall_files.shutil.which", return_value="pipx")
     @patch("uninstall_files.subprocess.run")
     def test_removes_only_dedicated_runner_package(self, run, which):

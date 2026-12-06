@@ -128,3 +128,97 @@ function global:vardrsec { 'other tool' }
         self.run_ps(shell, "& $env:TEST_HELPER -Action Register -Python $env:TEST_PYTHON @binding", succeeds=False)
         self.run_ps(shell, "& $env:TEST_HELPER -Action Remove @binding")
         self.assertEqual(self.module_file.read_text(), original)
+
+    def missing_documents_helper(self, configured, profile=None):
+        # Simulate the known-folder API results without modifying the registry
+        # or the real user's Documents folder.
+        helper = self.installation.parent / "missing-documents.ps1"
+        source = HELPER.read_text(encoding="utf-8")
+        for expression, value in (
+            ("[Environment]::GetFolderPath('MyDocuments')", ""),
+            ("[Environment]::GetFolderPath('MyDocuments', 'DoNotVerify')", configured),
+            ("[Environment]::GetFolderPath('UserProfile', 'DoNotVerify')", str(profile or self.installation.parent)),
+        ):
+            self.assertIn(expression, source)
+            source = source.replace(expression, "'" + value.replace("'", "''") + "'")
+        helper.write_text(source, encoding="utf-8")
+        return "'" + str(helper).replace("'", "''") + "'"
+
+    def test_missing_documents_does_not_block_inspect_or_remove(self):
+        configured = self.installation.parent / "missing documents"
+        for location in ("", str(configured)):
+            script = self.missing_documents_helper(location)
+            for shell in self.shells:
+                with self.subTest(shell=shell, location=location):
+                    output = self.run_ps(shell, f"""
+& {script} -Action Inspect -Installation $env:TEST_INSTALL
+& {script} -Action Remove -Installation $env:TEST_INSTALL
+& {script} -Action Inspect -Installation $env:TEST_INSTALL
+""")
+                    self.assertEqual(output, ["absent", "absent"])
+                    self.assertFalse(configured.exists())
+                    self.run_ps(shell, f"""
+& {script} -Action Register -Installation $env:TEST_INSTALL -Python $env:TEST_PYTHON
+""", succeeds=False)
+
+    def test_missing_documents_recovers_owned_modules_only(self):
+        profile = self.installation.parent
+        documents = profile / "redirected documents"
+        configured = documents / "WindowsPowerShell" / "Modules"
+        fallback = profile / "old documents" / "PowerShell" / "Modules"
+        unrelated = profile / "unrelated modules"
+        other = profile / "other checkout"
+        other.mkdir()
+        script = self.missing_documents_helper(str(documents))
+        for shell in self.shells:
+            with self.subTest(shell=shell):
+                self.run_ps(shell, "& $env:TEST_HELPER -Action Register -Python $env:TEST_PYTHON @binding")
+                for root in (configured, fallback, unrelated):
+                    destination = root / "VardrSec" / "VardrSec.psm1"
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(self.module_file, destination)
+                foreign = documents / "PowerShell" / "Modules" / "VardrSec" / "VardrSec.psm1"
+                foreign.parent.mkdir(parents=True, exist_ok=True)
+                header, template = self.module_file.read_bytes().split(b"\n", 1)
+                prefix = "# VardrSec distribution command v1 "
+                metadata = json.loads(header.decode("utf-8-sig")[len(prefix):])
+                metadata["installation"] = str(other)
+                original = (prefix + json.dumps(metadata) + "\n").encode("utf-8") + template
+                foreign.write_bytes(original)
+                quoted = "'" + str(fallback).replace("'", "''") + "'"
+                ignored = "'" + str(unrelated).replace("'", "''") + "'"
+                output = self.run_ps(shell, f"""
+$env:PSModulePath += ';' + {quoted} + ';' + {ignored}
+& {script} -Action Inspect -Installation $env:TEST_INSTALL
+& {script} -Action Remove -Installation $env:TEST_INSTALL
+& {script} -Action Inspect -Installation $env:TEST_INSTALL
+""")
+                self.assertEqual(output, ["registered", "absent"])
+                for root in (configured, fallback):
+                    self.assertFalse((root / "VardrSec" / "VardrSec.psm1").exists())
+                self.assertEqual(foreign.read_bytes(), original)
+                self.assertEqual((unrelated / "VardrSec" / "VardrSec.psm1").read_bytes(),
+                                 self.module_file.read_bytes())
+
+    def test_missing_documents_keeps_modules_reached_through_profile_junction(self):
+        shell = self.shells[0]
+        self.run_ps(shell, "& $env:TEST_HELPER -Action Register -Python $env:TEST_PYTHON @binding")
+        profile = self.installation.parent / "profile"
+        profile.mkdir()
+        script = self.missing_documents_helper("", profile=profile)
+        quoted = "'" + str(profile).replace("'", "''") + "'"
+        outside = self.installation.parent / "shared documents"
+        module = outside / "PowerShell" / "Modules" / "VardrSec" / "VardrSec.psm1"
+        module.parent.mkdir(parents=True)
+        shutil.copyfile(self.module_file, module)
+        output = self.run_ps(shell, f"""
+$profile = {quoted}
+$shared = Join-Path (Split-Path $profile) 'shared documents'
+$junction = Join-Path $profile 'old documents'
+New-Item -ItemType Junction -Path $junction -Target $shared | Out-Null
+$env:PSModulePath += ';' + (Join-Path $junction 'PowerShell/Modules')
+& {script} -Action Inspect -Installation $env:TEST_INSTALL
+& {script} -Action Remove -Installation $env:TEST_INSTALL
+""")
+        self.assertEqual(output, ["absent"])
+        self.assertEqual(module.read_bytes(), self.module_file.read_bytes())

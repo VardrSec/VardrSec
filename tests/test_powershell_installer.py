@@ -71,7 +71,8 @@ class PowerShellInstallerTests(unittest.TestCase):
         for source in ROOT.glob("*.py"):
             shutil.copyfile(source, self.root / source.name)
         with (self.root / "uninstall_files.py").open("a") as fixture:
-            fixture.write("\ndef inspect_pipx_package(package): return False\ndef runner_profile(): return None\n"
+            fixture.write("\ndef inspect_pipx_packages(): return ()\ndef runner_profile(): return None\n"
+                          "def inspect_pipx_launchers(): return ()\n"
                           "def inspect_windows_gate(): return ()\n")
         installer = self.ps("-File", str(self.root / "install.ps1"), "--register-command")
         self.assertEqual(installer.returncode, 0, installer.stderr)

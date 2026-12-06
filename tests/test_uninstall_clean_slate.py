@@ -38,15 +38,16 @@ class CleanSlateTests(unittest.TestCase):
         output = io.StringIO()
         with contextlib.redirect_stdout(output), patch.object(Path, "home", return_value=self.home), \
              patch("builtins.input", side_effect=replies) as prompts, \
-             patch("uninstall_files.inspect_pipx_package",
-                   side_effect=[("vardrrunner", "mcp"), ("vardrgate",)]), \
+             patch("uninstall_files.inspect_pipx_packages",
+                   return_value=(("vardrrunner", "mcp"), ("vardrgate",))), \
+             patch("uninstall_files.inspect_pipx_launchers", return_value=()), \
              patch("uninstall_files.inspect_windows_gate", return_value=()), \
              patch("uninstall_files.remove_pipx_package") as remove:
             uninstall.main(self.root, list(args))
         return prompts, remove, output.getvalue()
 
     def test_preview_and_decline_preserve_packages_profile_and_checkout(self):
-        for args, replies in ((["--dry-run"], []), ([], ["n"])):
+        for args, replies in ((["--include-native", "--dry-run"], []), (["--include-native"], ["n"])):
             with self.subTest(args=args):
                 prompts, remove, output = self.invoke(args, replies)
                 self.assertEqual(prompts.call_count, len(replies))
@@ -58,12 +59,31 @@ class CleanSlateTests(unittest.TestCase):
                 self.assertIn("Remove the Git checkout", output)
 
     def test_yes_removes_both_packages_profile_and_clean_checkout(self):
-        prompts, remove, output = self.invoke(["-y"])
+        prompts, remove, output = self.invoke(["--include-native", "-y"])
         prompts.assert_not_called()
         self.assertEqual(remove.call_args_list, [call(("vardrrunner", "mcp")), call(("vardrgate",))])
         self.assertFalse(self.profile.exists())
         self.assertFalse(self.root.exists())
         self.assertIn("VardrSec uninstalled.", output)
+
+    def test_default_uninstall_preserves_native_profile_and_clean_sibling(self):
+        runner = self.home / "VardrRunner"
+        self.git("clone", "--quiet", "--no-hardlinks", str(self.root), str(runner))
+        subprocess.run(["git", "-C", str(runner), "remote", "set-url", "origin",
+                        "https://github.com/VardrSec/VardrRunner.git"], check=True)
+        _, remove, output = self.invoke(["-y"])
+        remove.assert_not_called()
+        self.assertTrue(self.profile.is_dir())
+        self.assertTrue((runner / ".git").is_dir())
+        self.assertFalse(self.root.exists())
+        self.assertIn("Native tools and shared Runner profile kept", output)
+        self.assertIn("Sibling component checkouts kept", output)
+
+    def test_legacy_runner_opt_in_does_not_remove_gate_or_profile(self):
+        _, remove, _ = self.invoke(["--include-pipx-runner", "-y"])
+        remove.assert_called_once_with(("vardrrunner", "mcp"))
+        self.assertTrue(self.profile.is_dir())
+        self.assertFalse(self.root.exists())
 
     def test_dirty_checkout_keeps_user_documents(self):
         notes = self.root / "notes.md"
@@ -79,12 +99,51 @@ class CleanSlateTests(unittest.TestCase):
         self.assertTrue((self.root / ".git").exists())
         self.assertIn("Git checkout kept", output)
 
+    def test_removes_verified_component_clone_but_keeps_local_work(self):
+        runner = self.home / "VardrRunner"
+        gate = self.home / "VardrGate"
+        for path in (runner, gate):
+            self.git("clone", "--quiet", "--no-hardlinks", str(self.root), str(path))
+            subprocess.run(["git", "-C", str(path), "remote", "set-url", "origin",
+                            "https://github.com/VardrSec/" + path.name + ".git"], check=True)
+        notes = gate / "notes.md"
+        notes.write_text("local work")
+        _, remove, output = self.invoke(["--include-component-checkouts", "-y"])
+        remove.assert_not_called()
+        self.assertTrue(self.profile.exists())
+        self.assertFalse(runner.exists())
+        self.assertTrue(notes.is_file())
+        self.assertIn("Remove verified clean component checkouts", output)
+        self.assertIn("Component checkouts kept", output)
+
     def test_running_inside_clean_checkout_stops_before_removal(self):
         with patch.object(Path, "cwd", return_value=self.root):
             with self.assertRaisesRegex(ValueError, "outside this checkout"):
                 self.invoke(["-y"])
         self.assertTrue(self.profile.is_dir())
         self.assertTrue(self.receipt.is_file())
+
+    def test_component_cleanup_keeps_local_files_history_and_submodules(self):
+        for name in ("VardrRunner", "VardrGate", "VardrMap"):
+            path = self.home / name
+            self.git("clone", "--quiet", "--no-hardlinks", str(self.root), str(path))
+            self.git("-C", str(path), "remote", "set-url", "origin", f"https://github.com/VardrSec/{name}.git")
+        lock = self.home / "VardrRunner" / ".update-lock"
+        lock.write_text("independent component state")
+        gate = self.home / "VardrGate"
+        self.git("-C", str(gate), "commit", "--allow-empty", "-qm", "unpublished work")
+        self.git("-C", str(gate), "reset", "--hard", "origin/main")
+        component = self.home / "VardrMap"
+        self.git("-C", str(component), "update-index", "--add", "--cacheinfo",
+                 "160000,1111111111111111111111111111111111111111,nested")
+        self.git("-C", str(component), "commit", "-qm", "add submodule")
+        self.git("-C", str(component), "update-ref", "refs/remotes/origin/main", "HEAD")
+
+        self.invoke(["--include-component-checkouts", "-y"])
+
+        self.assertEqual(lock.read_text(), "independent component state")
+        self.assertTrue((gate / ".git" / "logs" / "HEAD").is_file())
+        self.assertTrue((component / ".git").is_dir())
 
 
 class StandaloneGateTests(unittest.TestCase):

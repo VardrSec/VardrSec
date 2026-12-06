@@ -43,6 +43,17 @@ class UninstallTrustTests(unittest.TestCase):
                     self.assertRaisesRegex(ValueError, message):
                 trust._remove_windows(self.der)
 
+    def test_windows_read_only_probe_distinguishes_missing_trusted_and_error(self):
+        for code, absent in ((0, True), (5, False), (1, None)):
+            with self.subTest(code=code), patch.object(sys, "platform", "win32"), \
+                    patch.object(trust, "_windows_store", return_value=Mock(returncode=code)) as store:
+                if absent is None:
+                    with self.assertRaisesRegex(ValueError, "check both"):
+                        trust.windows_root_absent(self.der)
+                else:
+                    self.assertEqual(trust.windows_root_absent(self.der), absent)
+                store.assert_called_once_with(self.der, inspect=True)
+
     @unittest.skipUnless(os.name == "nt", "uses the native PowerShell runtime")
     def test_windows_removes_only_matching_entries_using_in_memory_stores(self):
         # Override every provider command with an in-memory store. This test must
