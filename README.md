@@ -29,6 +29,9 @@ history is preserved rather than automatically imported into Full.
 Choose **one** guide and follow it from prerequisites through the first result:
 
 - **[Full: install → trust → account → assessment](docs/installation.md).** Use this for the Map web workspace and connected Runner.
+  After generating a Runner key in Map Settings, run `vardrsec connect`, paste it
+  at the hidden prompt, then run `vardrsec doctor`. The saved connection belongs
+  to your host account and this installation; see the guide for supported secure stores.
   The guide covers optional **Finish setup** prompts for certificate trust and first sign-in.
   Allow at least 4 GiB for the database build guest plus Docker overhead.
   The first uncached database build can take tens of minutes.

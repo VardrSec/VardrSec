@@ -50,6 +50,13 @@ and files outside that volume are not exported. Restored records do not grant ne
 authority or authorize replay: original authorization and expiry checks still
 apply, and no worker, queued job or tool is started by backup or restore.
 
+Connections created with `vardrsec connect` are held in the owning host user's
+Credential Manager or Secret Service keyring. Those credentials and the nonsecret
+`.runner-connection.json` reference are excluded from the bundle. The connection
+helper code is included so a restored Full installation can run `vardrsec connect`
+again after verifying its own project and CA. A restore never silently rebinds the
+original installation's protected key. Mapless needs no Map connection.
+
 The bundle is **unencrypted** and includes CA private keys, account hashes and
 possibly Runner credentials. Store it on protected encrypted storage with access
 limited to the operator. POSIX directories/files use 0700/0600; Windows operators

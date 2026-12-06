@@ -1,0 +1,364 @@
+"""Host connection lifecycle: bindings and secret custody, without a Docker daemon."""
+
+import argparse
+from contextlib import ExitStack, contextmanager, redirect_stdout
+from copy import deepcopy
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+import credential_store
+import installation_mode
+import runner_connection as connection
+import vardrsec
+
+
+KEY = "vmap_" + "synthetic_value" * 3
+NEW_KEY = "vmap_" + "replacement_value" * 3
+
+
+class Store:
+    name = "linux-secret-service"
+
+    def __init__(self):
+        self.values = {}
+        self.fail_write = False
+        self.fail_delete = False
+
+    def read(self, reference):
+        return self.values.get(reference)
+
+    def write(self, reference, value):
+        assert reference not in self.values
+        self.values[reference] = value
+        if self.fail_write:
+            raise credential_store.StoreUnavailable("Provider unavailable")
+
+    def delete(self, reference):
+        if self.fail_delete:
+            raise credential_store.StoreUnavailable("Provider unavailable")
+        self.values.pop(reference, None)
+
+
+class ConnectionTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="connection path ")
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name).resolve()
+        (self.root / ".env").write_text("POSTGRES_PASSWORD=fixture\nBACKEND_JWT_SECRET=fixture\nAUTH_SECRET=fixture\nCOMPOSE_PROJECT_NAME=fixture\n")
+        installation_mode.write_mode(self.root, "full")
+        self.observer = SimpleNamespace(root=self.root, mode="full", project="fixture", port=8443,
+                                        ca=b"fixture public root", state_volume="fixture_runner-state",
+                                        docker=("docker", "--context", "default"))
+        self.observer.model = {"services": {"runner": {"environment": {
+            "VARDRMAP_URL": "https://vardrsec.localhost:8443/backend", "VARDRMAP_API_KEY": ""}}}}
+        self.observer.call = Mock()
+        self.store = Store()
+
+    @contextmanager
+    def session(self, key=KEY, **verify_options):
+        output = io.StringIO()
+        with ExitStack() as stack:
+            stack.enter_context(redirect_stdout(output))
+            for stream in ("stdin", "stdout", "stderr"):
+                stack.enter_context(patch.object(getattr(connection.sys, stream), "isatty", return_value=True))
+            stack.enter_context(patch.object(connection, "observe", return_value=self.observer))
+            stack.enter_context(patch.object(connection, "get_store", return_value=self.store))
+            prompt = stack.enter_context(patch.object(connection.getpass, "getpass", return_value=key))
+            verify = stack.enter_context(patch.object(connection, "verify_and_report", **verify_options))
+            yield output, prompt, verify
+
+    def saved(self):
+        with self.session():
+            connection.connect(self.root)
+        return connection.inspect_connection(self.root)
+
+    def test_connect_persists_only_reference_and_reopens_protected_key(self):
+        with self.session() as (output, prompt, verify):
+            connection.connect(self.root)
+            record = connection.inspect_connection(self.root)
+            self.assertEqual(connection.key_for_observer(self.observer), KEY)
+        self.assertNotIn(KEY, (self.root / connection.CONNECTION_FILE).read_text())
+        self.assertNotIn(KEY, output.getvalue())
+        self.assertEqual(record["binding"], connection.binding_for_observer(self.observer))
+        self.assertEqual(json.loads(self.store.values[record["reference"]])["key"], KEY)
+        prompt.assert_called_once_with("Runner API key: ")
+        verify.assert_called_once_with(self.observer, KEY)
+        self.assertEqual((self.root / connection.CONNECTION_FILE).stat().st_mode & 0o777, 0o600)
+
+    def test_repeated_connect_verifies_saved_key_without_prompt_or_replacement(self):
+        before = self.saved()
+        with self.session(NEW_KEY) as (_, prompt, verify):
+            connection.connect(self.root)
+            prompt.assert_not_called()
+            verify.assert_called_once_with(self.observer, KEY)
+        self.assertEqual(before, connection.inspect_connection(self.root))
+        self.assertEqual(len(self.store.values), 1)
+
+    def test_successful_rotation_commits_new_record_then_removes_old(self):
+        old = self.saved()
+        with self.session(NEW_KEY):
+            connection.connect(self.root, replace=True)
+        new = connection.inspect_connection(self.root)
+        self.assertNotEqual(old["reference"], new["reference"])
+        self.assertNotIn(old["reference"], self.store.values)
+        self.assertEqual(json.loads(self.store.values[new["reference"]])["key"], NEW_KEY)
+
+    def test_invalid_or_revoked_replacement_preserves_working_connection(self):
+        old = self.saved()
+        before = dict(self.store.values)
+        with self.session(NEW_KEY, side_effect=connection.ConnectionError("Runner key rejected")):
+            with self.assertRaises(connection.ConnectionError):
+                connection.connect(self.root, replace=True)
+        self.assertEqual(old, connection.inspect_connection(self.root))
+        self.assertEqual(before, self.store.values)
+
+    def test_uncertain_provider_write_and_failed_atomic_publish_keep_old(self):
+        old = self.saved()
+        before = dict(self.store.values)
+        self.store.fail_write = True
+        with self.session(NEW_KEY), self.assertRaises(connection.ConnectionError):
+            connection.connect(self.root, replace=True)
+        self.assertEqual(self.store.values, before)
+        self.store.fail_write = False
+        with self.session(NEW_KEY), patch.object(connection.os, "replace", side_effect=OSError("fixture")):
+            with self.assertRaises(connection.ConnectionError):
+                connection.connect(self.root, replace=True)
+        self.assertEqual(old, connection.inspect_connection(self.root))
+        self.assertEqual(self.store.values, before)
+        self.assertFalse(list(self.root.glob("*.tmp")))
+
+    def test_key_scope_or_installation_verification_finishes_before_provider_write(self):
+        with self.session(side_effect=connection.ConnectionError("Wrong scope")), \
+                patch.object(self.store, "write") as write:
+            with self.assertRaises(connection.ConnectionError):
+                connection.connect(self.root)
+            write.assert_not_called()
+        self.assertIsNone(connection.inspect_connection(self.root))
+
+    def test_interruption_after_publication_keeps_the_published_key(self):
+        old = self.saved()
+        publish = connection._publish
+
+        def interrupted(*args):
+            publish(*args)
+            raise KeyboardInterrupt
+
+        with self.session(NEW_KEY), patch.object(connection, "_publish", side_effect=interrupted):
+            with self.assertRaises(KeyboardInterrupt):
+                connection.connect(self.root, replace=True)
+        new = connection.inspect_connection(self.root)
+        self.assertNotEqual(old["reference"], new["reference"])
+        self.assertEqual(json.loads(self.store.values[new["reference"]])["key"], NEW_KEY)
+        self.assertIn(old["reference"], self.store.values)
+
+    def test_changed_ca_or_backend_refuses_before_reading_secret(self):
+        self.saved()
+        for change in ({"ca": b"different"}, {"port": 9443}):
+            observer = deepcopy(self.observer)
+            for name, value in change.items():
+                setattr(observer, name, value)
+            with self.subTest(change=change), patch.object(connection, "get_store") as provider:
+                with self.assertRaises(connection.ConnectionError):
+                    connection.key_for_observer(observer)
+                provider.assert_not_called()
+
+    def test_installation_change_during_verification_does_not_publish(self):
+        changed = deepcopy(self.observer)
+        changed.ca = b"changed while verifying"
+        with self.session(), patch.object(connection, "observe", side_effect=[self.observer, changed]):
+            with self.assertRaisesRegex(connection.ConnectionError, "changed during"):
+                connection.connect(self.root)
+        self.assertEqual(self.store.values, {})
+        self.assertIsNone(connection.inspect_connection(self.root))
+
+    def test_hidden_input_unavailable_and_bad_format_never_authenticate_or_persist(self):
+        for key in ("password", KEY + "\nother", ""):
+            with self.subTest(key_length=len(key)), self.session(key) as (output, _, verify):
+                with self.assertRaises(connection.ConnectionError):
+                    connection.connect(self.root)
+                verify.assert_not_called()
+                self.assertNotIn(KEY, output.getvalue())
+        with self.session() as (_, prompt, verify), patch.object(connection.sys.stdin, "isatty", return_value=False):
+            with self.assertRaisesRegex(connection.ConnectionError, "interactive"):
+                connection.connect(self.root)
+            prompt.assert_not_called()
+            verify.assert_not_called()
+        self.assertEqual(self.store.values, {})
+
+    def test_getpass_echo_fallback_is_refused(self):
+        with self.session() as (_, prompt, verify):
+            prompt.side_effect = connection.getpass.GetPassWarning("fixture")
+            with self.assertRaisesRegex(connection.ConnectionError, "hidden"):
+                connection.connect(self.root)
+            verify.assert_not_called()
+        self.assertIsNone(connection.inspect_connection(self.root))
+
+    def test_foreign_checkout_or_project_cannot_read_or_remove_original_key(self):
+        old = self.saved()
+        original = self.root / connection.CONNECTION_FILE
+        for kind in ("root", "project"):
+            value = deepcopy(old)
+            value["binding"][kind] = str(self.root / "other") if kind == "root" else "other"
+            original.write_text(json.dumps(value))
+            with self.subTest(kind=kind), patch.object(connection, "get_store") as provider:
+                with self.assertRaises(connection.ConnectionError):
+                    connection.disconnect(self.root)
+                provider.assert_not_called()
+        self.assertIn(old["reference"], self.store.values)
+
+    def test_metadata_symlinks_hardlinks_and_public_permissions_are_refused(self):
+        self.saved()
+        path = self.root / connection.CONNECTION_FILE
+        original = path.read_bytes()
+        path.chmod(0o644)
+        with self.assertRaises(connection.ConnectionError):
+            connection.inspect_connection(self.root)
+        path.chmod(0o600)
+        copy = self.root / "copied-reference"
+        os.link(path, copy)
+        with self.assertRaises(connection.ConnectionError):
+            connection.inspect_connection(self.root)
+        path.unlink()
+        path.symlink_to(copy)
+        with self.assertRaises(connection.ConnectionError):
+            connection.inspect_connection(self.root)
+        self.assertEqual(copy.read_bytes(), original)
+
+    def test_locked_store_and_conflicting_environment_do_not_fall_back(self):
+        self.saved()
+        with patch.object(connection, "get_store", side_effect=credential_store.StoreUnavailable("Unlock your keyring")):
+            with self.assertRaisesRegex(connection.ConnectionError, "Unlock"):
+                connection.key_for_observer(self.observer)
+        self.observer.model["services"]["runner"]["environment"]["VARDRMAP_API_KEY"] = NEW_KEY
+        with patch.object(connection, "get_store") as provider:
+            with self.assertRaisesRegex(connection.ConnectionError, "conflicts"):
+                connection.key_for_observer(self.observer)
+            provider.assert_not_called()
+
+    def test_disconnect_is_offline_exact_idempotent_and_retains_other_state(self):
+        self.saved()
+        retained = self.root / "assessment-evidence"
+        retained.write_text("keep")
+        with patch.object(connection, "get_store", return_value=self.store), \
+                patch.object(connection, "observe") as network:
+            connection.disconnect(self.root, quiet=True)
+            connection.disconnect(self.root, quiet=True)
+            network.assert_not_called()
+        self.assertEqual(self.store.values, {})
+        self.assertFalse((self.root / connection.CONNECTION_FILE).exists())
+        self.assertEqual(retained.read_text(), "keep")
+
+    def test_failed_disconnect_preserves_reference_and_key(self):
+        old = self.saved()
+        self.store.fail_delete = True
+        with patch.object(connection, "get_store", return_value=self.store):
+            with self.assertRaises(connection.ConnectionError):
+                connection.disconnect(self.root)
+        self.assertEqual(old, connection.inspect_connection(self.root))
+        self.assertIn(old["reference"], self.store.values)
+
+    def test_managed_worker_prevents_using_an_ordinary_saved_key(self):
+        self.saved()
+        (self.root / ".managed-worker.json").write_text("{}")
+        with patch.object(connection, "get_store") as provider:
+            with self.assertRaisesRegex(connection.ConnectionError, "managed-worker"):
+                connection.key_for_observer(self.observer)
+            provider.assert_not_called()
+
+    def test_mapless_refuses_connect_and_dispatch_without_provider(self):
+        (self.root / installation_mode.MARKER).unlink()
+        installation_mode.write_mode(self.root, "mapless")
+        with patch.object(connection, "get_store") as provider:
+            with self.assertRaisesRegex(connection.ConnectionError, "Mapless"):
+                connection.observe(self.root)
+            with patch.object(vardrsec, "ROOT", self.root):
+                for action in ("connect", "disconnect"):
+                    with self.assertRaisesRegex(ValueError, "Full installation"):
+                        vardrsec.dispatch(argparse.Namespace(action=action), None)
+            provider.assert_not_called()
+
+    def test_connect_rejects_key_arguments_without_echoing_them(self):
+        errors = io.StringIO()
+        with patch.object(vardrsec, "ROOT", self.root), patch.object(vardrsec.sys, "argv", ["vardrsec", "connect", "--key", KEY]), \
+                patch.object(vardrsec.sys, "stderr", errors), patch.object(connection, "connect") as connect:
+            with self.assertRaises(SystemExit) as stopped:
+                vardrsec.main()
+            self.assertEqual(stopped.exception.code, 2)
+            connect.assert_not_called()
+        self.assertNotIn(KEY, errors.getvalue())
+        self.assertIn("hidden prompt", errors.getvalue())
+
+    def test_connected_launcher_uses_fixed_transport_without_taking_terminal_input(self):
+        import connection_transport
+
+        self.saved()
+        self.observer.images = {"runner": "sha256:" + "b" * 64}
+        args = argparse.Namespace(runner_args=["heartbeat"], component_cli=True)
+        bound = (self.observer, KEY, connection.binding_for_observer(self.observer)["ca_sha256"])
+        with patch.object(vardrsec, "ROOT", self.root), patch.object(connection, "for_runner", return_value=bound), \
+                patch.object(connection_transport, "run", return_value=subprocess.CompletedProcess([], 0)) as transport, \
+                patch.object(vardrsec, "compose") as original:
+            vardrsec.invoke_runner(args)
+            original.assert_not_called()
+        command, = transport.call_args.args
+        options = transport.call_args.kwargs
+        self.assertNotIn(KEY, repr(command))
+        self.assertEqual(options["image"], self.observer.images["runner"])
+        self.assertEqual(options["backend"], connection.binding_for_observer(self.observer)["backend"])
+        self.assertEqual(options["env"]["VARDRMAP_API_KEY"], "")
+        self.assertEqual(options["user"], "10001:10001")
+        self.assertEqual(command[-1], "heartbeat")
+        self.assertIn(connection_transport.RUNNER_SOURCE, command)
+        self.assertIn("com.vardrsec.connection=" + options["name"], command)
+        self.assertNotIn("-T", command)
+
+    def test_help_and_bare_console_do_not_fetch_saved_key(self):
+        self.saved()
+        with patch.object(vardrsec, "ROOT", self.root), patch.object(connection, "for_runner") as provider, \
+                patch.object(vardrsec, "compose", return_value=subprocess.CompletedProcess([], 0)):
+            for command in ([], ["--help"], ["jobs", "--help"], ["workspace", "list"]):
+                vardrsec.invoke_runner(argparse.Namespace(runner_args=command, component_cli=True))
+            provider.assert_not_called()
+
+    def test_auth_and_runtime_overrides_are_refused_before_secret_retrieval(self):
+        self.saved()
+        with patch.object(vardrsec, "ROOT", self.root), patch.object(connection, "for_runner") as provider:
+            for command in (["login"], ["init"], ["logout"], ["--env", "PATH", "heartbeat"],
+                            ["--env", "VARDRMAP_URL", "heartbeat"], ["--env", "PYTHONPATH", "heartbeat"]):
+                with self.subTest(command=command), self.assertRaises(ValueError):
+                    vardrsec.invoke_runner(argparse.Namespace(runner_args=command))
+            provider.assert_not_called()
+
+    def test_connect_container_receives_key_only_on_stdin(self):
+        response = {"schema_version": 1, "component": "vardrsec-connect", "status": "ok", "heartbeat": True,
+                    "runner_id": "0c61b97f-149e-4126-a548-3fb4110c0157"}
+        with patch.object(connection.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, json.dumps(response))) as run:
+            connection.verify_and_report(self.observer, KEY)
+        args, = run.call_args.args
+        options = run.call_args.kwargs
+        self.assertNotIn(KEY, repr(args))
+        self.assertNotIn(KEY, repr(options["env"]))
+        self.assertEqual(json.loads(options["input"])["key"], KEY)
+        self.assertIn("--no-deps", args)
+        self.assertIn("-T", args)
+        self.assertEqual(args[-1], "https://vardrsec.localhost:8443/backend")
+
+    def test_failed_heartbeat_never_counts_as_connection(self):
+        for status, heartbeat in (("unknown", False), ("needs_setup", True), ("ok", False)):
+            response = {"schema_version": 1, "component": "vardrsec-connect", "status": status, "heartbeat": heartbeat,
+                        "runner_id": None}
+            with self.subTest(status=status, heartbeat=heartbeat), patch.object(connection.subprocess, "run",
+                    return_value=subprocess.CompletedProcess([], 0, json.dumps(response))):
+                with self.assertRaises(connection.ConnectionError):
+                    connection.verify_and_report(self.observer, KEY)
+
+
+if __name__ == "__main__":
+    unittest.main()

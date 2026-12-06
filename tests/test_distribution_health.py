@@ -3,6 +3,7 @@
 from contextlib import redirect_stdout
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+import hashlib
 import io
 import json
 import os
@@ -10,8 +11,9 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from types import ModuleType
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import distribution_health as health
@@ -135,6 +137,13 @@ class DistributionHealthTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
+        self.connection_module = ModuleType("runner_connection")
+        class ConnectionError(ValueError):
+            def __init__(self, status):
+                self.status = status
+                super().__init__(SECRET)
+        self.connection_module.ConnectionError = ConnectionError
+        self.connection_module.key_for_observer = Mock(return_value=None)
 
     def fixture(self, mode="full"):
         self.docker = DockerFixture(self.root, mode)
@@ -150,6 +159,7 @@ class DistributionHealthTests(unittest.TestCase):
             observer.add("host CA trust", "ok" if trusted else "needs_setup", "synthetic trust observation", category="configuration")
 
         with (patch.dict(os.environ, {}, clear=True), patch.object(health.subprocess, "run", side_effect=self.docker),
+              patch.dict(sys.modules, {"runner_connection": self.connection_module}),
               patch.object(health.Observer, "local_https", https), patch.object(health.Observer, "host_trust", trust)):
             return health.collect(self.root, diagnostic=diagnostic, versions_only=versions_only)
 
@@ -281,13 +291,70 @@ class DistributionHealthTests(unittest.TestCase):
         self.assertIn(docker.images["runner"], args)
         self.assertIn("type=volume,source=test-project_runner-state,target=/home/runner/.vardrmap,readonly,volume-nocopy", args)
         self.assertNotIn(SECRET, repr(args))
-        self.assertEqual(options["env"]["VARDRMAP_API_KEY"], SECRET)
+        self.assertNotIn("VARDRMAP_API_KEY", options["env"])
+        self.assertNotIn("VARDRMAP_API_KEY", args)
+        self.assertEqual(json.loads(options["input"]), {"key": SECRET,
+                         "ca_sha256": hashlib.sha256(b"synthetic-public-ca").hexdigest()})
         self.assertNotIn(SECRET, json.dumps(report))
         docker.run_error = True
         report = self.collect(diagnostic=True)
         self.assertEqual(report["status"], "unknown")
         self.assertNotIn(SECRET, json.dumps(report))
         self.assertTrue(any("rm" in args for args, _ in docker.calls))
+
+    def test_host_key_is_loaded_after_verification_and_is_sent_only_through_stdin(self):
+        docker = self.fixture()
+        stored = "vmap_" + "host_store_credential" * 3
+        def key(observer):
+            self.assertEqual(observer.ca, b"synthetic-public-ca")
+            self.assertTrue(any("network" in args and "inspect" in args for args, _ in docker.calls))
+            return stored
+        self.connection_module.key_for_observer.side_effect = key
+        report = self.collect(diagnostic=True)
+        args, options = next((args, options) for args, options in docker.calls if "run" in args)
+        self.assertEqual(json.loads(options["input"])["key"], stored)
+        self.assertNotIn(stored, repr(args) + repr(options["env"]) + json.dumps(report))
+        self.assertTrue(report["ready"])
+
+    def test_saved_connection_failure_never_falls_back_to_environment_or_legacy_state(self):
+        docker = self.fixture()
+        for status in ("needs_setup", "fail", "unknown"):
+            with self.subTest(status=status):
+                docker.calls.clear()
+                self.connection_module.key_for_observer.side_effect = self.connection_module.ConnectionError(status)
+                report = self.collect(diagnostic=True)
+                check = next(c for c in report["checks"] if c["name"] == "Runner connection")
+                self.assertEqual(check["status"], status)
+                self.assertFalse(report["ready"])
+                args, options = next((args, options) for args, options in docker.calls if "run" in args)
+                self.assertEqual(args[args.index("--network") + 1], "none")
+                self.assertEqual(args[-2], "mapless")
+                self.assertIsNone(options["input"])
+                self.assertNotIn("VARDRMAP_API_KEY", options["env"])
+                self.assertNotIn(SECRET, json.dumps(report))
+                self.assertTrue(any(c["name"] == "tool httpx" and c["status"] == "ok" for c in report["checks"]))
+
+    def test_unverified_network_and_mapless_never_load_host_credentials(self):
+        docker = self.fixture()
+        docker.model["networks"]["runner"]["name"] = "unverified"
+        self.collect(diagnostic=True)
+        self.connection_module.key_for_observer.assert_not_called()
+        with tempfile.TemporaryDirectory() as directory:
+            self.root = Path(directory)
+            self.fixture("mapless")
+            self.collect(diagnostic=True)
+        self.connection_module.key_for_observer.assert_not_called()
+
+    def test_invalid_environment_key_reports_failure_without_network_or_secret_output(self):
+        docker = self.fixture()
+        docker.model["services"]["runner"]["environment"]["VARDRMAP_API_KEY"] = "invalid-" + SECRET
+        report = self.collect(diagnostic=True)
+        connection = next(c for c in report["checks"] if c["name"] == "Runner connection")
+        self.assertEqual(connection["status"], "fail")
+        args, options = next((args, options) for args, options in docker.calls if "run" in args)
+        self.assertEqual(args[args.index("--network") + 1], "none")
+        self.assertIsNone(options["input"])
+        self.assertNotIn(SECRET, repr(args) + repr(options["env"]) + json.dumps(report))
 
     def test_absent_retained_state_is_not_attested_from_image_directory(self):
         docker = self.fixture()

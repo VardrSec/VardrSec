@@ -56,8 +56,8 @@ class LifecycleTests(unittest.TestCase):
         for _, group in vardrsec.CLI_ADVANCED_GROUPS:
             for name in group:
                 self.assertNotRegex(output, rf"(?m)^  {name}\s+\S")
-        for future in ("connect", "disconnect"):
-            self.assertNotRegex(output, rf"(?m)^  {future}\s+\S")
+        for connection in ("connect", "disconnect"):
+            self.assertRegex(output, rf"(?m)^  {connection}\s+\S")
         self.assertNotIn("--network-grant", output)
         self.assertNotIn("--generate-password", output)
 
@@ -125,7 +125,7 @@ class LifecycleTests(unittest.TestCase):
 
     def test_help_groups_preserve_existing_execution_commands(self):
         expected = {
-            "install", "start", "stop", "doctor", "status", "version", "uninstall", "finish-setup",
+            "install", "start", "stop", "doctor", "status", "version", "uninstall", "finish-setup", "connect", "disconnect",
             "bootstrap", "export-ca", "runner", "worker", "mcp-config", "backup",
             "restore", "seal-backup", "unseal-backup", "update", "cancel-update",
             "configure", "sources", "build", "database-role", "source-notices",

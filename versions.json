@@ -7,8 +7,8 @@
   "components": {
     "map": {
       "repository": "VardrSec/VardrMap",
-      "commit": "a08f27266c8cef7b6408acae083ace4a1825d6eb",
-      "review": "https://github.com/VardrSec/VardrMap/pull/200",
+      "commit": "969f31fae5e58b1679ae4ae9cb60278a2e979733",
+      "review": "https://github.com/VardrSec/VardrMap/pull/202",
       "readiness_contract": 1
     },
     "runner": {
