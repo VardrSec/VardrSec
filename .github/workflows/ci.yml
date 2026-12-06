@@ -2,8 +2,13 @@ name: Distribution foundation
 
 on:
   push:
+    branches: [main]
+    tags: ['**']
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 
@@ -30,6 +35,10 @@ jobs:
               exit 1
             fi
           done
+      - name: Verify workflow change selection
+        run: |
+          python -m unittest discover -s tests -p 'test_guide_changes.py' -v
+          python -m unittest discover -s tests -p 'test_mapless_cache_export.py' -v
       - name: Validate development source manifest
         run: |
           python - <<'PY'

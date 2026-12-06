@@ -9,6 +9,9 @@ on:
         description: Run the existing cross-platform Python compatibility jobs only
         type: boolean
         default: true
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
@@ -16,7 +19,7 @@ jobs:
     uses: ./.github/workflows/guide-changes.yml
   database:
     needs: guides
-    if: ${{ !cancelled() && needs.guides.outputs.guide_only != 'true' && (github.event_name != 'workflow_dispatch' || inputs.unit_only != true) }}
+    if: ${{ !cancelled() && needs.guides.outputs.run_compose != 'false' && (github.event_name != 'workflow_dispatch' || inputs.unit_only != true) }}
     uses: ./.github/workflows/database-cache.yml
     with:
       use_cache: ${{ github.event_name != 'workflow_dispatch' }}
@@ -24,7 +27,7 @@ jobs:
       VARDRSEC_DB_CACHE_KEY: ${{ secrets.VARDRSEC_DB_CACHE_KEY }}
   certificate-renewal:
     needs: guides
-    if: ${{ !cancelled() && needs.guides.outputs.guide_only != 'true' && (github.event_name != 'workflow_dispatch' || inputs.unit_only != true) }}
+    if: ${{ !cancelled() && needs.guides.outputs.run_compose != 'false' && (github.event_name != 'workflow_dispatch' || inputs.unit_only != true) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -40,6 +43,8 @@ jobs:
         if: github.event_name == 'pull_request'
         run: bash tests/database_bundle_acceptance.sh
   python-compatibility:
+    needs: guides
+    if: ${{ !cancelled() && needs.guides.outputs.run_python != 'false' }}
     strategy:
       matrix:
         os: [ubuntu-24.04, windows-latest]
@@ -67,7 +72,7 @@ jobs:
   installation-fixtures:
     name: ${{ matrix.mode }} installation fixtures
     needs: guides
-    if: github.event_name == 'pull_request' && needs.guides.outputs.guide_only != 'true'
+    if: github.event_name == 'pull_request' && needs.guides.outputs.run_compose != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     strategy:
@@ -81,12 +86,12 @@ jobs:
         run: python3 tests/installation_result_fixtures.py InstallationResults.test_${{ matrix.mode }} -v
   mapless-installation:
     needs: guides
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.guides.outputs.guide_only != 'true' && (github.event_name != 'workflow_dispatch' || inputs.unit_only != true) }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.guides.outputs.run_compose != 'false' && (github.event_name != 'workflow_dispatch' || inputs.unit_only != true) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
-      # Manual qualification, main pushes and the release candidate use a fresh builder.
-      ROUTINE_CACHE: ${{ github.event_name == 'pull_request' && github.base_ref == 'main' && github.head_ref != 'codex/community-alpha-candidate' && github.event.pull_request.head.repo.full_name == github.repository }}
+      # Routine main acceptance reuses trusted layers; manual qualification stays clean.
+      ROUTINE_CACHE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -96,42 +101,68 @@ jobs:
           python-version: '3.12'
       - name: Select a dedicated Runner builder
         if: env.ROUTINE_CACHE == 'true'
+        id: builder
+        continue-on-error: true
+        timeout-minutes: 3
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
         with:
           name: mapless-ci
+          use: false
           driver-opts: default-load=true
           buildkitd-config-inline: |
             [worker.oci]
               max-parallelism = 4
       - name: Select cache inputs
-        if: env.ROUTINE_CACHE == 'true'
+        if: steps.builder.outcome == 'success'
         id: inputs
+        continue-on-error: true
         run: |
           jq -er '"pins=" + .components.runner.commit + "-" + .components.gate.commit' versions.json >> "$GITHUB_OUTPUT"
           echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
       - name: Restore Runner build layers
-        if: env.ROUTINE_CACHE == 'true'
+        if: steps.inputs.outcome == 'success'
         id: layers
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
-          path: .ci-mapless-build-layers
-          key: mapless-layers-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.inputs.outputs.week }}-${{ steps.inputs.outputs.pins }}-${{ hashFiles('compose.mapless.json') }}
+          path: ${{ runner.temp }}/mapless-build-cache
+          key: mapless-layers-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.inputs.outputs.week }}-${{ steps.inputs.outputs.pins }}-${{ hashFiles('compose.mapless.json', 'scripts/ci/export_mapless_cache.sh') }}
+          restore-keys: mapless-layers-v2-${{ runner.os }}-${{ runner.arch }}-
       - name: Resolve the pinned Runner build for cache transfer
-        if: env.ROUTINE_CACHE == 'true'
+        if: steps.builder.outcome == 'success'
+        id: cache-plan
+        continue-on-error: true
+        timeout-minutes: 5
         env:
           COMPOSE_PROJECT_NAME: vardrsec-mapless-review
         run: |
           python vardrsec.py sources --mapless
           docker compose --profile tools -f compose.mapless.json build --print runner > "$RUNNER_TEMP/mapless-bake.json"
       - name: Import layers into the installer's builder
-        if: steps.layers.outputs.cache-hit == 'true'
+        if: steps.cache-plan.outcome == 'success' && steps.layers.outcome == 'success' && steps.layers.outputs.cache-matched-key != ''
+        id: warm
+        continue-on-error: true
+        timeout-minutes: 5
         run: |
           docker buildx bake --builder mapless-ci -f "$RUNNER_TEMP/mapless-bake.json" runner \
-            --set "runner.cache-from=type=local,src=$GITHUB_WORKSPACE/.ci-mapless-build-layers" \
+            --set "runner.cache-from=type=local,src=$RUNNER_TEMP/mapless-build-cache" \
             --set runner.output=type=cacheonly
+      - name: Select a working acceptance builder
+        id: acceptance-builder
+        env:
+          REUSE_BUILDER: ${{ steps.builder.outcome == 'success' && steps.cache-plan.outcome == 'success' && (steps.warm.outcome == 'success' || steps.warm.outcome == 'skipped') }}
+        run: |
+          if [[ "$REUSE_BUILDER" == 'true' ]]; then
+            echo 'name=mapless-ci' >> "$GITHUB_OUTPUT"
+          elif [[ "$ROUTINE_CACHE" == 'true' ]]; then
+            echo '::notice::Optional cache setup failed; acceptance will use a clean default builder'
+            timeout --kill-after=5s 45s docker buildx rm --force mapless-ci || true
+            rm -rf "$RUNNER_TEMP/mapless-build-cache" || true
+          fi
       - name: Verify installed Mapless authorization, evidence export and workspace-bound MCP reads
         env:
-          BUILDX_BUILDER: ${{ env.ROUTINE_CACHE == 'true' && 'mapless-ci' || '' }}
+          BUILDX_BUILDER: ${{ steps.acceptance-builder.outputs.name }}
           BUILDKIT_PROGRESS: plain
         run: |
           python - <<'PY'
@@ -141,18 +172,13 @@ jobs:
           run_mapless_workflow()
           PY
       - name: Record the installer build duration and cached package stages
-        if: env.ROUTINE_CACHE == 'true'
+        if: steps.acceptance-builder.outputs.name == 'mapless-ci'
+        continue-on-error: true
+        timeout-minutes: 2
         run: |
           docker buildx history ls --builder mapless-ci --format json
           docker buildx history logs --builder mapless-ci --progress plain 2>&1 |
             awk '/^#[0-9]+ .*RUN .*dpkg-buildpackage/ {step[$1]=$0} /^#[0-9]+ (DONE|CACHED)/ && $1 in step {print step[$1]; print $0}'
-      - name: Export Runner build layers after acceptance
-        if: env.ROUTINE_CACHE == 'true' && steps.layers.outputs.cache-hit != 'true'
-        run: |
-          # Replay only the two verified source contexts on the builder used by install.
-          docker buildx bake --builder mapless-ci -f "$RUNNER_TEMP/mapless-bake.json" runner \
-            --set "runner.cache-to=type=local,dest=$GITHUB_WORKSPACE/.ci-mapless-build-layers,mode=min" \
-            --set runner.output=type=cacheonly
       - name: Preserve the sanitized Mapless workflow receipt
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -161,10 +187,24 @@ jobs:
           path: artifacts/installed-gate/mapless.json
           if-no-files-found: error
           retention-days: 1
+      - name: Export bounded Runner build layers after acceptance
+        id: layer-export
+        if: steps.acceptance-builder.outputs.name == 'mapless-ci' && steps.layers.outcome == 'success' && steps.layers.outputs.cache-hit != 'true'
+        continue-on-error: true
+        timeout-minutes: 5
+        run: bash scripts/ci/export_mapless_cache.sh
+      - name: Save trusted Mapless build layers
+        if: env.ROUTINE_CACHE == 'true' && steps.layer-export.outcome == 'success' && steps.layer-export.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ${{ runner.temp }}/mapless-build-cache
+          key: ${{ steps.layers.outputs.cache-primary-key }}
   installation:
     needs: [guides, database]
     if: >-
-      ${{ !cancelled() && github.event_name != 'pull_request' && needs.guides.outputs.guide_only != 'true' &&
+      ${{ !cancelled() && github.event_name != 'pull_request' && needs.guides.outputs.run_compose != 'false' &&
       (needs.database.result == 'success' || needs.database.result == 'skipped') &&
       (github.event_name != 'workflow_dispatch' || inputs.unit_only != true) }}
     runs-on: ubuntu-24.04
@@ -335,7 +375,7 @@ jobs:
   controlled-updates:
     needs: [guides, database, component-inputs]
     if: >-
-      ${{ !cancelled() && needs.guides.outputs.guide_only != 'true' &&
+      ${{ !cancelled() && needs.guides.outputs.run_compose != 'false' &&
       (needs.database.result == 'success' || needs.database.result == 'skipped') &&
       (github.event_name != 'workflow_dispatch' || inputs.unit_only != true) }}
     runs-on: ubuntu-latest
@@ -502,7 +542,7 @@ jobs:
 
   component-inputs:
     needs: guides
-    if: ${{ !cancelled() && needs.guides.outputs.guide_only != 'true' && (github.event_name != 'workflow_dispatch' || inputs.unit_only != true) }}
+    if: ${{ !cancelled() && needs.guides.outputs.run_compose != 'false' && (github.event_name != 'workflow_dispatch' || inputs.unit_only != true) }}
     uses: ./.github/workflows/component-inputs.yml
     secrets:
       VARDRSEC_MAP_READ_KEY: ${{ secrets.VARDRSEC_MAP_READ_KEY }}

@@ -4,21 +4,39 @@ on:
     outputs:
       guide_only:
         value: ${{ jobs.changes.outputs.guide_only }}
+      run_python:
+        value: ${{ jobs.changes.outputs.run_python }}
+      run_compose:
+        value: ${{ jobs.changes.outputs.run_compose }}
+      run_images:
+        value: ${{ jobs.changes.outputs.run_images }}
+      run_network:
+        value: ${{ jobs.changes.outputs.run_network }}
+      run_native_trust:
+        value: ${{ jobs.changes.outputs.run_native_trust }}
+      run_account:
+        value: ${{ jobs.changes.outputs.run_account }}
 permissions:
   contents: read
 jobs:
   changes:
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     outputs:
       guide_only: ${{ steps.diff.outputs.guide_only }}
+      run_python: ${{ steps.diff.outputs.run_python }}
+      run_compose: ${{ steps.diff.outputs.run_compose }}
+      run_images: ${{ steps.diff.outputs.run_images }}
+      run_network: ${{ steps.diff.outputs.run_network }}
+      run_native_trust: ${{ steps.diff.outputs.run_native_trust }}
+      run_account: ${{ steps.diff.outputs.run_account }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 2
+          fetch-depth: 0
           persist-credentials: false
       - id: diff
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: python3 scripts/ci/guide_changes.py "$BASE_SHA" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: python3 scripts/ci/guide_changes.py --outputs "$BASE_SHA" "$HEAD_SHA" "$EVENT_NAME" >> "$GITHUB_OUTPUT"
