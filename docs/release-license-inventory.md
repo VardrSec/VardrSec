@@ -89,7 +89,8 @@ or automatically approved for acquisition/distribution.
 ## Nmap: excluded from packaging; retained integration code is a separate question
 
 Community Alpha uses Naabu for port discovery and does not
-package Nmap. Verified on the pins of
+package Nmap. The separate, opt-in native integration is not part of the supported
+Alpha distribution. Verified on the pins of
 [distribution #58](https://github.com/VardrSec/VardrSec/pull/58):
 
 - The Runner `toolkit` image no longer installs `nmap` or `nmap-common`
@@ -132,7 +133,8 @@ Removing Nmap from packaging does not resolve any other third-party obligation.
 | Go compiler and build/CI utilities | Go 1.27.3 builders and pinned workflow tools | Separate build inputs; audit notices for code incorporated into shipped binaries; do not count a discarded build stage as a runtime package |
 
 Base image digests are recorded in the JSON alongside the source recipes. They
-identify build inputs, not immutable apt/pip package resolutions. Re-run the inventory against the exact images before distributing them.
+identify build inputs, not immutable apt/pip package resolutions. Re-run the
+inventory against the exact images before distributing them.
 
 ## SBOM license-metadata coverage
 

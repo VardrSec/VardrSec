@@ -1,7 +1,7 @@
 # Container image security reports
 
 Collect inventory and vulnerability evidence for all five Compose service images.
-This verifies the exact built images; Runner provides installation diagnostics
+The reports describe the exact built images; Runner provides installation diagnostics
 and execution controls.
 
 ```sh
@@ -119,16 +119,17 @@ connectivity; it does not upload image archives or reports to a scanning service
 The exported archive for each service is deleted after scanning, including on
 failure. Reports and the cache remain under ignored `artifacts/image-evidence/`.
 Downloadable reports, diagnostic logs and receipts expire after one day, including
-those from failed runs. Review metadata before sharing reports from private images. No platform volumes, credentials or
-engagement data are mounted. No images, signatures or releases are published.
+those from failed runs. Review metadata before sharing reports from private images.
+No platform volumes, credentials or engagement data are mounted. No images, signatures or releases are published.
 
 ## Full installation ACL checks
 
 The Full installation job records the database, API, web and Runner image IDs
 before the joint smoke test. After smoke it verifies the image identities and
 checks the installed `cp`, `tar` and `libacl` bytes against the package
-manifests in all four images. Qualification requires a passing job for the exact revision. Inspect the per-image output and exit codes alongside the
-joint acceptance receipt. [Compose acceptance](../.github/workflows/compose.yml)
+manifests in all four images. Qualification requires a passing job for the exact
+revision. Inspect the per-image output and exit codes alongside the joint
+acceptance receipt. [Compose acceptance](../.github/workflows/compose.yml)
 
 ## Interpreting security reports
 

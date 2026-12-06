@@ -6,7 +6,8 @@ Runner explicitly executes Gate. The example is based on an automated Ubuntu
 24.04 Full installation check, not an independent human or production assessment.
 
 The selected source revisions were distribution `480d4e0`, Map `4a5211c`,
-Runner `6b81301` and Gate `2474296`. The results apply only to these revisions and the synthetic target.
+Runner `6b81301` and Gate `2474296`. The results apply only to these revisions
+and the synthetic target.
 
 ## Review the rule before executing
 
@@ -51,10 +52,10 @@ independent server attestation.
 
 ## Confirm, fix and preserve the original evidence
 
-To preserve the evidence, create a triaged
-finding for unauthorized modification, link the peer's evidence, and record an
-initial retest as `still_open`. The example then enabled the disposable target's ownership
-check and ran the same reviewed case as a new job. The fixed retest recorded
+The example creates a triaged finding for unauthorized modification, links the
+peer's evidence, and records an initial retest as `still_open`. It then enables
+the disposable target's ownership check and runs the same reviewed case as a new
+job. The fixed retest recorded
 `verified_fixed` and closed the finding while retaining the original evidence.
 These scripted actions do not establish independent human confirmation.
 

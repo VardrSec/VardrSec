@@ -1,7 +1,8 @@
 # Map dependency source-delivery evidence
 
 The [November 11 source inventory and manifests](https://github.com/VardrSec/VardrSec/tree/47084143a51e0e433fa09d53fcb520e09f1dce02/docs)
-document the build examined here. These records do not establish license compliance. The input is the exact API/web
+document the build examined here. These records do not establish license
+compliance. The input is the exact API/web
 CycloneDX inventory from image-evidence run 42988221940 (2026-11-11), not a new
 resolution of the direct dependency files. Map source pin:
 `8bde9ff0c919db83c8995f46eac7bd828163892d`.
@@ -99,8 +100,10 @@ The sole missing sdist is **psycopg-binary 3.3.6**: official PyPI metadata conta
 zero sdists. `psycopg` 3.3.6 source was retained separately, but it is **not**
 automatically substituted as complete source for the binary wheel or its bundled
 native libraries. Recover and verify that wheel's exact upstream build inputs,
-patches, libpq/OpenSSL and other native source/notice inventory before claiming complete source delivery.
-No package download failed or was silently skipped. This is a partial source bundle. Distribution and final wheel/image matching
+patches, libpq/OpenSSL and other native source/notice inventory before claiming
+complete source delivery.
+No package download failed or was silently skipped. This is a partial source
+bundle. Distribution and final wheel/image matching
 remain outstanding.
 
 ### Psycopg binary upstream mapping

@@ -79,4 +79,5 @@ the same protection and credential review as any [recovery bundle](recovery.md).
 
 Age protects confidentiality and integrity; it does not identify the creator of
 a package. Accept trusted backups, retain recovery identities independently, and
-prove decryption plus restoration before relying on an encrypted backup. A successful decryption does not verify operating-system certificate trust.
+prove decryption plus restoration before relying on an encrypted backup.
+Successful decryption does not verify operating-system certificate trust.
