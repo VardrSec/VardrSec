@@ -104,13 +104,13 @@ class Observer:
                             "required": required, "detail": detail, "remediation": remediation,
                             "observed_at": timestamp()})
 
-    def call(self, *args, timeout=15, env=None, check=True):
+    def call(self, *args, timeout=15, env=None, check=True, input=None):
         # Captured raw output can contain Compose environment values. It never
         # reaches the public report, including failed command diagnostics.
         try:
             result = subprocess.run(args, cwd=self.root, capture_output=True, text=True,
                                     encoding="utf-8", errors="replace", check=False,
-                                    timeout=timeout, env=env)
+                                    timeout=timeout, env=env, input=input)
         except (OSError, subprocess.SubprocessError):
             raise ObservationError("The local diagnostic command could not complete.") from None
         if check and result.returncode:
@@ -404,13 +404,15 @@ class Observer:
             self.add("first account", "unknown", "The account existence check did not complete.", category="configuration")
 
     def runtime_probe(self):
+        from connection_runtime import INJECT_SOURCE, packet
         from distribution_probe import PROBE_SOURCE
 
         if "runner" not in self.observed_images:
             raise ObservationError("The selected toolkit image has not been verified.")
         network, expected_url = "none", None
-        environment = dict(os.environ)
-        environment.pop("VARDRMAP_API_KEY", None)
+        environment = {name: value for name, value in os.environ.items()
+                       if name.upper() != "VARDRMAP_API_KEY"}
+        key, connection_issue = None, None
         flags = []
         if self.mode == "full":
             if self.port is None or self.ca is None:
@@ -432,12 +434,34 @@ class Observer:
                     or membership.get("NetworkID") != info.get("Id")
                     or "vardrsec.localhost" not in (membership.get("Aliases") or [])):
                 raise ObservationError("The local Runner network or proxy identity could not be verified.")
-            key = configured.get("VARDRMAP_API_KEY")
-            if key:
-                if not isinstance(key, str) or len(key) > 16384:
-                    raise ObservationError("The configured Runner credential is invalid.")
-                environment["VARDRMAP_API_KEY"] = key
-                flags += ["--env", "VARDRMAP_API_KEY"]  # Reference only; never a secret argument.
+            # Retrieve host custody only after the installed endpoint, CA and
+            # Runner network have been verified. A stale/unavailable saved
+            # connection never silently falls back to environment or file keys.
+            import runner_connection
+            try:
+                record = runner_connection.inspect_connection(self.root)
+                if record and record["schema_version"] == 2:
+                    if record["stage"] != "active":
+                        raise runner_connection.ConnectionError("Contact setup is pending. Resume finish-setup.", reason="pending")
+                    runner_connection.check_contact(self, record)
+                    connection_issue = {"status": "ok"}
+                    self.add("Runner connection", "ok", "Installation contact verified. Execution requires separate authorization.",
+                             category="connection")
+                    self.add("Execution authorization", "needs_setup", "The contact credential has no job permissions.",
+                             category="execution", required=False)
+                    network = "none"
+                else:
+                    key = runner_connection.key_for_observer(self) or configured.get("VARDRMAP_API_KEY") or None
+            except runner_connection.ConnectionError as error:
+                status = error.status if error.status in ("needs_setup", "fail", "unknown") else "unknown"
+                connection_issue = {"status": status}
+                detail = {"pending": "Installation contact setup is pending.",
+                          "storage": "The protected credential is missing, locked or unavailable.",
+                          "rejected": "Map rejected this installation credential. Check for revocation in Settings."}
+                self.add("Runner connection", status,
+                         detail.get(getattr(error, "reason", None), "The saved connection could not be verified."),
+                         category="connection", remediation="Review the bound installation in Settings and resume setup explicitly.")
+                network = "none"
             environment["VARDRMAP_URL"] = expected_url
             flags += ["--env", "VARDRMAP_URL", "--mount",
                       f"type=bind,source={self.root / 'trust'},target=/trust,readonly"]
@@ -447,14 +471,25 @@ class Observer:
         if self.mode == "full" and "," in str(self.root / "trust"):
             raise ObservationError("The diagnostic trust mount requires an installation path without commas.")
         name = "vardrsec-diagnostic-" + uuid.uuid4().hex
+        payload = None
+        if key is not None:
+            try:
+                payload = packet(key, hashlib.sha256(self.ca).hexdigest())
+            except ValueError:
+                key, network, connection_issue = None, "none", {"status": "fail"}
+                self.add("Runner connection", "fail", "The configured Runner credential has an unsupported format.",
+                         category="connection", remediation="Run vardrsec connect with a dedicated Runner key.")
+        source = INJECT_SOURCE + "\n" + PROBE_SOURCE if key is not None else PROBE_SOURCE
+        probe_mode = "mapless" if connection_issue else self.mode
         try:
             value = self.json_call(
-                *self.docker, "run", "--rm", "--name", name, "--pull", "never", "--network", network,
+                *self.docker, "run", "--rm", *(["-i"] if payload is not None else []),
+                "--name", name, "--pull", "never", "--network", network,
                 "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
                 "--user", "10001:10001", "--pids-limit", "64", "--memory", "256m", "--cpus", "1",
                 "--env", "PYTHONDONTWRITEBYTECODE=1", "--env", "PYTHONNOUSERSITE=1",
-                "--log-driver", "none", *flags, "--entrypoint", "python", self.images["runner"], "-I", "-B", "-c", PROBE_SOURCE,
-                self.mode, *([expected_url] if expected_url else []), timeout=45, env=environment,
+                "--log-driver", "none", *flags, "--entrypoint", "python", self.images["runner"], "-I", "-B", "-c", source,
+                probe_mode, *([expected_url] if expected_url else []), timeout=45, env=environment, input=payload,
             )
         finally:
             # A timed-out docker client can leave its container running. This
@@ -476,7 +511,8 @@ class Observer:
             raise ObservationError("The toolkit diagnostic inventory is incomplete.")
         groups.extend(("tool " + name, tools[name]) for name in sorted(tools))
         groups.extend(("state " + name, state[name]) for name in sorted(state))
-        groups.append(("Runner connection", value.get("connection")))
+        if not connection_issue:
+            groups.append(("Runner connection", value.get("connection")))
         # Project only whitelisted status values and our own messages. Even a
         # malformed diagnostic result cannot inject raw credentials into output.
         for name, entry in groups:
@@ -498,7 +534,7 @@ class Observer:
                       else "The diagnostic could not establish this prerequisite." if status == "unknown"
                       else "The observed prerequisite needs attention.")
             self.add(name, status, detail, category="connection" if connection else "execution",
-                     remediation=("See the Runner connection steps in docs/installation.md." if connection
+                     remediation=("Run vardrsec connect to verify or replace the saved connection." if connection
                                   else "Use vardrrunner doctor for component troubleshooting.") if status not in ("ok", "not_applicable") else "")
 
     def collect(self, *, diagnostic=False, versions_only=False):
@@ -558,7 +594,8 @@ class Observer:
             else:
                 configured_key = (self.model["services"]["runner"].get("environment") or {}).get("VARDRMAP_API_KEY")
                 status = ("not_applicable" if self.mode == "mapless" else
-                          "needs_setup" if not configured_key and not self.state_volume else "unknown")
+                          "needs_setup" if not configured_key and not self.state_volume
+                          and not os.path.lexists(self.root / ".runner-connection.json") else "unknown")
                 self.add("Runner connection", status,
                          "Map authentication is not required." if self.mode == "mapless" else
                          "Runner authentication has not been verified by this status observation.", category="connection",

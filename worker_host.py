@@ -366,6 +366,11 @@ class HostClient:
             "ca_sha256": self.ca_sha256,
         }
 
+    def installation_contact(self, key, *, report=False):
+        require(type(key) is str and re.fullmatch(r"vmct_[A-Za-z0-9_-]{43}", key))
+        return self._request("POST" if report else "GET", "/installation/contact",
+                             headers={"Authorization": "Bearer " + key})[0]
+
     def _owner_transport(self):
         # Bind both the durable public pin and the actual in-memory route/TLS
         # context. The latter is never serialized or added to HostRecords.
@@ -664,6 +669,14 @@ class OwnerSession:
                 and re.fullmatch(r"vmap_[A-Za-z0-9_-]{43}", reply["token"]))
         self._identifier(reply.get("id"))
         return reply
+
+    def register_contact(self, key_id, binding, verifier, predecessor=None):
+        return self._owner_call("POST", "/auth/apikeys/contact", {
+            "key_id": _uuid(key_id), "binding": _hash(binding), "verifier": _hash(verifier),
+            "predecessor": _uuid(predecessor) if predecessor else None})
+
+    def owned_contact(self, binding):
+        return self._owner_call("GET", "/auth/apikeys/contact/" + _hash(binding))
 
     def engagements(self):
         return self._owner_call("GET", "/engagements", managed=True)

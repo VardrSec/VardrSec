@@ -47,7 +47,7 @@ def installation_lock(root):
 @contextmanager
 def operation_guard(root, action):
     with installation_lock(root):
-        if action in ("install", "start", "build", "bootstrap", "database-role") and (
+        if action in ("install", "start", "build", "bootstrap", "database-role", "connect") and (
             root / STATE
         ).exists():
             raise ValueError(
@@ -267,9 +267,25 @@ def check_rehearsal_networks(root, project):
         raise ValueError("Full update rehearsal requires project-owned isolated internal bridges")
 
 
-def verify_private(root, project, *, snapshot=None, rehearsal=False):
+def verify_private(root, project, *, snapshot=None, rehearsal=False, protected_connection=None):
+    if protected_connection is not None and (rehearsal or recovery.read_mode(root) == "mapless"):
+        raise ValueError("Protected Runner credentials are only used to verify the original Full installation")
     if recovery.read_mode(root) == "mapless":
         return verify_mapless(root, project, snapshot)
+    credential_options, command = {}, ["runner", "doctor"]
+    if protected_connection is not None:
+        from connection_runtime import INJECT_SOURCE, packet
+
+        if (type(protected_connection) is not tuple or len(protected_connection) != 2
+                or type(protected_connection[0]) is not str or type(protected_connection[1]) is not str):
+            raise ValueError("The protected Runner update connection is invalid")
+        key, ca_sha256 = protected_connection
+        environment = {name: value for name, value in os.environ.items()
+                       if name.upper() != "VARDRMAP_API_KEY"}
+        environment["VARDRMAP_API_KEY"] = ""  # Also overrides any Compose .env key.
+        credential_options = {"env": environment, "input": packet(key, ca_sha256)}
+        source = INJECT_SOURCE + "\nimport os, sys\nos.execvp('vardrrunner', ['vardrrunner', *sys.argv[1:]])\n"
+        command = ["-T", "--entrypoint", "python", "runner", "-I", "-B", "-c", source, "doctor"]
     if rehearsal:
         check_rehearsal_networks(root, project)
     private_proxy(
@@ -309,14 +325,14 @@ def verify_private(root, project, *, snapshot=None, rehearsal=False):
         "run",
         "--rm",
         "--no-deps",
-        "runner",
-        "doctor",
+        *command,
         "--standalone" if rehearsal else "--platform",
         "--offline",
         "--json",
         capture_output=True,
         text=True,
         check=False,
+        **credential_options,
     )
     report = json.loads(result.stdout)
     # Do not copy a credential or raw exception into update records/logs.
@@ -392,9 +408,10 @@ def update(root, candidate, backup, destination, rehearsal_project):
         if (root / STATE).exists():
             raise ValueError("Resolve the pending update before starting another")
         mapless = recovery.read_mode(root) == "mapless"
-        if not mapless and not os.environ.get("VARDRMAP_API_KEY"):
+        saved_connection = not mapless and os.path.lexists(root / ".runner-connection.json")
+        if not mapless and not saved_connection and not os.environ.get("VARDRMAP_API_KEY"):
             raise ValueError(
-                "Supply a working Runner API key in VARDRMAP_API_KEY for update diagnostics"
+                "Connect Runner with vardrsec connect or supply a working session key in VARDRMAP_API_KEY for update diagnostics"
             )
         if backup.exists() or destination.exists():
             raise ValueError("Backup and rehearsal destinations must be new")
@@ -415,6 +432,18 @@ def update(root, candidate, backup, destination, rehearsal_project):
         if rehearsal_project == project:
             raise ValueError("Rehearsal must use a different project")
         no_runner(project)
+        protected_connection = None
+        if saved_connection:
+            import runner_connection
+
+            selected = runner_connection.for_runner(root)
+            if selected is None or selected[0].project != project:
+                raise ValueError("The saved Runner connection changed before update verification")
+            # Retain only for this explicit operation. The original binding is
+            # verified before pending state exists; no key/reference is copied
+            # into backups, candidate metadata or the isolated rehearsal.
+            _, key, ca_sha256 = selected
+            protected_connection = (key, ca_sha256)
         record = {
             "schema_version": 1,
             "phase": "preparing",
@@ -458,7 +487,9 @@ def update(root, candidate, backup, destination, rehearsal_project):
             record["phase"] = "applying"
             save(root / STATE, record)
             set_images(root, candidate["images"])
-            verify_private(root, project, **({"snapshot": metadata} if mapless else {}))
+            verification = ({"snapshot": metadata} if mapless else
+                            {"protected_connection": protected_connection} if protected_connection else {})
+            verify_private(root, project, **verification)
             if mapless:
                 record.update(phase="complete", status="success", finished_at=datetime.now(timezone.utc).isoformat())
                 save(root / ".last-update.json", record)

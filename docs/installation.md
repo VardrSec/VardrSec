@@ -186,7 +186,7 @@ may need the same public CA imported explicitly.
 ## 4. Organize your first engagement
 
 You can organize a program's scope in the dashboard as soon as you sign in.
-These steps only save records in Map. You can connect Runner later.
+These steps save records in Map. Execution requires separate authorization.
 
 1. Under **Create your first engagement**, enter the HackerOne program name,
    change **Engagement type** from **Pentest** to **Bug Bounty**, and select
@@ -200,8 +200,8 @@ These steps only save records in Map. You can connect Runner later.
 
 ## 5. Connect Runner and perform the first assessment
 
-When you want to use the bundled Runner, follow [bootstrap and diagnostics](#bootstrap-and-diagnostics) to generate a
-Runner-only key and check contact. Then follow the
+Fresh setup establishes installation contact automatically. See
+[bootstrap and diagnostics](#bootstrap-and-diagnostics) to check the connection, then follow the
 [first-assessment walkthrough](#first-assessment-walkthrough) for the explicit
 manual Gate workflow. Queueing alone does not execute work.
 
@@ -389,16 +389,117 @@ Do not delete a CA still used by another retained installation.
 
 ## Bootstrap and diagnostics
 
-After [creating your first account](#3-trust-the-local-ca-and-create-an-account),
-sign in and open Settings → Connect Runner → Generate Runner Key. This creates a dedicated
-Runner-only key and displays it once; copy it into your private terminal when
-prompted below. Supply VARDRMAP_API_KEY through
-your shell environment when invoking `python3 vardrsec.py doctor`; do not put the key
-in shell command arguments or an image. Runner mounts only the public CA read-only.
-The initial local user retains the normal organization/ownership permission rules.
+In a fresh Full installation, consent to the verified certificate and create your
+local account. Setup uses that sign-in once, saves an installation-specific
+contact credential in your host keyring, and registers its SHA-256 verifier with
+Map. After Map confirms the key ID, owner and binding over verified HTTPS, setup
+opens the browser. Settings shows the last confirmed installation contact.
+Execution still requires separate authorization. Resume interrupted setup with
+`vardrsec finish-setup` and sign in as the same owner. To reconnect a revoked
+installation, run `vardrsec finish-setup --reconnect`. It verifies ownership and
+registers a fresh credential against the exact revoked predecessor. If a restored
+host lost its key and Map still shows it active, revoke that exact key first.
 
-Full includes the pinned Runner and Gate toolkit. Use **Generate Runner Key** in
-Settings, then run the distribution commands below from your installation folder.
+For advanced manual Runner access or recovery, sign in and open Settings →
+Connect Runner → Generate Runner Key. Then use the existing recovery commands:
+
+```text
+vardrsec connect
+vardrsec doctor
+```
+
+Paste the Runner key at the hidden prompt. Do not paste it into the command line.
+`connect` discovers the selected project, frozen toolkit, backend port and public
+CA. It compares the exported CA with the actual proxy, verifies local HTTPS and
+Runner-only authentication, and sends one contact report using the existing
+Runner identity. Only then does it save the connection in your host credential
+store. A stopped worker is not started and no assessment runs.
+
+The connection persists when you close PowerShell or open a new terminal.
+`vardrsec doctor` uses it automatically; resolve any remaining reported setup
+before assessments, then continue in Map. Explicit connected component commands,
+including `vardrrunner heartbeat`, `vardrrunner doctor` and guarded `jobs run`,
+also use the saved connection. Help and the bare Runner console retain their
+existing behavior; the console does not retrieve a saved Map key. Invoke
+authenticated commands from the host shell. Mapless does not use any of these
+connection or account steps.
+
+If commands have not been registered, use `python vardrsec.py connect` in
+PowerShell or `python3 vardrsec.py connect` on Ubuntu from this checkout; the
+same substitution applies to `doctor`, `disconnect` and `connect --replace`.
+
+### Saved connection and key rotation
+
+Windows uses **Credential Manager for the current Windows user on this computer**.
+Ubuntu uses **Secret Service through `/usr/bin/secret-tool`**, supplied by
+`libsecret-tools`, with an existing unlocked desktop keyring. A locked or missing
+provider leaves connection setup incomplete; no plaintext file fallback is used.
+Headless installations without Secret Service can use the explicit session-only
+automation route below. Provider prerequisites are checked before asking for a key.
+
+This preview's automated checks cover provider contracts and the local credential
+handoff. Native Windows Credential Manager, Ubuntu desktop-keyring behavior and
+Docker terminal integration still need qualification on their target hosts; see
+[support limits](limitations.md#platforms-and-networking).
+
+The checkout contains only `.runner-connection.json`, a nonsecret reference bound
+to the exact checkout path, Compose project, backend and CA fingerprint. It is
+not a portable credential. Another checkout, a changed endpoint/CA, or a restored
+installation requires verification and reconnection. Never copy that reference
+as a migration mechanism. A failed connection does not replace a working saved
+key. Running `connect` again verifies an existing connection without prompting
+for a replacement.
+
+To rotate a key, generate a new Runner key in Map and run:
+
+```text
+vardrsec connect --replace
+vardrsec doctor
+```
+
+Keep the old API key active until the new connection works, then revoke the old
+key under Map Settings → Active Keys. The replacement is verified and read back
+from protected storage before the local reference changes. Failed verification
+or saving preserves the previous connection. Revoking a key causes the next
+authentication check to report setup incomplete; a service/TLS outage is reported
+separately as an unverified connection.
+
+To remove this computer's saved connection:
+
+```text
+vardrsec disconnect
+```
+
+Disconnect works while Map/Docker are stopped, provided the owning user's
+credential store is available. It removes the exact local credential and its
+reference. It does not revoke the Map key, delete Runner identity/evidence, clear
+an independently supplied environment key, or modify managed-worker enrollment.
+Uninstall performs the same exact cleanup before deleting installation data.
+Backups exclude both this host credential and its local reference; run `connect`
+after a restore. Legacy keys explicitly stored in Runner state remain subject to
+the existing sensitive-backup rules.
+
+The key is not placed in Docker's configured environment, command arguments,
+Compose files or Runner config. Diagnostics use a bounded stdin packet; terminal
+commands use a private FIFO in container memory so prompts and stdin remain
+available. The FIFO is removed before Runner starts. The key exists in the
+authorized Runner process environment; same-user malware and privileged host or
+Docker administrators remain outside this protection boundary. This is not a
+claim that credentials are hidden from the machine's administrator.
+
+Managed-worker enrollment keeps its separate existing custody contract. Ordinary
+`connect` refuses that enrollment rather than replacing its credentials. Before
+opting into [managed setup](local-managed-setup.md), disconnect the ordinary host
+connection and follow the managed enrollment procedure. Connection alone does
+not enable UI execution or authorize any job.
+
+### Explicit session-only automation
+
+The existing environment route remains available for automation and hosts without
+a supported secure provider. It lasts only for the current shell and does not
+create a persistent connection. Use it without a saved host connection; conflicting
+credentials are refused instead of silently overriding the saved key. Do not put
+the key in command arguments, `.env`, an image or shared terminal logs.
 
 Alternatively, in a private terminal, generate a secure password instead of typing
 one: `python3 vardrsec.py bootstrap --username operator --generate-password`.
@@ -434,7 +535,7 @@ The distribution doctor writes the [distribution health report](#installation-he
 as JSON. It verifies the installed prerequisites and Runner-only authentication;
 the explicit heartbeat prepares first-use Runner state and sends the normal
 Runner contact report to Map. A fresh Full installation without retained Runner
-state remains setup incomplete until that explicit component setup has occurred.
+state remains setup incomplete until `connect` or that explicit component setup has occurred.
 The distribution diagnostic does not create a state volume to hide that prerequisite. Follow any
 reported remediation before testing. Sign in at the installer's HTTPS address
 and confirm Settings shows API/database readiness and recent Runner contact.

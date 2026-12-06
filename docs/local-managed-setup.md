@@ -14,6 +14,11 @@ baseline, including Compose 5.6.1; these commands never install or downgrade Doc
 
 ## Prepare and connect
 
+If you connected the ordinary bundled Runner with `vardrsec connect`, run
+`vardrsec disconnect` first. This removes only the host connection; it keeps the
+Runner identity and evidence. Managed enrollment uses the separate custody flow
+below, and ordinary `connect` refuses to replace an enrolled worker's credential.
+
 From the Full checkout, authenticate interactively:
 
 ```powershell

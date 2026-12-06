@@ -12,6 +12,7 @@ __pycache__/
 /.active-images.mapless.json
 /.installation-mode.json
 /.managed-worker.json
+/.runner-connection.json
 /restore-receipt.json
 /.update-lock
 /.uninstall-docker.json

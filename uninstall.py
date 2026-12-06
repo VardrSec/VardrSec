@@ -143,9 +143,24 @@ def _powershell_command(root, action):
     return result.stdout.strip() == "registered"
 
 
+def _connection_record(root):
+    """Inspect public binding metadata without opening a host secret store."""
+    if not os.path.lexists(root / uninstall_files.CONNECTION_FILE):
+        return None
+    try:
+        import runner_connection
+    except ImportError:
+        raise ValueError("Runner connection helpers are missing; preserve the installation and restore its helpers before uninstalling.") from None
+    record = runner_connection.inspect_connection(root)
+    if not isinstance(record, dict):
+        raise ValueError("The saved Runner connection could not be verified; installation retained.")
+    return record
+
+
 def uninstall(root, args):
     project = installed_project(root)
     files = uninstall_files.inspect_files(root)
+    connection = _connection_record(root)
     command = uninstall_docker.local_command(root) if project else None
     run_docker = partial(uninstall_docker._docker, command=command)
     docker = uninstall_docker.plan(root, project, run=run_docker) if project else None
@@ -200,6 +215,8 @@ def uninstall(root, args):
     _show("Installation files", files.files)
     _show("Source caches", files.caches)
     _show("Kept", files.retained)
+    if connection is not None:
+        print("Remove this installation's saved Runner credential from the current user's secure store. The Map API key remains active until explicitly revoked.")
     if registered:
         print("Remove the current user's vardrsec PowerShell command for this checkout, including vardrrunner if registered.")
     _show("Remove this installation's Linux commands", linux_registered)
@@ -241,6 +258,17 @@ def uninstall(root, args):
     certificate, matches_proxy_export = verified_ca(docker, exported, args.ca_sha256, command)
     if docker:
         uninstall_docker.authorize(root, project, docker, verified_orphan_ca=matches_proxy_export, run=run_docker)
+    if _connection_record(root) != connection:
+        raise ValueError("Runner connection changed since the preview. Run uninstall again.")
+    if connection is not None:
+        import runner_connection
+        # Keep the installation and binding intact when its secure store cannot
+        # be updated. This precedes all trust, Docker and file destruction.
+        runner_connection.disconnect(root, quiet=True)
+        if os.path.lexists(root / uninstall_files.CONNECTION_FILE):
+            raise ValueError("Runner connection cleanup did not finish; installation retained.")
+        files = replace(files, files=tuple(name for name in files.files
+                                          if name != uninstall_files.CONNECTION_FILE))
     if certificate is not None:
         uninstall_trust.remove_trust(certificate)
         # Trust is gone. Remove its local export before dismantling the proxy,
