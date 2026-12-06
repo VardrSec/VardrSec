@@ -59,6 +59,27 @@ to Python followed by `uninstall`.
 The command lists what it will remove and asks for confirmation. See
 [uninstalling VardrSec](docs/installation.md#uninstall-vardrsec).
 
+### Check installation health and versions
+
+| Command | What it reports |
+|---|---|
+| `vardrsec status` | Current installation observations and remaining setup, without starting a container. Add `--details` for every check or `--json` for the distribution report. |
+| `vardrsec doctor` | Distribution and toolkit prerequisites as JSON, using a bounded diagnostic container. No assessment is run. |
+| `vardrsec version` | Checkout version, required source pins and selected/observed image identities. Add `--json` for structured output. |
+
+Installation health and operational readiness are separate. A Full installation
+can be healthy while Runner connection still needs setup. A stopped idle Runner
+is normal in Mapless. `status` leaves toolkit and authentication checks it has not
+performed as **UNKNOWN**; use `doctor` for those observations. Neither command
+reuses an earlier green result or grants assessment authorization.
+
+Compatible update availability remains **UNKNOWN** offline. Required source pins
+and matching frozen image IDs do not attest the source inside an image. Continue
+to use the [controlled update procedure](docs/updates.md) for reviewed candidates.
+See the [health states, JSON contract and diagnostic boundaries](docs/installation.md#installation-health-and-readiness)
+before using these results in automation. Runner's own `vardrrunner doctor`
+remains available for component troubleshooting.
+
 ### Optional Nuclei
 
 This revision stops bundling Nuclei in the Full/Mapless toolkit. Gate and the other

@@ -43,6 +43,8 @@ LAUNCHER_FILES = ("install.ps1", "install.sh", "runner.ps1", "runner.sh")
 POWERSHELL_COMMAND = "powershell_command.ps1"
 LINUX_COMMAND = "linux_command.py"
 COMMAND_HELPERS = (POWERSHELL_COMMAND, LINUX_COMMAND)
+REPORTING_HELPERS = ("distribution_health.py", "distribution_version.py", "distribution_probe.py")
+REPORTING_FILES = REPORTING_HELPERS + ("VERSION",)
 ONBOARDING_FILES = ("worker_prepare.py", "worker_job.py", "worker_build.py")
 TRUST_HELPERS = ("windows_trust.py", "ubuntu_trust.py")
 UNINSTALL_FILES = ("uninstall.py", "uninstall_docker.py", "uninstall_files.py", "uninstall_trust.py")
@@ -399,6 +401,25 @@ def uninstall_files(root):
     return present
 
 
+def _reporting_file(path):
+    info = path.lstat()
+    limit = 4096 if path.name == "VERSION" else 1024 * 1024
+    if (not stat.S_ISREG(info.st_mode) or path.is_symlink()
+            or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            or info.st_size > limit):
+        raise ValueError(f"{path.name} must be a bounded regular file")
+
+
+def reporting_files(root):
+    """Carry available reporters without making them mandatory in older restores."""
+    present = tuple(name for name in REPORTING_FILES if os.path.lexists(root / name))
+    if set(present).intersection(REPORTING_HELPERS) and not set(REPORTING_HELPERS).issubset(present):
+        raise ValueError("Reporting helpers must be complete")
+    for name in present:
+        _reporting_file(root / name)
+    return present
+
+
 def onboarding_files(root):
     present = tuple(name for name in ONBOARDING_FILES if os.path.lexists(root / name))
     if present and (present != ONBOARDING_FILES or any(
@@ -439,7 +460,7 @@ def backup_mapless(root, destination):
         raise ValueError("Snapshot must pin the Runner image ID")
     volume = volume_name(info, VOLUMES["runner-state"][1])
     destination.mkdir(parents=True, mode=0o700)
-    for name in MAPLESS_FILES + launcher_files(root) + uninstall_files(root):
+    for name in MAPLESS_FILES + launcher_files(root) + uninstall_files(root) + reporting_files(root):
         private_write(destination / name, (root / name).read_bytes())
     archive = destination / "runner-state.tar.gz"
     with archive.open("xb") as output:
@@ -548,7 +569,7 @@ def backup(root, destination):
     infos = {name: container(root, name) for name in SERVICES}
     images = {name: info["Image"] for name, info in infos.items()}
     destination.mkdir(parents=True, mode=0o700)
-    for name in FULL_FILES + ((MARKER,) if (root / MARKER).exists() else ()) + launcher_files(root) + onboarding_files(root) + uninstall_files(root):
+    for name in FULL_FILES + ((MARKER,) if (root / MARKER).exists() else ()) + launcher_files(root) + onboarding_files(root) + uninstall_files(root) + reporting_files(root):
         private_write(destination / name, (root / name).read_bytes())
     for name, (service, mount) in VOLUMES.items():
         path = destination / f"{name}.tar.gz"
@@ -623,6 +644,12 @@ def snapshot_files(version, *, metadata=None):
         if version not in (5, 6):
             raise ValueError("Command helpers require a Full or Mapless snapshot")
         scripts += tuple(name for name in COMMAND_HELPERS if name in recorded)
+    if recorded.intersection(REPORTING_FILES):
+        if version not in (5, 6):
+            raise ValueError("Reporting files require a Full or Mapless snapshot")
+        if recorded.intersection(REPORTING_HELPERS) and not set(REPORTING_HELPERS).issubset(recorded):
+            raise ValueError("Snapshot reporting helpers must be complete")
+        scripts += tuple(name for name in REPORTING_FILES if name in recorded)
     if recorded.intersection(ONBOARDING_FILES):
         if version != 5 or not set(ONBOARDING_FILES).issubset(recorded):
             raise ValueError("Snapshot managed onboarding helpers must be complete")
@@ -660,6 +687,8 @@ def validate(backup_path):
         raise ValueError("Snapshot lacks state volume fingerprints")
     for name in required:
         path = backup_path / name
+        if name in REPORTING_FILES:
+            _reporting_file(path)
         if path.is_symlink() or digest(path) != metadata["files"][name]:
             raise ValueError(f"Snapshot integrity check failed: {name}")
     if version in (5, 6) and read_mode(backup_path) != metadata["mode"]:

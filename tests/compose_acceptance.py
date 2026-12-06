@@ -106,7 +106,7 @@ def main():
     assert stored[0]["scope"] == "runner" and "token" not in stored[0]
     env = {**os.environ, "VARDRMAP_API_KEY": key}
     result = subprocess.run(
-        [sys.executable, str(ROOT / "vardrsec.py"), "doctor"],
+        [sys.executable, str(ROOT / "vardrsec.py"), "runner", "--", "doctor", "--platform", "--offline", "--json"],
         cwd=ROOT,
         env={**env, "COMPOSE_PROJECT_NAME": PROJECT},
         capture_output=True,
@@ -125,6 +125,23 @@ def main():
     print(
         "PASS: Runner authenticates over CA-validated HTTPS; database/migrations ready; no API key in output"
     )
+    # Keep the component contract above and exercise the distribution report
+    # separately. Component diagnostics deliberately initialize first-use state;
+    # the distribution observation must only inspect the retained state.
+    distribution = subprocess.run(
+        [sys.executable, str(ROOT / "vardrsec.py"), "doctor", "--json"],
+        cwd=ROOT, env={**env, "COMPOSE_PROJECT_NAME": PROJECT}, capture_output=True,
+        text=True, check=False, timeout=180,
+    )
+    assert key not in distribution.stdout + distribution.stderr
+    readiness = json.loads(distribution.stdout)
+    assert readiness["schema_version"] == 1 and readiness["component"] == "vardrsec"
+    assert distribution.returncode == 0 and readiness["healthy"] is True and readiness["ready"] is True, [
+        item for item in readiness["checks"] if item["required"] and item["status"] not in ("ok", "warn", "not_applicable")
+    ]
+    for name in ("API and database", "local HTTPS", "host CA trust", "first account", "Runner connection"):
+        assert next(item for item in readiness["checks"] if item["name"] == name)["status"] == "ok", name
+    print("PASS: distribution readiness separates installation, setup and toolkit observations")
     # The installed-image command operators are told to use, not a plain compose run.
     heartbeat = subprocess.run(
         [sys.executable, str(ROOT / "vardrsec.py"), "runner", "--", "heartbeat"],
