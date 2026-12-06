@@ -54,7 +54,3 @@ jobs:
 
   component-inputs:
     uses: ./.github/workflows/component-inputs.yml
-    secrets:
-      VARDRSEC_MAP_READ_KEY: ${{ secrets.VARDRSEC_MAP_READ_KEY }}
-      VARDRSEC_RUNNER_READ_KEY: ${{ secrets.VARDRSEC_RUNNER_READ_KEY }}
-      VARDRSEC_GATE_READ_KEY: ${{ secrets.VARDRSEC_GATE_READ_KEY }}

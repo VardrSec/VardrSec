@@ -479,54 +479,6 @@ Backups exclude both this host credential and its local reference; run `connect`
 after a restore. Legacy keys explicitly stored in Runner state remain subject to
 the existing sensitive-backup rules.
 
-#### Proposed Settings connection lifecycle (Phase 5)
-
-Settings already shows server-side revocation and observed installation contact. Phase 5 will show the
-owner, installation, server key ID, creation time, last verified contact and
-the time and outcome of the host's last activation acknowledgement. An
-account-wide heartbeat alone leaves this installation's activation unknown.
-
-| Action | Host and server contract |
-| --- | --- |
-| Rotate | The signed-in owner requests rotation against the current key ID and binding generation. Keep the predecessor active while the host is offline. On the verified host, stage a replacement in protected storage, read it back, authenticate with it, and atomically switch the active reference. Acknowledge that exact operation and replacement ID before revoking the predecessor. |
-| Revoke | In one server transaction, record disabled intent, cancel pending issuance for that generation, and invalidate the connection's exact active and staged key IDs. This works with the host offline. Host cleanup is pending until the owning user removes the matching protected records. Reject late activation acknowledgements. |
-| Reconnect | Require a new authenticated owner request, including after restore or deliberate disconnect. Recheck the host binding and provider, then use the same staged activation. Startup, status and doctor only observe. |
-
-Use a finite helper launched by the user from Settings through an
-installation-owned application link. Its only input is an opaque operation ID.
-The handler selects its locally registered checkout, project, backend and CA.
-It ignores caller-supplied paths, commands and endpoints. Register the handler
-only after explicit setup and remove only an exact owned registration at uninstall.
-Review handler registration and host authentication on each platform before enablement.
-
-At pairing, bind a host public key to the authenticated owner and installation.
-Keep the private key in the current user's protected store. The helper makes an
-outbound pinned-TLS request and signs a one-use server challenge covering the
-operation ID, owner, installation, action, generation and expiry. Show the
-verified action for local consent. Map serializes mutations per installation
-and issues authority for that operation only. Links carry no keys or bearer
-tokens. The browser never receives the replacement secret.
-
-Persist a unique operation ID before issuance. A repeated request returns
-the recorded stage. If delivery is lost, query the exact issuance, check host
-activation, and retire an undelivered candidate before issuing another. If
-activation is uncertain, keep the predecessor until the host reconciles its
-protected reference. Retry a lost acknowledgement for the same candidate.
-After activation, a failed predecessor revocation leaves a visible cleanup
-pending state and retries only that predecessor ID. Expiry prevents new
-issuance and leaves pending cleanup visible.
-
-Managed-worker enablement remains an explicit, separate owner action.
-In Settings, the owner selects Enable execution for the connected installation.
-The finite helper verifies the same owner and binding, presents the existing
-managed enrollment for local approval, and acknowledges the separate worker
-identity only after its custody checks pass. Settings reports execution enabled
-only on that receipt. Each job still requires its existing grants and approval.
-The proposed transition keeps its own credential, signing custody and grants
-alongside the ordinary connection. Each path must select its own bound record.
-Keep the existing coexistence guard until both paths enforce that separation.
-The Settings helper has no execution, Docker or shell authority.
-
 The key is not placed in Docker's configured environment, command arguments,
 Compose files or Runner config. Diagnostics use a bounded stdin packet; terminal
 commands use a private FIFO in container memory so prompts and stdin remain
