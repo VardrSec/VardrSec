@@ -37,8 +37,10 @@ Choose **one** guide and follow it from prerequisites through the first result:
 Both guides use the exact component pins. Normal startup does not execute
 assessments. Managed workers are a separate opt-in after Full setup.
 
-After Windows setup, type `vardrsec --help` in PowerShell to see the available
-commands. From outside the checkout, use `vardrsec uninstall` to remove the
+After Windows setup, type `vardrsec --help` in PowerShell for the grouped
+command overview, or `vardrsec <command> --help` for its options and examples
+(such as `vardrsec install --help` or `vardrsec uninstall --help`). From outside
+the checkout, use `vardrsec uninstall` to remove the
 installation and its local data. On Ubuntu pass the path to the checkout's
 `vardrsec.py` to `python3` followed by `uninstall`.
 The command lists what it will remove and asks for confirmation. See
