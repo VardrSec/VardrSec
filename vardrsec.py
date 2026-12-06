@@ -471,6 +471,7 @@ CLI_EXAMPLES = {
         "After --, optionally pass --env NAME before Runner's command; never pass secret values.\n"
         "In Windows PowerShell, quote the separator as '--'.\n"
         "Controlled execution requires reviewed input documents and an empty Runner command.\n"
+        "Registered commands also support vardrrunner --host --help.\n"
         "See docs/mapless.md or docs/installation.md before executing assessments.",
         "vardrsec runner -- --help\n"
         "vardrsec runner -- workspace --help\n"
@@ -652,6 +653,7 @@ def cli_overview(*, advanced=False, mode=None):
             "Call these commands directly; advanced is a help index, not an execution prefix.\n\n"
             f"Commands:\n{groups}\n\n"
             "Examples:\n"
+            "  vardrrunner --host --help        Registered Runner host options\n"
             "  vardrsec runner -- --help        Runner help (Ubuntu)\n"
             "  vardrsec runner '--' --help      Runner help (PowerShell)\n"
             "  vardrsec cancel-update --help    Update recovery options\n\n"
@@ -667,6 +669,7 @@ def cli_overview(*, advanced=False, mode=None):
         next_step = (
             "Mapless: after diagnostics, work through the bundled Runner.\n"
             "After command registration, use vardrrunner --help.\n"
+            "For staged host files or controlled execution, use vardrrunner --host --help.\n"
             "Use .\\runner.ps1 --help (PowerShell) or ./runner.sh --help (Ubuntu) from this checkout.\n"
             "Follow docs/mapless.md for the first assessment.\n"
         )
@@ -735,11 +738,39 @@ def verify_component_installation():
     run("docker", "image", "inspect", services["runner"]["image"], capture_output=True)
 
 
+def registered_runner_arguments(arguments):
+    """Adapt the registered command; only --host opts into distribution-side options."""
+    if arguments[:1] != ["--host"]:
+        return ["runner", "--", *arguments]
+    parser = CLIHelpParser(
+        prog="vardrrunner --host",
+        usage="%(prog)s [options] -- [Runner arguments]",
+        description=("Stage host files or select an existing guarded execution mode.\n"
+                     "Only distribution options go before --. Runner arguments and optional\n"
+                     "--env NAME references go after it. Never pass secret values.\n"
+                     "Quote the separator as '--' in Windows PowerShell."),
+        epilog="Use vardrrunner --help for Runner's own commands and options.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        allow_abbrev=False,
+    )
+    add_cli_options(parser, "runner")
+    arguments = arguments[1:]
+    if not arguments:
+        parser.print_help()
+        raise SystemExit(0)
+    if "--" not in arguments:
+        parser.parse_args(arguments)  # Allow help, reject unknown host options.
+        parser.error("separate Runner arguments with -- (quote it as '--' in Windows PowerShell)")
+    separator = arguments.index("--")
+    parser.parse_args(arguments[:separator])
+    return ["runner", *arguments]
+
+
 def main():
     component_cli = sys.argv[1:2] == ["--runner-cli"]
     if component_cli:
-        # The registered host command is an argv adapter, not a second parser.
-        sys.argv[1:] = ["runner", "--", *sys.argv[2:]]
+        # Reuse the existing distribution parser, installation guard and dispatch.
+        sys.argv[1:] = registered_runner_arguments(sys.argv[2:])
     if sys.argv[1:2] == ["advanced"]:
         # Discovery only; existing commands retain their direct invocation syntax.
         parser = CLIHelpParser(

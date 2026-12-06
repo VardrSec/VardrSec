@@ -298,6 +298,115 @@ class LifecycleTests(unittest.TestCase):
                 compose.assert_not_called()
                 run.assert_not_called()
 
+    def test_registered_host_help_is_discovery_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for argv in (["--host"], ["--host", "--help"]):
+                with self.subTest(argv=argv), patch.object(vardrsec, "verify_component_installation") as verify:
+                    code, output, _ = self._help(root, "--runner-cli", *argv)
+                    self.assertEqual(code, 0)
+                    self.assertIn("usage: vardrrunner --host", output)
+                    for flag in ("--input-directory", "--output-directory", "--authority-volume",
+                                 "--network-grant", "--target-network", "--controlled"):
+                        self.assertIn(flag, output)
+                    self.assertNotIn("--candidate", output)
+                    verify.assert_not_called()
+            self.assertEqual(list(root.iterdir()), [])
+
+    def test_registered_host_rejects_unknown_options_and_missing_separator(self):
+        invalid = (["--input-directory", "files"], ["--input", "files", "--"],
+                   ["--project", "other", "--"], ["--build", "--"],
+                   ["--env", "TOKEN", "--"], ["workspace", "--"])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for argv in invalid:
+                with self.subTest(argv=argv), patch.object(vardrsec, "verify_component_installation") as verify:
+                    code, _, _ = self._help(root, "--runner-cli", "--host", *argv)
+                    self.assertEqual(code, 2)
+                    verify.assert_not_called()
+            self.assertEqual(list(root.iterdir()), [])
+
+    def test_registered_host_options_and_runner_arguments_keep_separate_meanings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            argv = ["--host", "--input-directory", "reviewed files", "--output-directory", "results folder",
+                    "--", "--env", "TOKEN", "workspace", "export", "--destination", "/exports/result",
+                    "--host", "literal", "--help"]
+            with (patch.object(vardrsec, "ROOT", root),
+                  patch.object(sys, "argv", ["vardrsec.py", "--runner-cli", *argv]),
+                  patch.object(vardrsec, "verify_component_installation") as verify,
+                  patch("updater.operation_guard", return_value=contextlib.nullcontext()) as guard,
+                  patch.object(vardrsec, "dispatch") as dispatch):
+                vardrsec.main()
+            verify.assert_called_once()
+            guard.assert_called_once_with(root, "runner")
+            args = dispatch.call_args.args[0]
+            self.assertEqual(args.action, "runner")
+            self.assertTrue(args.component_cli)
+            self.assertEqual(args.input_directory, Path("reviewed files"))
+            self.assertEqual(args.output_directory, Path("results folder"))
+            self.assertIsNone(args.destination)
+            self.assertEqual(vardrsec.runner_invocation(args.runner_args),
+                             (["-e", "TOKEN"], argv[argv.index("--") + 3:]))
+            self.assertEqual(vardrsec.registered_runner_arguments(["workspace", "--host", "literal"]),
+                             ["runner", "--", "workspace", "--host", "literal"])
+
+    def test_registered_host_controlled_path_stages_only_reviewed_public_documents(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            inputs = root / "public documents"
+            inputs.mkdir()
+            filenames = {"approval.json", "contract.json", "plan.json", "case.json", "execution.json", "trust.json"}
+            for name in filenames:
+                (inputs / name).write_text("{}")
+
+            def compose(*args, **kwargs):
+                self.assertTrue(kwargs["controlled"])
+                self.assertFalse(kwargs["check"])
+                self.assertEqual(args[:5], ("run", "--rm", "--no-deps", "--pull", "never"))
+                self.assertEqual(args[-2:], ("runner", "--local"))
+                mount = args[args.index("--volume") + 1]
+                staged = Path(mount.removesuffix(":/run/vardr-local:ro"))
+                self.assertTrue(mount.endswith(":/run/vardr-local:ro"))
+                self.assertNotEqual(staged, inputs)
+                self.assertEqual({path.name for path in staged.iterdir()}, filenames)
+                return subprocess.CompletedProcess([], 0)
+
+            with (patch.object(vardrsec, "ROOT", root),
+                  patch.object(sys, "argv", ["vardrsec.py", "--runner-cli", "--host", "--controlled",
+                                             "--input-directory", str(inputs), "--"]),
+                  patch.object(vardrsec, "verify_component_installation") as verify,
+                  patch("updater.operation_guard", return_value=contextlib.nullcontext()),
+                  patch.object(vardrsec, "dispatch", side_effect=lambda args, parser: vardrsec.invoke_runner(args)),
+                  patch.object(vardrsec, "compose", side_effect=compose) as launch):
+                vardrsec.main()
+            verify.assert_called_once()
+            launch.assert_called_once()
+            self.assertEqual({path.name for path in inputs.iterdir()}, filenames)
+
+    def test_registered_host_rejects_issuer_on_execution_and_preserves_queue_guard(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with (patch.object(vardrsec, "ROOT", root),
+                  patch.object(vardrsec, "verify_component_installation"),
+                  patch("updater.operation_guard", return_value=contextlib.nullcontext()),
+                  patch.object(vardrsec, "dispatch", side_effect=lambda args, parser: vardrsec.invoke_runner(args)),
+                  patch.object(vardrsec, "compose") as compose,
+                  patch.object(vardrsec, "guarded_queue_run",
+                               return_value=subprocess.CompletedProcess([], 0)) as guarded):
+                with patch.object(sys, "argv", ["vardrsec.py", "--runner-cli", "--host",
+                                                 "--authority-volume", "issuer", "--", "jobs", "run"]):
+                    with self.assertRaisesRegex(ValueError, "Issuer volumes"):
+                        vardrsec.main()
+                compose.assert_not_called()
+                guarded.assert_not_called()
+                with patch.object(sys, "argv", ["vardrsec.py", "--runner-cli", "--host", "--",
+                                                 "--env", "TOKEN", "jobs", "run"]):
+                    vardrsec.main()
+                guarded.assert_called_once()
+                self.assertEqual(guarded.call_args.args[3:5], (["jobs", "run"], ["TOKEN"]))
+                compose.assert_not_called()
+
     def test_command_help_is_branded_and_scoped(self):
         expected = {
             "install": ("--full", "--mapless", "--username", "--runner-subnet"),

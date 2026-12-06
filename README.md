@@ -50,8 +50,9 @@ register `vardrsec` and `vardrrunner` for the current user; on Ubuntu follow any
 PATH guidance printed at the end of installation. Full uses the Map dashboard
 and the documented Runner workflow. Mapless uses `vardrrunner` for ordinary CLI
 work (`vardrrunner doctor --standalone --offline` for local diagnostics).
-Use the existing `vardrsec runner` wrapper for staged host input/output,
-authority volumes and network grants. From outside the checkout, use
+For staged host input/output, authority volumes and network grants, use
+`vardrrunner --host --help` after registration, or the existing
+`vardrsec runner` wrapper. Both use the same guarded execution path. From outside the checkout, use
 `vardrsec uninstall` to remove the installation and its local data. If the
 commands are not registered, pass the path to the checkout's `vardrsec.py`
 to Python followed by `uninstall`.
