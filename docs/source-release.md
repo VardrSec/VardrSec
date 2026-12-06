@@ -50,7 +50,7 @@ inside the inert inner tar files; neither command extracts them.
   establish authenticity.
 - These archives do not include transitive dependencies, base-image sources,
   generated build inputs or all corresponding source. See the
-  [license inventory](release-license-inventory.md#before-release-approval) for applicable licensing and distribution obligations.
+  [source-notice guide](source-notices.md) for collection scope and distribution obligations.
 - Versions describe source snapshots. Component source pins may precede later
   component versions; the included `versions.json` and manifest are authoritative.
 - No approval, release-readiness flag or published-image metadata is changed.

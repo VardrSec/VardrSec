@@ -123,7 +123,7 @@ the installer. Both engines must resolve the same immutable image ID. The
 receipt records your qualification and must come from a builder you trust.
 A published database image must also satisfy the image security policy and
 applicable notice and corresponding-source obligations.
-See the [image evidence policy](image-evidence.md) and [license inventory](release-license-inventory.md).
+See the [image evidence policy](image-evidence.md) and [source-notice guide](source-notices.md).
 
 ## 3. Trust the local CA and create an account
 

@@ -29,9 +29,13 @@ This is a component-notice collection aid, not a full source bundle, source
 offer, license compatibility decision or legal compliance assertion. It does
 not inventory transitive dependencies, bundled tools, base images or packages.
 Git object hashes bind the collected bytes to the selected local objects; they
-do not authenticate repository provenance. Review the
-[release license inventory](release-license-inventory.md) and [support limits](limitations.md) separately, and collect again
-from the exact reviewed release candidate before artifact delivery.
+do not authenticate repository provenance. Collect notices for the exact sources
+and artifacts being distributed. Preserve applicable third-party licenses, notices
+and corresponding source, including linked and modified dependencies. Nmap is not
+packaged; the licensing implications of Runner's opt-in Nmap integration remain
+unresolved. See [support limits](limitations.md) and the
+[historical machine-readable license evidence](release-license-inventory.json);
+the latter is not an inventory of the currently selected component versions.
 
 ## Optional source archives
 

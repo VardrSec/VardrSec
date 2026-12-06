@@ -105,7 +105,7 @@ approval.
 - [Managed setup](docs/local-managed-setup.md)
 - [Recovery](docs/recovery.md), [encrypted backups](docs/encrypted-backups.md) and [updates](docs/updates.md)
 - [Platforms](docs/platforms.md), [networking](docs/networking.md) and [support limits](docs/limitations.md)
-- [Component notices](docs/source-notices.md) and [license inventory](docs/release-license-inventory.md)
+- [Component notices and source delivery](docs/source-notices.md)
 - [Changelog](CHANGELOG.md)
 
 ## Component responsibilities
@@ -123,7 +123,6 @@ approval.
 This repository's original code and documentation use [Apache-2.0](LICENSE);
 see [NOTICE](NOTICE). Each independently licensed component, third-party tool and
 dependency retains its own terms. This license does not relicense VardrMap,
-VardrRunner, VardrGate or bundled software. The [license inventory](docs/release-license-inventory.md)
-and [source-notice guide](docs/source-notices.md) explain the separate delivery
-boundaries. Source-built compatibility is not a claim of completed release or
+VardrRunner, VardrGate or bundled software. The [source-notice guide](docs/source-notices.md)
+explains the separate delivery boundaries. Source-built compatibility is not a claim of completed release or
 license-compliance review.
