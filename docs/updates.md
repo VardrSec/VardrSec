@@ -1,4 +1,4 @@
-# Controlled development updates
+# Controlled updates
 
 Updates are operator-invoked and use a reviewed set of locally loaded image IDs.
 There is no periodic updater, registry discovery, implicit pull or image publication.

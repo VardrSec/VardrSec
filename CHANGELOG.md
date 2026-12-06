@@ -102,8 +102,8 @@
 
 ## [0.1.0-dev.1] — source snapshot prepared
 
-This version identifies the development source snapshot, not a published release.
-The installation manifest remains development-only; no image release is declared.
+This version identifies a source snapshot, not a published release.
+The installation manifest does not declare an image release.
 
 - Clarify the separate Full and Mapless first-assessment paths and distinguish
   manual advisory checks from controlled execution requirements.
@@ -154,7 +154,6 @@ The installation manifest remains development-only; no image release is declared
 - Collect exact-pin component notices and optional source archives with explicit
   licensing and completeness limits.
 - Protect agent-local credentials and retain secret scanning.
-- Separate public user documentation from private planning and validation notes.
 
 This is source-built software, not a published Community release.
 See [support and safety limits](docs/limitations.md) for unresolved boundaries.

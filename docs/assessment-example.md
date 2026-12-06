@@ -1,13 +1,13 @@
 # An ownership defect from reviewed policy to retest
 
-This sanitized example comes from the completed automated Ubuntu 24.04 Full
-installation check against a disposable synthetic target. Map held the reviewed
-case, evidence, finding and report; Runner explicitly executed Gate. It is not an
-unfamiliar-operator trial or an assessment of a production application.
+This example follows a reviewed authorization case from execution to retest
+on a disposable synthetic API. Map holds the case, evidence, finding and report;
+Runner explicitly executes Gate. The example is based on an automated Ubuntu
+24.04 Full installation check, not an independent human or production assessment.
 
 The selected source revisions were distribution `480d4e0`, Map `4a5211c`,
-Runner `6b81301` and Gate `2474296`. This records that check; it does not change
-the development status or establish release clearance.
+Runner `6b81301` and Gate `2474296`. The results apply only to these revisions
+and the synthetic target.
 
 ## Review the rule before executing
 
@@ -52,10 +52,10 @@ independent server attestation.
 
 ## Confirm, fix and preserve the original evidence
 
-The automated fixture exercised the explicit reviewer actions: create a triaged
-finding for unauthorized modification, link the peer's evidence, and record an
-initial retest as `still_open`. It then enabled the disposable target's ownership
-check and ran the same reviewed case as a new job. The fixed retest recorded
+The example creates a triaged finding for unauthorized modification, links the
+peer's evidence, and records an initial retest as `still_open`. It then enables
+the disposable target's ownership check and runs the same reviewed case as a new
+job. The fixed retest recorded
 `verified_fixed` and closed the finding while retaining the original evidence.
 These scripted actions do not establish independent human confirmation.
 
@@ -68,7 +68,7 @@ The original report was retained rather than rewritten as if the defect had
 never existed. This page omits target addresses, account/job identifiers, raw
 response bodies and the private report exports.
 
-An unavailable baseline in the same acceptance check was `inconclusive`, with
+An unavailable baseline in the same fixture was `inconclusive`, with
 zero candidates; that was not a protection pass. This fixture establishes neither
 asynchronous completion nor concurrent or cross-service authorization behavior.
 
@@ -84,7 +84,7 @@ when a managed worker was separately enabled.
 The existing [write case and lifecycle assertions](../tests/write_lifecycle.py),
 [installed acceptance](../tests/gate_acceptance.py) and
 [Compose workflow](../.github/workflows/compose.yml) specify the Full reproduction.
-That acceptance fixture requires a fresh disposable host: it has fixed resource
+The Full integration fixture requires a fresh disposable host: it has fixed resource
 names and must not be run against an installation with retained data.
 
 For a small loopback-only reproduction from a Gate checkout containing the
@@ -97,4 +97,4 @@ go test ./cmd/vardrgate -run '^(TestCompactAuthorizationCases|TestSavedRegressio
 These existing tests exercise paired vulnerable/fixed cases, credential refusal,
 an unsupported write contract, and saved-regression replay through
 vulnerable/fixed/reintroduced modes. They do not launch Map or Runner and are not
-a substitute for the Full installation check or the pending operator trial.
+a substitute for independent Full installation validation.

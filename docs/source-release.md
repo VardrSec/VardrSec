@@ -1,7 +1,7 @@
 # Verified source snapshot artifacts
 
-`source_release.py` creates an **unpublished source snapshot**, not runnable
-images or an approved product release. It reuses the offline notice collector to
+`source_release.py` creates a reproducible, verified **source snapshot**, not
+runnable images or an official product release. It reuses the offline notice collector to
 include the distribution's committed HEAD, each exact component pin from that
 commit's `versions.json`, top-level notices, complete tracked Git-tree archives,
 and a checksum inventory. Modified and untracked working files are excluded.
@@ -50,7 +50,7 @@ inside the inert inner tar files; neither command extracts them.
   establish authenticity.
 - These archives do not include transitive dependencies, base-image sources,
   generated build inputs or all corresponding source. See the
-  [license inventory](release-license-inventory.md#before-release-approval) for the separate release review.
+  [license inventory](release-license-inventory.md#before-release-approval) for applicable licensing and distribution obligations.
 - Versions describe source snapshots. Component source pins may precede later
   component versions; the included `versions.json` and manifest are authoritative.
 - No approval, release-readiness flag or published-image metadata is changed.

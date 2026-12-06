@@ -1,4 +1,4 @@
-# Development backup, restore and upgrade recovery
+# Backup, restore and upgrade recovery
 
 Recovery follows the installation's `.installation-mode.json`. An unmarked
 installation remains Full. Mapless backup carries the complete Runner state,
