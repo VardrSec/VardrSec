@@ -8,6 +8,10 @@
 
 ## Unreleased
 
+- Brand newly generated local HTTPS certificate authorities as VardrSec and
+  explain the Windows trust warning, scope, and matching certificate thumbprint
+  before enrollment. Preserve existing CA state and explicit consent.
+
 - The Windows installer registers a per-user `vardrsec` command for PowerShell.
   Existing installations can enable it with `.\install.ps1 --register-command`.
 
