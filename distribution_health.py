@@ -439,15 +439,22 @@ class Observer:
             # connection never silently falls back to environment or file keys.
             import runner_connection
             try:
-                key = runner_connection.key_for_observer(self)
-                if key is None:
-                    key = configured.get("VARDRMAP_API_KEY") or None
+                record = runner_connection.inspect_connection(self.root)
+                if record and record["schema_version"] == 2:
+                    if record["stage"] != "active":
+                        raise runner_connection.ConnectionError("Contact setup is pending. Resume finish-setup.")
+                    runner_connection.check_contact(self, record)
+                    connection_issue = {"status": "ok"}
+                    self.add("Runner connection", "ok", "Installation contact verified. Execution requires separate authorization.",
+                             category="connection")
+                    network = "none"
+                else:
+                    key = runner_connection.key_for_observer(self) or configured.get("VARDRMAP_API_KEY") or None
             except runner_connection.ConnectionError as error:
                 status = error.status if error.status in ("needs_setup", "fail", "unknown") else "unknown"
                 connection_issue = {"status": status}
                 self.add("Runner connection", status,
-                         "The saved Runner connection could not be used for this installation.",
-                         category="connection", remediation="Run vardrsec connect to verify or replace the saved connection.")
+                         str(error), category="connection", remediation="Review the bound installation in Settings and resume setup explicitly.")
                 network = "none"
             environment["VARDRMAP_URL"] = expected_url
             flags += ["--env", "VARDRMAP_URL", "--mount",

@@ -170,6 +170,22 @@ class SecretServiceStore:
             raise StoreError("The Linux secret store returned an unsupported record.")
         return result.stdout
 
+    def check_default_collection(self):
+        # Ubuntu's systemd client reads the standard Secret Service alias
+        # without creating a collection or prompting to unlock it.
+        try:
+            result = subprocess.run([
+                "/usr/bin/busctl", "--user", "--allow-interactive-authorization=no", "get-property",
+                "org.freedesktop.secrets", "/org/freedesktop/secrets/aliases/default",
+                "org.freedesktop.Secret.Collection", "Locked",
+            ], capture_output=True, timeout=10, cwd="/", check=False,
+                env={name: os.environ[name] for name in ("DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "HOME")
+                     if name in os.environ})
+        except (OSError, subprocess.TimeoutExpired):
+            raise StoreUnavailable("Could not check the desktop keyring. Sign in and unlock the default collection.") from None
+        if result.returncode or result.stdout.strip() != b"b false":
+            raise StoreUnavailable("The default desktop keyring is locked or missing. Unlock it before enrollment.")
+
     def read(self, reference):
         # The lookup subcommand can unlock items. Search explicitly omits
         # SECRET_SEARCH_UNLOCK and loads only currently unlocked secrets.
@@ -202,10 +218,15 @@ class SecretServiceStore:
             raise StoreError("The Linux secret store retained the Runner credential; disconnect is incomplete.")
 
 
-def get_store(provider=None):
+def get_store(provider=None, *, for_enrollment=False):
     """Select only the native provider for this host; never fall back to files."""
     name = ("windows-credential-manager" if sys.platform == "win32"
             else "linux-secret-service" if sys.platform == "linux" else None)
     if name is None or provider not in (None, name):
         raise StoreUnavailable("This host cannot open the connection's native secret store. Connect again on a supported Windows or Linux host.")
-    return WindowsCredentialStore() if name == "windows-credential-manager" else SecretServiceStore()
+    if name == "windows-credential-manager":
+        return WindowsCredentialStore()
+    store = SecretServiceStore()
+    if for_enrollment:
+        store.check_default_collection()
+    return store

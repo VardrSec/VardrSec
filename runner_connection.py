@@ -11,6 +11,8 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
+import ssl
 import stat
 import subprocess
 import sys
@@ -58,8 +60,19 @@ def inspect_connection(root):
         if os.name != "nt" and (info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077):
             raise ValueError
         value = json.loads(_read(path, limit=16384), object_pairs_hook=_object)
-        if (type(value) is not dict or set(value) != {"schema_version", "provider", "reference", "binding"}
-                or type(value["schema_version"]) is not int or value["schema_version"] != 1
+        fields = {"schema_version", "provider", "reference", "binding"}
+        if type(value) is dict and value.get("schema_version") == 2:
+            fields.update({"owner", "key_id", "stage"})
+            if "predecessor" in value:
+                fields.add("predecessor")
+                if str(uuid.UUID(value["predecessor"])) != value["predecessor"]:
+                    raise ValueError
+            if (not re.fullmatch(r"local:[a-zA-Z0-9-]{1,64}", value["owner"])
+                    or str(uuid.UUID(value["key_id"])) != value["key_id"]
+                    or value["stage"] not in {"pending", "active"}):
+                raise ValueError
+        if (type(value) is not dict or set(value) != fields
+                or type(value["schema_version"]) is not int or value["schema_version"] not in (1, 2)
                 or value["provider"] not in PROVIDERS
                 or type(value["reference"]) is not str
                 or re.fullmatch(r"[0-9a-f]{32}", value["reference"]) is None
@@ -69,7 +82,7 @@ def inspect_connection(root):
                 or read_mode(root) != "full"):
             raise ValueError
         return value
-    except (OSError, ValueError, TypeError, KeyError):
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
         raise ConnectionError("The saved Runner connection does not belong to this checkout/project or its metadata is unsafe. Preserve it and reconnect from the original installation.", "fail") from None
 
 
@@ -91,10 +104,12 @@ def _stored_key(record, store):
         if raw is None:
             raise ConnectionError("This user's protected Runner key is missing. Run vardrsec connect --replace.")
         value = json.loads(raw, object_pairs_hook=_object)
-        if (type(value) is not dict or set(value) != {"binding", "key"}
+        contact = record["schema_version"] == 2
+        if (type(value) is not dict or set(value) != ({"binding", "key", "key_id", "owner"} if contact else {"binding", "key"})
                 or value["binding"] != record["binding"]
+                or (contact and (value["key_id"] != record["key_id"] or value["owner"] != record["owner"]))
                 or type(value["key"]) is not str
-                or re.fullmatch(r"vmap_[A-Za-z0-9_-]{20,128}", value["key"]) is None):
+                or re.fullmatch(r"vmct_[A-Za-z0-9_-]{43}" if contact else r"vmap_[A-Za-z0-9_-]{20,128}", value["key"]) is None):
             raise ConnectionError("The protected Runner credential does not match its installation binding.", "fail")
         return value["key"]
     except StoreError as error:
@@ -105,11 +120,19 @@ def _stored_key(record, store):
         raise ConnectionError("The protected Runner credential is invalid; reconnect using the owning host account.", "fail") from None
 
 
+def _save_and_read_back(store, reference, value):
+    store.write(reference, value)
+    if store.read(reference) != value:
+        raise ConnectionError("Protected credential readback failed. The previous connection was kept.")
+
+
 def key_for_observer(observer):
     """Resolve a saved key only after the caller verified current local HTTPS."""
     record = inspect_connection(observer.root)
     if record is None:
         return None
+    if record["schema_version"] == 2:
+        raise ConnectionError("This installation has contact-only access. Execution requires separate owner authorization.")
     if os.path.lexists(Path(observer.root) / ".managed-worker.json"):
         raise ConnectionError("This installation has managed-worker enrollment. Use its existing custody flow; disconnect the ordinary saved connection before configuring a worker.")
     if record["binding"] != binding_for_observer(observer):
@@ -256,10 +279,115 @@ def _publish(root, record, previous):
         temporary.unlink(missing_ok=True)
 
 
+def contact_client(observer):
+    from worker_host import HostClient
+
+    binding = binding_for_observer(observer)
+    path = Path(observer.root) / "trust/root.crt"
+    pem = _read(path, limit=65536)
+    client = HostClient(f"https://localhost:{observer.port}/backend", path)
+    if (client.ca_sha256 != hashlib.sha256(pem).hexdigest()
+            or hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem.decode("ascii"))).hexdigest() != binding["ca_sha256"]):
+        raise ConnectionError("The local certificate changed. Verify the installation before continuing.", "fail")
+    return client
+
+
+def _identity(record):
+    return {"scope": "contact", "owner": record["owner"], "id": record["key_id"],
+            "binding": _binding_digest(record["binding"])}
+
+
+def _binding_digest(binding):
+    return hashlib.sha256(json.dumps(binding, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def check_contact(observer, record, *, report=False):
+    from worker_host import HostRefused
+
+    if binding_for_observer(observer) != record["binding"]:
+        raise ConnectionError("The contact credential belongs to a different installation.", "fail")
+    client = contact_client(observer)
+    try:
+        key = _stored_key(record, get_store(record["provider"]))
+        reply = client.installation_contact(key, report=report)
+    except StoreError as error:
+        raise ConnectionError(str(error)) from None
+    except HostRefused as error:
+        if (error.registration_failure or {}).get("http_status") in (401, 403):
+            raise ConnectionError("Installation contact was rejected or revoked. Owner reconnection is required.") from None
+        raise ConnectionError("Installation contact could not be verified over local HTTPS.", "unknown") from None
+    if reply != _identity(record):
+        raise ConnectionError("Map returned a different installation or owner for this credential.", "fail")
+
+
+def enroll_contact(observer, store, session, *, reconnect=False):
+    from worker_host import HostRefused
+    from uninstall import installed_project
+
+    root, binding = observer.root, binding_for_observer(observer)
+    if installed_project(root) != binding["project"]:
+        raise ConnectionError("The local installation project could not be verified.")
+    owner = session.owner_id()
+    record = inspect_connection(root)
+    if record and (record["schema_version"] != 2 or record["binding"] != binding or record["owner"] != owner):
+        raise ConnectionError("Existing connection belongs to a different owner, binding or enrollment type.")
+    predecessor = None
+    if reconnect and not (record and record["stage"] == "pending" and record.get("predecessor")):
+        digest = _binding_digest(binding)
+        previous = session.owned_contact(digest)
+        if (previous.get("owner") != owner or previous.get("scope") != "contact"
+                or previous.get("binding") != digest or previous.get("revoked") is not True
+                or str(uuid.UUID(previous["id"])) != previous["id"]
+                or (record and record["key_id"] != previous["id"])):
+            raise ConnectionError("Reconnection requires the exact revoked contact key. Review this installation in Settings.")
+        predecessor = previous["id"]
+        if record:
+            disconnect(root, quiet=True)
+            record = None
+    if record is None:
+        record = {"schema_version": 2, "reference": uuid.uuid4().hex, "binding": binding,
+                  "provider": store.name, "owner": owner, "key_id": str(uuid.uuid4()), "stage": "pending"}
+        if predecessor:
+            record["predecessor"] = predecessor
+        if store.read(record["reference"]) is not None:
+            raise ConnectionError("The proposed protected reference is already occupied.")
+        _publish(root, record, None)
+    if record["stage"] == "pending":
+        # Persist the candidate before registering its verifier. A lost response
+        # can replay only this ID and verifier. Map retains revoked bindings.
+        if store.read(record["reference"]) is None:
+            candidate = {"binding": binding, "owner": owner, "key_id": record["key_id"],
+                         "key": "vmct_" + secrets.token_urlsafe(32)}
+            payload = json.dumps(candidate, separators=(",", ":"))
+            _save_and_read_back(store, record["reference"], payload)
+        key = _stored_key(record, store)
+        identity = _identity(record)
+        try:
+            received = session.register_contact(record["key_id"], identity["binding"],
+                                               hashlib.sha256(key.encode("ascii")).hexdigest(), record.get("predecessor"))
+        except HostRefused as error:
+            if (error.registration_failure or {}).get("http_status") == 409:
+                raise ConnectionError("Map has a conflicting or revoked installation binding. Check its key in Settings.") from None
+            raise ConnectionError("Registration is unconfirmed. Resume finish-setup with the same owner.", "unknown") from None
+        if received != identity:
+            raise ConnectionError("Map did not confirm the bound contact credential.", "fail")
+    current = observe(root)
+    if record["stage"] == "pending":
+        check_contact(current, record)
+        _publish(root, {**record, "stage": "active"}, record)
+    check_contact(current, record, report=True)
+
+
 def connect(root, *, replace=False):
     root = Path(root).resolve()
     observer = observe(root)
     old = inspect_connection(root)
+    if old and old["schema_version"] == 2 and not replace:
+        if old["stage"] != "active":
+            raise ConnectionError("Installation contact setup is pending. Resume finish-setup.")
+        check_contact(observer, old)
+        print("Installation contact verified. Execution requires separate authorization.")
+        return
     if old is not None and not replace:
         verify_and_report(observer, key_for_observer(observer))
         print("Runner is already connected. Run vardrsec doctor for current readiness, then continue in VardrMap.")
@@ -299,9 +427,12 @@ def connect(root, *, replace=False):
     value = json.dumps({"binding": binding, "key": key}, separators=(",", ":"), sort_keys=True)
     committed = False
     try:
-        store.write(reference, value)
-        if store.read(reference) != value:
-            raise ConnectionError("The protected key could not be read back; the previous connection was kept.")
+        if store.read(reference) is not None:
+            raise ConnectionError("The proposed protected reference is already occupied. No credentials were changed.")
+    except StoreError as error:
+        raise ConnectionError(str(error)) from None
+    try:
+        _save_and_read_back(store, reference, value)
         _publish(root, record, old)
         committed = True
     except (OSError, StoreError):
@@ -317,9 +448,10 @@ def connect(root, *, replace=False):
                 unchanged = False
             if unchanged:
                 try:
-                    store.delete(reference)
+                    if store.read(reference) == value:
+                        store.delete(reference)
                 except StoreError:
-                    pass  # An unreferenced protected record cannot be used by Runner.
+                    print("Could not confirm cleanup of the unpublished protected record.", file=sys.stderr)
     if old:
         try:
             store.delete(old["reference"])

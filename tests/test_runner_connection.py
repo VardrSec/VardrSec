@@ -90,7 +90,8 @@ class ConnectionTests(unittest.TestCase):
         self.assertEqual(json.loads(self.store.values[record["reference"]])["key"], KEY)
         prompt.assert_called_once_with("Runner API key: ")
         verify.assert_called_once_with(self.observer, KEY)
-        self.assertEqual((self.root / connection.CONNECTION_FILE).stat().st_mode & 0o777, 0o600)
+        if os.name != "nt":
+            self.assertEqual((self.root / connection.CONNECTION_FILE).stat().st_mode & 0o777, 0o600)
 
     def test_repeated_connect_verifies_saved_key_without_prompt_or_replacement(self):
         before = self.saved()
@@ -133,6 +134,63 @@ class ConnectionTests(unittest.TestCase):
         self.assertEqual(old, connection.inspect_connection(self.root))
         self.assertEqual(self.store.values, before)
         self.assertFalse(list(self.root.glob("*.tmp")))
+
+    def test_reference_collision_leaves_published_credential_intact(self):
+        old = self.saved()
+        before = dict(self.store.values)
+        with self.session(NEW_KEY), patch.object(connection.uuid, "uuid4",
+                return_value=SimpleNamespace(hex=old["reference"])):
+            with self.assertRaisesRegex(connection.ConnectionError, "already occupied"):
+                connection.connect(self.root, replace=True)
+        self.assertEqual(self.store.values, before)
+        self.assertEqual(connection.inspect_connection(self.root), old)
+
+    def test_contact_resume_reuses_protected_candidate_and_checks_owner_before_issuance(self):
+        from worker_host import HostRefused
+
+        owner = Mock()
+        owner.owner_id.return_value = "local:fixture"
+        client = Mock()
+        with self.session(), patch.object(connection, "contact_client", return_value=client):
+            owner.register_contact.side_effect = HostRefused()
+            with self.assertRaisesRegex(connection.ConnectionError, "unconfirmed"):
+                connection.enroll_contact(self.observer, self.store, owner)
+            pending = connection.inspect_connection(self.root)
+            self.assertEqual(pending["stage"], "pending")
+            request = owner.register_contact.call_args
+            stored = dict(self.store.values)
+            secret = json.loads(stored[pending["reference"]])["key"]
+            self.assertNotIn(secret, repr(request))
+            self.assertNotIn(secret, (self.root / connection.CONNECTION_FILE).read_text())
+            owner.owner_id.return_value = "local:other"
+            with self.assertRaisesRegex(connection.ConnectionError, "owner"):
+                connection.enroll_contact(self.observer, self.store, owner)
+            self.assertEqual(owner.register_contact.call_count, 1)
+            owner.owner_id.return_value = pending["owner"]
+            owner.register_contact.side_effect = None
+            identity = connection._identity(pending)
+            owner.register_contact.return_value = identity
+            client.installation_contact.return_value = identity
+            connection.enroll_contact(self.observer, self.store, owner)
+            self.assertEqual(owner.register_contact.call_args, request)
+            self.assertEqual(self.store.values, stored)
+            self.assertEqual(connection.inspect_connection(self.root)["stage"], "active")
+            with self.assertRaisesRegex(connection.ConnectionError, "separate owner authorization"):
+                connection.key_for_observer(self.observer)
+            connection.disconnect(self.root, quiet=True)
+            self.assertEqual(self.store.values, {})
+
+    def test_uncertain_save_never_deletes_a_different_protected_value(self):
+        old = self.saved()
+        def conflict(reference, value):
+            self.store.values[reference] = "different protected record"
+            raise credential_store.StoreError("reference occupied")
+
+        with self.session(NEW_KEY), patch.object(self.store, "write", side_effect=conflict):
+            with self.assertRaises(connection.ConnectionError):
+                connection.connect(self.root, replace=True)
+        self.assertIn("different protected record", self.store.values.values())
+        self.assertEqual(connection.inspect_connection(self.root), old)
 
     def test_key_scope_or_installation_verification_finishes_before_provider_write(self):
         with self.session(side_effect=connection.ConnectionError("Wrong scope")), \
@@ -217,16 +275,22 @@ class ConnectionTests(unittest.TestCase):
         self.saved()
         path = self.root / connection.CONNECTION_FILE
         original = path.read_bytes()
-        path.chmod(0o644)
-        with self.assertRaises(connection.ConnectionError):
-            connection.inspect_connection(self.root)
-        path.chmod(0o600)
+        if os.name != "nt":
+            path.chmod(0o644)
+            with self.assertRaises(connection.ConnectionError):
+                connection.inspect_connection(self.root)
+            path.chmod(0o600)
         copy = self.root / "copied-reference"
         os.link(path, copy)
         with self.assertRaises(connection.ConnectionError):
             connection.inspect_connection(self.root)
         path.unlink()
-        path.symlink_to(copy)
+        try:
+            path.symlink_to(copy)
+        except OSError as error:
+            if getattr(error, "winerror", None) == 1314:
+                self.skipTest("Windows symlink privilege unavailable")
+            raise
         with self.assertRaises(connection.ConnectionError):
             connection.inspect_connection(self.root)
         self.assertEqual(copy.read_bytes(), original)

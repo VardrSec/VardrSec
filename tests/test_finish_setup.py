@@ -70,20 +70,29 @@ class FinishSetupTests(unittest.TestCase):
 
     def test_existing_account_goes_to_browser_and_new_account_bootstraps_first(self):
         address = "https://localhost:9443"
+        observer = Mock(port=9443, ca=b"cert", model={"services": {"runner": {}}})
         with patch.object(vardrsec, "verify_browser_ca", return_value=b"cert"), \
-                patch.object(vardrsec.sys, "platform", "win32"), \
-                patch("builtins.input", side_effect=["n", "yes", "y"]), \
-                patch.object(vardrsec, "bootstrap_account") as bootstrap, patch("webbrowser.open") as browser:
+                patch("runner_connection.observe", return_value=observer), \
+                patch("runner_connection.inspect_connection", return_value=None), \
+                patch("runner_connection.contact_client", return_value=MagicMock()) as client, \
+                patch("credential_store.get_store"), patch("runner_connection.enroll_contact") as enroll, \
+                patch.object(vardrsec.sys, "platform", "win32"), patch("getpass.getpass", return_value="private fixture passphrase") as prompt, \
+                patch("builtins.input", side_effect=["n", "yes", "y", "y"]), \
+                patch.object(vardrsec, "compose", return_value=Mock(returncode=0)) as bootstrap, patch("webbrowser.open") as browser:
             vardrsec.finish_full_setup(Mock(return_value=True), address, "operator")
             bootstrap.assert_not_called()
             browser.assert_called_once_with(address)
             browser.reset_mock()
             actions = MagicMock()
             actions.attach_mock(bootstrap, "bootstrap")
+            actions.attach_mock(enroll, "enroll")
             actions.attach_mock(browser, "browser")
             vardrsec.finish_full_setup(Mock(return_value=True), address, "alice")
-            self.assertEqual([c[0] for c in actions.mock_calls], ["bootstrap", "browser"])
-            bootstrap.assert_called_once_with("alice")
+            self.assertEqual([c[0] for c in actions.mock_calls], ["bootstrap", "enroll", "browser"])
+            self.assertNotIn("private fixture passphrase", repr(bootstrap.call_args.args))
+            self.assertEqual(bootstrap.call_args.kwargs["input"], b'"private fixture passphrase"')
+            client.return_value.owner_session.assert_called_with("alice", "private fixture passphrase")
+            self.assertEqual(prompt.call_count, 3)
             browser.reset_mock()
             bootstrap.side_effect = subprocess.CalledProcessError(1, "bootstrap")
             with self.assertRaises(subprocess.CalledProcessError):

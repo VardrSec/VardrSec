@@ -518,6 +518,8 @@ def add_cli_options(parser, command=None):
     option("--details", ("status",), action="store_true", help="Include every check and its observed detail")
     option("--replace", ("connect",), action="store_true",
            help="Verify a replacement key before replacing the saved connection")
+    option("--reconnect", ("finish-setup",), action="store_true",
+           help="Authenticate the owner and replace the exact revoked contact credential")
     option("--username", ("install", "finish-setup", "bootstrap"), default="operator",
            help="Local account name (default: operator); Full only")
     option("--generate-password", ("bootstrap",), action="store_true",
@@ -1444,6 +1446,14 @@ def invoke_runner(args):
             raise ValueError("A saved Runner connection cannot be combined with endpoint, credential or Python environment overrides")
         import runner_connection
 
+        if command == ["heartbeat"] and not flags and inputs is None and output is None and not grant:
+            record = runner_connection.inspect_connection(ROOT)
+            if record and record["schema_version"] == 2:
+                if record["stage"] != "active":
+                    raise ValueError("Contact enrollment is pending. Resume finish-setup.")
+                runner_connection.check_contact(runner_connection.observe(ROOT), record, report=True)
+                print("Map acknowledged this installation's contact.")
+                return subprocess.CompletedProcess(command, 0)
         connection = runner_connection.for_runner(ROOT)
     with tempfile.TemporaryDirectory(prefix="vardrsec-input-") as private:
         if grant:
@@ -1628,7 +1638,7 @@ Installed. Remaining manual steps (they change your machine, so they are never a
      Firefox keeps its own store; see docs/installation.md. Restart the browser.
   2. Create the first account:  python3 vardrsec.py bootstrap --username operator
   3. Open {browser_address} and sign in. See "Organize your first engagement" in docs/installation.md.
-  4. Settings > Connect Runner > Generate Runner Key, then run vardrsec connect.
+  4. From a desktop terminal, run vardrsec finish-setup to connect as the account owner.
   5. Run vardrsec doctor and resolve any remaining setup before assessments.
 No scans were started."""
 
@@ -1643,7 +1653,7 @@ Installed. Remaining manual steps in PowerShell:
      Record the thumbprint for removal. Firefox keeps its own store; see docs/installation.md.
   2. Create the first account:  python vardrsec.py bootstrap --username operator
   3. Open {browser_address} and sign in. See "Organize your first engagement" in docs/installation.md.
-  4. Settings > Connect Runner > Generate Runner Key, then run vardrsec connect.
+  4. From a desktop terminal, run vardrsec finish-setup to connect as the account owner.
   5. Run vardrsec doctor and resolve any remaining setup before assessments.
 No scans were started."""
     if sys.platform == "darwin":
@@ -1695,25 +1705,68 @@ def bootstrap_account(username, *, generated=False):
             "init", "--username", username, *(["--generate-password"] if generated else []))
 
 
-def finish_full_setup(offer_trust, browser_address, username):
+def finish_full_setup(offer_trust, browser_address, username, *, reconnect=False):
     import webbrowser
+    import getpass
+    import warnings
+    import runner_connection as connection
+    from credential_store import get_store
 
-    if not offer_trust(verify_browser_ca(browser_address)):
+    consented_ca = verify_browser_ca(browser_address)
+    if not offer_trust(consented_ca):
         print("Certificate trust skipped. You can run finish-setup later.")
         return
-    while True:
-        answer = input(f"Create the first account ({username})? Enter n if you already have one [Y/n]: ").strip().lower()
-        if answer in ("", "y", "yes"):
-            bootstrap_account(username)
-            break
-        if answer in ("n", "no"):
-            break
+    observer = connection.observe(ROOT)
+    if observer.ca != consented_ca or browser_address != f"https://localhost:{observer.port}":
+        raise ValueError("The installation identity changed after certificate consent.")
+    record = connection.inspect_connection(ROOT)
+    if record and record["schema_version"] == 1:
+        connection.verify_and_report(observer, connection.key_for_observer(observer))
+    elif record and record["stage"] == "active" and not reconnect:
+        connection.check_contact(observer, record, report=True)
+    else:
+        if observer.model["services"]["runner"].get("environment", {}).get("VARDRMAP_API_KEY"):
+            raise ValueError("Clear the existing Runner environment credential before installation contact enrollment.")
+        store = get_store(record["provider"] if record else None, for_enrollment=True)
+        client = connection.contact_client(observer)
+        create = False
+        if record is None and not reconnect:
+            answer = input(f"Create the first account ({username}) and connect this installation? [Y/n]: ").strip().lower()
+            create = answer in ("", "y", "yes")
+            if not create and input(f"Sign in as {username} to enroll this installation? [y/N]: ").strip().lower() not in ("y", "yes"):
+                print("Connection setup deferred.")
+                return
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            try:
+                while True:
+                    password = getpass.getpass(f"Password for {username}: ")
+                    if not create:
+                        break
+                    if not (15 <= len(password) <= 128 and password.strip()):
+                        print("Choose a passphrase of 15–128 characters.")
+                    elif password == getpass.getpass("Confirm password: "):
+                        break
+                    else:
+                        print("Passwords do not match. Try again.")
+            except getpass.GetPassWarning:
+                raise ValueError("A private terminal is required for account setup.") from None
+        try:
+            if create:
+                result = compose("exec", "-T", "api", "python", "-m", "local_accounts", "init",
+                                 "--username", username, "--password-stdin", input=json.dumps(password).encode(),
+                                 capture_output=True, check=False, timeout=60)
+                if result.returncode:
+                    raise ValueError("Account creation was not confirmed. Use a valid 15–128 character password or sign in as the existing owner.")
+            with client.owner_session(username, password) as session:
+                connection.enroll_contact(observer, store, session, reconnect=reconnect)
+        finally:
+            password = None
+    print("Installation contact verified. Execution requires separate authorization.")
     print(f"Sign in at {browser_address}", flush=True)
     if sys.platform == "win32" or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
         webbrowser.open(browser_address)
-    print("In Map Settings > Connect Runner, generate a Runner key, then run vardrsec connect.")
-    print("The connection prompt discovers this installation and saves the key in your host credential store.")
-    print("You can close this terminal and resume with vardrsec connect. Then run vardrsec doctor.")
+    print("Map Settings shows the last installation contact. Run vardrsec doctor for local diagnostics.")
 
 
 def dispatch(args, parser):
@@ -1813,7 +1866,7 @@ def dispatch(args, parser):
         if offer_trust is None:
             raise ValueError("Finish setup needs an interactive terminal on a supported host. See docs/installation.md.")
         model = json.loads(compose("config", "--format", "json", capture_output=True, text=True).stdout)
-        finish_full_setup(offer_trust, full_browser_address(model), args.username)
+        finish_full_setup(offer_trust, full_browser_address(model), args.username, reconnect=getattr(args, "reconnect", False))
     elif args.action == "configure":
         configure(getattr(args, "prepared_configuration", None))
     elif args.action == "sources":
