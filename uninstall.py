@@ -254,7 +254,17 @@ def uninstall(root, args):
 
 
 def main(root, argv):
-    parser = argparse.ArgumentParser(prog="vardrsec.py uninstall", description=__doc__)
+    parser = argparse.ArgumentParser(
+        prog="vardrsec uninstall",
+        description="Remove the selected installation and its stored data.\n"
+                    "Run outside the installation folder. Independent native tools and sibling\n"
+                    "component checkouts are preserved unless explicitly selected.",
+        epilog="Examples:\n"
+               "  vardrsec uninstall --dry-run\n"
+               "  vardrsec uninstall\n"
+               "  vardrsec uninstall --include-native --include-component-checkouts --dry-run",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     parser.add_argument("--installation", type=Path, metavar="FOLDER",
                         help="Uninstall an older distribution from its installation folder")
     parser.add_argument("--dry-run", action="store_true", help="Preview the installation and resources to remove")
