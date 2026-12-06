@@ -143,6 +143,8 @@ class DistributionHealthTests(unittest.TestCase):
                 self.status = status
                 super().__init__(SECRET)
         self.connection_module.ConnectionError = ConnectionError
+        self.connection_module.inspect_connection = Mock(return_value=None)
+        self.connection_module.check_contact = Mock()
         self.connection_module.key_for_observer = Mock(return_value=None)
 
     def fixture(self, mode="full"):
@@ -182,6 +184,18 @@ class DistributionHealthTests(unittest.TestCase):
         self.assertEqual(report["summary"]["fail"], 0)
         self.assertEqual([item["name"] for item in report["checks"] if item["status"] == "needs_setup"], ["Runner connection"])
         self.assertNotIn(SECRET, json.dumps(report))
+
+    def test_contact_only_doctor_observes_without_injecting_a_job_key(self):
+        docker = self.fixture()
+        self.connection_module.inspect_connection.return_value = {"schema_version": 2, "stage": "active"}
+        report = self.collect(diagnostic=True)
+        checks = {item["name"]: item["status"] for item in report["checks"]}
+        self.assertEqual(checks["Runner connection"], "ok")
+        self.assertEqual(checks["Execution authorization"], "needs_setup")
+        self.connection_module.check_contact.assert_called_once()
+        self.connection_module.key_for_observer.assert_not_called()
+        _, options = next((args, options) for args, options in docker.calls if "run" in args)
+        self.assertIsNone(options["input"])
 
     def test_connected_full_and_idle_mapless_can_be_ready(self):
         for mode in ("full", "mapless"):

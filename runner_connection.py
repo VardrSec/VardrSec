@@ -30,9 +30,10 @@ BINDING_FIELDS = {"root", "project", "backend", "ca_sha256"}
 
 
 class ConnectionError(ValueError):
-    def __init__(self, message, status="needs_setup"):
+    def __init__(self, message, status="needs_setup", *, reason=None):
         super().__init__(message)
         self.status = status
+        self.reason = reason
 
 
 def _binding_valid(value):
@@ -102,7 +103,7 @@ def _stored_key(record, store):
     try:
         raw = store.read(record["reference"])
         if raw is None:
-            raise ConnectionError("This user's protected Runner key is missing. Run vardrsec connect --replace.")
+            raise ConnectionError("This user's protected Runner key is missing. Review the connection in Settings.", reason="storage")
         value = json.loads(raw, object_pairs_hook=_object)
         contact = record["schema_version"] == 2
         if (type(value) is not dict or set(value) != ({"binding", "key", "key_id", "owner"} if contact else {"binding", "key"})
@@ -113,7 +114,7 @@ def _stored_key(record, store):
             raise ConnectionError("The protected Runner credential does not match its installation binding.", "fail")
         return value["key"]
     except StoreError as error:
-        raise ConnectionError(str(error), "needs_setup") from None
+        raise ConnectionError(str(error), "needs_setup", reason="storage") from None
     except (TypeError, ValueError) as error:
         if isinstance(error, ConnectionError):
             raise
@@ -311,10 +312,10 @@ def check_contact(observer, record, *, report=False):
         key = _stored_key(record, get_store(record["provider"]))
         reply = client.installation_contact(key, report=report)
     except StoreError as error:
-        raise ConnectionError(str(error)) from None
+        raise ConnectionError(str(error), reason="storage") from None
     except HostRefused as error:
         if (error.registration_failure or {}).get("http_status") in (401, 403):
-            raise ConnectionError("Installation contact was rejected or revoked. Owner reconnection is required.") from None
+            raise ConnectionError("Installation contact was rejected or revoked. Owner reconnection is required.", reason="rejected") from None
         raise ConnectionError("Installation contact could not be verified over local HTTPS.", "unknown") from None
     if reply != _identity(record):
         raise ConnectionError("Map returned a different installation or owner for this credential.", "fail")

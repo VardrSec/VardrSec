@@ -442,19 +442,25 @@ class Observer:
                 record = runner_connection.inspect_connection(self.root)
                 if record and record["schema_version"] == 2:
                     if record["stage"] != "active":
-                        raise runner_connection.ConnectionError("Contact setup is pending. Resume finish-setup.")
+                        raise runner_connection.ConnectionError("Contact setup is pending. Resume finish-setup.", reason="pending")
                     runner_connection.check_contact(self, record)
                     connection_issue = {"status": "ok"}
                     self.add("Runner connection", "ok", "Installation contact verified. Execution requires separate authorization.",
                              category="connection")
+                    self.add("Execution authorization", "needs_setup", "The contact credential has no job permissions.",
+                             category="execution", required=False)
                     network = "none"
                 else:
                     key = runner_connection.key_for_observer(self) or configured.get("VARDRMAP_API_KEY") or None
             except runner_connection.ConnectionError as error:
                 status = error.status if error.status in ("needs_setup", "fail", "unknown") else "unknown"
                 connection_issue = {"status": status}
+                detail = {"pending": "Installation contact setup is pending.",
+                          "storage": "The protected credential is missing, locked or unavailable.",
+                          "rejected": "Map rejected this installation credential. Check for revocation in Settings."}
                 self.add("Runner connection", status,
-                         str(error), category="connection", remediation="Review the bound installation in Settings and resume setup explicitly.")
+                         detail.get(getattr(error, "reason", None), "The saved connection could not be verified."),
+                         category="connection", remediation="Review the bound installation in Settings and resume setup explicitly.")
                 network = "none"
             environment["VARDRMAP_URL"] = expected_url
             flags += ["--env", "VARDRMAP_URL", "--mount",
@@ -588,7 +594,8 @@ class Observer:
             else:
                 configured_key = (self.model["services"]["runner"].get("environment") or {}).get("VARDRMAP_API_KEY")
                 status = ("not_applicable" if self.mode == "mapless" else
-                          "needs_setup" if not configured_key and not self.state_volume else "unknown")
+                          "needs_setup" if not configured_key and not self.state_volume
+                          and not os.path.lexists(self.root / ".runner-connection.json") else "unknown")
                 self.add("Runner connection", status,
                          "Map authentication is not required." if self.mode == "mapless" else
                          "Runner authentication has not been verified by this status observation.", category="connection",
