@@ -89,7 +89,10 @@ Build and review the candidate separately. Use new backup/rehearsal paths and a
 new `vardrsec-restore-NAME` project as above. No Map API key or issuer mount is
 needed. Runner's `doctor --standalone --offline --json` checks local state and
 tools without Map authentication or release discovery. Before maintenance,
-initialize a new installation's local diagnostic state with `vardrsec.py doctor`.
+initialize a new installation's local diagnostic state with
+`vardrrunner doctor --standalone --offline --json` (or
+`python3 vardrsec.py runner -- doctor --standalone --offline --json` from the checkout).
+The distribution's `vardrsec doctor` observes retained state without creating it.
 
 This route requires exact Runner-state fingerprints before and after candidate
 diagnostics. SQLite inspection can change WAL/SHM housekeeping, so diagnostics

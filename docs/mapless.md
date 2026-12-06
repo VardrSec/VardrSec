@@ -83,6 +83,35 @@ checked for overlap with existing Docker networks and retained with the installe
 project/image selection. Existing networks, including retained fixture networks,
 are left untouched; this option does not add a service or change Runner privileges.
 
+### Check Mapless readiness
+
+Use `vardrsec status` for current installation observations, `--details` to show
+all checks, or `--json` for the structured report. A stopped idle Runner is
+expected. Map authentication, accounts, PostgreSQL, the HTTPS proxy and CA
+enrollment are not applicable in Mapless. The report separates installation
+`healthy` from overall `ready`.
+
+`vardrsec doctor` returns distribution JSON and checks toolkit prerequisites in
+a temporary diagnostic container using the frozen image, with image pulling
+disabled and existing Runner state mounted read-only. It starts no assessment,
+creates no workspace or journal, and performs no repair or migration. Missing
+workspace/journal metadata is normal before the first explicit Runner workflow;
+existing metadata must still be readable and compatible. Required tools and
+state that cannot be verified remain unknown or failed.
+
+`status` does not launch that diagnostic container, so its unperformed toolkit
+checks remain **UNKNOWN**, including after an earlier successful `doctor`.
+Use `doctor` for a fresh prerequisite result, then continue through `vardrrunner`.
+For tool troubleshooting or the original component JSON contract, use
+`vardrrunner doctor --standalone --offline --json`; that component command may
+initialize its normal local diagnostic state.
+
+`vardrsec version` separates required source pins from selected and observed
+image identities; `--json` exposes the version metadata. Installed source
+attestation and compatible update availability remain **UNKNOWN** when they
+have not been established. See the shared [health states and JSON/exit-code contract](installation.md#installation-health-and-readiness)
+and the [controlled Mapless update procedure](updates.md#mapless-updates).
+
 ## 2. Authorize one Gate assessment
 
 Use an operator-chosen private Docker volume for the signing key. It is separate

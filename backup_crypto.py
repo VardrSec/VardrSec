@@ -13,7 +13,7 @@ import recovery
 ALLOWED = (
     set(recovery.FULL_FILES) | set(recovery.MAPLESS_FILES) | set(recovery.LAUNCHER_FILES)
     | set(recovery.ONBOARDING_FILES) | set(recovery.TRUST_HELPERS)
-    | set(recovery.COMMAND_HELPERS) | set(recovery.UNINSTALL_FILES)
+    | set(recovery.COMMAND_HELPERS) | set(recovery.UNINSTALL_FILES) | set(recovery.REPORTING_FILES)
     | {"snapshot.json", "database.dump", "images.tar.gz"}
     | {f"{v}.tar.gz" for v in recovery.VOLUMES}
 )

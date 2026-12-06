@@ -1,4 +1,4 @@
-"""Development distribution lifecycle. Diagnostics remain in VardrRunner."""
+"""Distribution lifecycle and installation readiness; component diagnostics remain in Runner."""
 
 import argparse
 from contextlib import contextmanager
@@ -19,7 +19,7 @@ import sys
 import tempfile
 import uuid
 
-if __name__ == "__main__" and sys.argv[1:2] == ["uninstall"]:
+if __name__ == "__main__" and sys.argv[1:2] in (["uninstall"], ["status"], ["version"], ["doctor"]):
     sys.dont_write_bytecode = True
 
 from installation_mode import MARKER, compose_files, read_mode, read_project, validate_runner_subnet, write_mode
@@ -390,7 +390,9 @@ CLI_PRIMARY_GROUPS = (
         "finish-setup": "Finish certificate trust and sign-in setup (Full only).",
     }),
     ("Management", {
-        "doctor": "Run bundled Runner diagnostics (JSON).",
+        "status": "Show observed installation health and remaining setup.",
+        "doctor": "Check distribution and toolkit prerequisites (JSON).",
+        "version": "Show installed image identities and required source versions.",
         "start": "Start Full services or prepare the Mapless Runner.",
         "stop": "Stop services and keep their data.",
     }),
@@ -441,9 +443,18 @@ CLI_EXAMPLES = {
     ),
     "start": ("Retains existing data. Does not start scans or a managed worker.", "vardrsec start"),
     "stop": ("Retains volumes. Stop and reconcile a separately enabled worker first.", "vardrsec stop"),
-    "doctor": ("Runs Runner diagnostics without starting an assessment.\n"
-               "Full requires Runner credentials for connection checks; Mapless does not.\n"
-               "JSON is written to stdout. See the installation guide for setup.", "vardrsec doctor"),
+    "status": ("Inspect existing installation resources without starting containers.\n"
+               "Unobserved toolkit or authentication checks remain unknown.\n"
+               "No repairs, certificate enrollment or update discovery is performed.",
+               "vardrsec status\nvardrsec status --details\nvardrsec status --json"),
+    "doctor": ("Check installation health and run a fixed toolkit diagnostic.\n"
+               "The selected image and existing state are inspected read-only; no assessment runs.\n"
+               "Full verifies Runner-only authentication; Map records normal key-use time.\n"
+               "Distribution JSON schema 1 is written to stdout; see docs/installation.md.\n"
+               "Use vardrrunner doctor for the original component diagnostic contract.", "vardrsec doctor"),
+    "version": ("Report source requirements separately from observed frozen image identities.\n"
+                "Missing provenance and compatible update availability remain unknown offline.",
+                "vardrsec version\nvardrsec version --json"),
     "configure": ("Full only. Creates local secrets and refuses to replace an existing .env.", "vardrsec configure"),
     "sources": ("Fetches the pinned sources without resetting local changes.", "vardrsec sources\nvardrsec sources --mapless"),
     "build": ("Build in a separate workspace if the installed images are frozen.", "vardrsec build"),
@@ -491,6 +502,9 @@ def add_cli_options(parser, command=None):
             kwargs["required"] = True
         (parser if group is None else group).add_argument(flag, **kwargs)
 
+    option("--json", ("status", "doctor", "version"), action="store_true",
+           help="Write the versioned distribution JSON report (doctor always uses JSON)")
+    option("--details", ("status",), action="store_true", help="Include every check and its observed detail")
     option("--username", ("install", "finish-setup", "bootstrap"), default="operator",
            help="Local account name (default: operator); Full only")
     option("--generate-password", ("bootstrap",), action="store_true",
@@ -824,6 +838,19 @@ def main():
         if "-h" in options or "--help" in options:
             show_command_help(command)
             raise SystemExit(0)
+    if command in ("status", "doctor", "version"):
+        # Read-only reports do not create the updater's lock file. Doctor owns
+        # only its fixed temporary observer, never a service or assessment job.
+        parser = CLIHelpParser(prog="vardrsec " + command, allow_abbrev=False)
+        add_cli_options(parser, command)
+        report_args = parser.parse_args(argv[1:])
+        import distribution_health
+
+        result = distribution_health.main(ROOT, command, json_output=report_args.json,
+                                          details=getattr(report_args, "details", False))
+        if result:
+            raise SystemExit(result)
+        return
     parser = CLIHelpParser(
         prog="vardrsec",
         usage="%(prog)s <command> [options]",
@@ -846,6 +873,8 @@ def main():
         args.runner_args = extra
     elif extra:
         parser.error("unrecognized arguments: " + " ".join(extra))
+    if args.json or args.details:
+        parser.error("Reporting options require status, doctor or version; put Runner options after --")
     if args.generate_password and args.action != "bootstrap":
         parser.error("--generate-password is only valid with bootstrap")
     if args.recipient is not None and args.action not in ("backup", "seal-backup"):
@@ -1770,24 +1799,6 @@ def dispatch(args, parser):
         # The installed image set (.active-images.json after an update or restore)
         # is selected by compose(), unlike a plain `docker compose run`.
         invoke_runner(args)
-    elif args.action == "doctor":
-        compose(
-            "run",
-            "--rm",
-            "--no-deps",
-            "runner",
-            "doctor",
-            *(["--standalone"] if mapless else ["--platform"]),
-            "--offline",
-            "--json",
-        )
-        print(
-            "Runner diagnostics completed successfully. " + (
-                "Use the standalone workspace workflow in docs/mapless.md." if mapless else
-                "Sign in at the installation URL shown in docs/installation.md."
-            ),
-            file=sys.stderr,
-        )
     elif args.action in ("backup", "restore"):
         import recovery
 

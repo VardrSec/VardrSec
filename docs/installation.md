@@ -410,8 +410,8 @@ In Windows PowerShell, read the Runner key privately and send a one-shot report:
 ```powershell
 $key = Read-Host 'Runner API key' -AsSecureString
 $env:VARDRMAP_API_KEY = [System.Net.NetworkCredential]::new('', $key).Password
-vardrsec doctor
 .\runner.ps1 heartbeat
+vardrsec doctor
 ```
 
 This keeps the key out of command history, but it is still present in the process
@@ -426,16 +426,21 @@ command arguments, then invoke the existing diagnostics and one-shot report:
 read -rsp 'Runner API key: ' VARDRMAP_API_KEY
 export VARDRMAP_API_KEY
 echo
-python3 vardrsec.py doctor
 python3 vardrsec.py runner -- heartbeat
+python3 vardrsec.py doctor
 ```
 
-The doctor command delegates to Runner, retains JSON on stdout and confirms
-success on stderr. A failing check remains nonzero; follow its remediation before
-testing. Sign in at the installer's HTTPS address and confirm Settings shows API/database
-readiness and recent Runner contact. Neither command claims image-security
-clearance or starts scans. `unset VARDRMAP_API_KEY` when the shell no longer needs
-the key.
+The distribution doctor writes the [distribution health report](#installation-health-and-readiness)
+as JSON. It verifies the installed prerequisites and Runner-only authentication;
+the explicit heartbeat prepares first-use Runner state and sends the normal
+Runner contact report to Map. A fresh Full installation without retained Runner
+state remains setup incomplete until that explicit component setup has occurred.
+The distribution diagnostic does not create a state volume to hide that prerequisite. Follow any
+reported remediation before testing. Sign in at the installer's HTTPS address
+and confirm Settings shows API/database readiness and recent Runner contact.
+Neither command claims image-security clearance or starts scans.
+`unset VARDRMAP_API_KEY` when the shell no longer needs the key. This environment
+setup applies to the current shell; it does not enroll a persistent connection.
 
 Settings displays API/database readiness and Runner reports with observation times.
 Use an explicit Runner heartbeat to report contact/tool versions; the status view
@@ -460,6 +465,137 @@ See [networking and VPN guidance](networking.md) for choosing native or containe
 
 `python3 vardrsec.py stop` stops services and retains all volumes. `start` reuses
 them. Never use `down --volumes` on a retained installation. Core start/stop commands do not start scans; explicit execution commands do.
+
+## Installation health and readiness
+
+Use the distribution commands to distinguish an installation problem from
+unfinished setup or an observation that has not been made:
+
+```sh
+vardrsec status
+vardrsec status --details
+vardrsec doctor
+vardrsec version
+```
+
+`status` shows a concise human-readable result. `--details` includes every check
+and its explanation; `--json` returns the distribution report. It inspects the
+recorded mode and project, frozen local images, canonical service containers,
+retained Runner state and current configuration. For Full, it verifies local
+HTTPS and public API/database/migration readiness, checks host CA enrollment,
+and queries whether the first account exists using a read-only transaction.
+It does not start containers, run a worker, repair files, create accounts,
+enroll certificates or check external release services.
+
+`doctor` keeps JSON as its default output; `--json` is also accepted. In addition
+to the installation observations, it runs a fixed, temporary diagnostic in the
+already selected Runner image with image pulling disabled. That process uses UID
+10001, a read-only root filesystem and read-only access to existing Runner state,
+with all capabilities dropped and no new privileges. It checks bundled tool
+files and their receipts, state access and the diagnostic process's containment
+prerequisites. It creates no workspace or journal, invokes no assessment tool,
+and does not repair or migrate retained state. Full also verifies the configured
+Runner-only key against the selected local API; that authenticated request updates
+the key's normal last-used timestamp in Map. Key values are never included in the
+report.
+
+Each invocation collects its own observations. `status` deliberately leaves
+unperformed toolkit and authentication checks **UNKNOWN**, even after an earlier
+successful `doctor`. Use `doctor` when you need a current result for those
+prerequisites. A green prerequisite check does not establish target connectivity,
+successful tool execution or permission to run a particular assessment; those
+remain part of the reviewed execution workflow.
+
+### Interpreting the result
+
+The report's `healthy` field covers required **installation** checks. Its `ready`
+field covers **all required prerequisites**, including configuration, connection
+and toolkit observations. Thus a freshly installed Full system can report
+`healthy: true`, `ready: false` and `status: "setup_incomplete"` because the Runner
+key has not been supplied. The missing key is one Runner-connection prerequisite;
+it is not three separate installation faults.
+
+| Check state | Meaning |
+|---|---|
+| `ok` | This check has a current successful observation. |
+| `warn` | A condition needs attention but does not by itself block readiness. |
+| `fail` | An observed requirement failed, such as a missing frozen image or stopped Full service. |
+| `needs_setup` | An applicable setup prerequisite is incomplete, such as first account, host CA enrollment or Runner connection. |
+| `unknown` | Required evidence is missing, unavailable, stale or unsupported; it is not treated as success. |
+| `not_applicable` | The check is not required for this mode or current state. |
+
+Local HTTPS validation and host trust enrollment are separate checks. A valid
+certificate issued by the installation's matching CA does not prove that the
+host trusts it. The observer checks the supported Windows or Linux root store;
+an unavailable or unsupported store remains unknown. Browser-specific stores,
+including a separate Firefox store, are not inspected. Use `vardrsec finish-setup`
+to review explicit trust enrollment; health commands never grant that consent.
+
+For Mapless, an idle stopped Runner is expected. Map authentication, account
+creation, PostgreSQL and CA enrollment are not applicable. A workspace or journal
+that has not yet been initialized is also normal: the first explicit Runner
+workflow creates it. Existing state must still be accessible and compatible.
+
+### JSON and exit-code contract
+
+`vardrsec doctor` and `vardrsec status --json` return distribution **schema 1**.
+The report identifies `component: "vardrsec"` and `profile: "distribution"` and
+includes `mode`, `project`, `healthy`, `ready`, `status`, observation timestamps,
+`summary`, `checks` and `versions`. Each check includes its name, category,
+status, `required` flag, observation time, detail and remediation. The current
+freshness window is recorded as `fresh_for_seconds: 120`; old observations are
+not promoted to current success. No report is cached between commands.
+
+| Overall `status` | Exit code | Meaning |
+|---|---|---|
+| `ready` | `0` | Every applicable required prerequisite was observed without a failure, missing setup or unknown result. |
+| `failed` | `1` | At least one required check failed. |
+| `setup_incomplete` | `2` | No required check failed, but setup remains incomplete. |
+| `unknown` | `3` | No required check failed or needs setup, but a required observation is unknown. |
+
+These exit codes apply to `status` and `doctor`; parser usage errors also use
+exit code `2`. Inspect the JSON `status` when distinguishing a readiness result
+from an invocation error. An informational check with `required: false`, such as
+offline update availability or unavailable source attestation, can remain unknown
+without preventing operational readiness. That does not qualify a release or
+provide image-security clearance.
+
+The default `doctor` output is still JSON, but its payload now describes the
+distribution. Automation that requires the original Runner diagnostic fields
+should invoke Runner explicitly:
+
+```sh
+# Full component diagnostics
+vardrrunner doctor --platform --offline --json
+
+# Mapless component diagnostics
+vardrrunner doctor --standalone --offline --json
+```
+
+Those commands retain Runner's component contract and may initialize its normal
+local diagnostic state. They are distinct from the distribution's read-only
+state inspection. The original `vardrsec runner -- doctor ...` forwarding form
+also remains available.
+
+### Installed versions and compatible updates
+
+`vardrsec version` reports the distribution's `VERSION`, local checkout revision
+and tracked-file state, required component source commits, selected frozen image
+IDs and image IDs actually observed on the local Docker Engine. `--json` exposes
+these identities separately, together with metadata status. Older restored
+installations without `VERSION` or Git metadata report those fields as unknown.
+
+A completed update can replace the required component commits with the adopted
+candidate's declaration only when its record matches this installation and frozen
+image set. The original checkout manifest pins remain visible separately. The
+declaration is not a source attestation: the installed source commit stays unknown
+where there is no supported provenance observation. Missing or mismatching local
+images, malformed metadata and unavailable observations remain distinguishable.
+
+Compatible update availability is **UNKNOWN** offline. These commands neither
+query the latest individual component releases nor treat them as compatible
+distribution candidates. Use the existing [controlled update procedure](updates.md),
+including backup, rehearsal and adoption, for a reviewed replacement set.
 
 ## Uninstall VardrSec
 
@@ -565,8 +701,9 @@ terminal for explicit execution, then returns to the browser for review.
    reset. Repeat the approval command for every reference and origin pair.
    The example uses expiring grants. Replace `ENGAGEMENT_ID` with the
    engagement UUID, `TARGET_ORIGIN` with `scheme://host[:port]`, and `MAP_BASE_URL`
-   with the exact backend URL printed by `doctor`, including its deployment path
-   (normally `https://vardrsec.localhost:8443/backend` for Full).
+   with the bundled Runner's configured API address, including its deployment
+   path: `https://vardrsec.localhost:8443/backend` for the default Full install.
+   If you selected a different `HTTPS_PORT`, use that port in the address.
 
 ```bash
 export VARDRMAP_API_KEY OWNER_TOKEN PEER_TOKEN   # set beforehand without echoing them
