@@ -8,6 +8,9 @@
 
 ## Unreleased
 
+- Improve the VardrSec CLI help with grouped commands, scoped options, examples,
+  and consistent command branding without changing invocation syntax.
+
 - Brand newly generated local HTTPS certificate authorities as VardrSec and
   explain the Windows trust warning, scope, and matching certificate thumbprint
   before enrollment. Preserve existing CA state and explicit consent.
