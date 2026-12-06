@@ -22,8 +22,9 @@ $roots = @(if ($ModuleRoot) {
 } elseif ($Action -eq 'Register') {
     throw 'Cannot locate the current user Documents folder for PowerShell modules.'
 })
-$prefix = '# VardrSec distribution command v1 '
-$template = @'
+$legacyPrefix = '# VardrSec distribution command v1 '
+$prefix = '# VardrSec distribution command v2 '
+$legacyTemplate = @'
 function vardrsec {
     # Read the binding at invocation time. An already-open shell can outlive an uninstall.
     if (-not [IO.File]::Exists($PSCommandPath)) {
@@ -48,15 +49,27 @@ function vardrsec {
 }
 Export-ModuleMember -Function vardrsec
 '@
-$template = $template.Replace("`r`n", "`n")
+$legacyTemplate = $legacyTemplate.Replace("`r`n", "`n")
+$component = @'
+function vardrrunner {
+    $forward = @($args)
+    if ($forward.Count -gt 0 -and $forward[0] -ceq '-help') { $forward[0] = '--help' }
+    vardrsec '--runner-cli' @forward
+}
+Export-ModuleMember -Function vardrsec, vardrrunner
+'@
+$template = $legacyTemplate.Replace('Export-ModuleMember -Function vardrsec', $component.Replace("`r`n", "`n"))
 function Get-Binding($path) {
     if (-not [IO.File]::Exists($path)) { return }
     if (((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { return }
     $text = [IO.File]::ReadAllText($path)
     $split = $text.IndexOf("`n")
-    if ($split -lt 0 -or -not $text.StartsWith($prefix, [StringComparison]::Ordinal)) { return }
-    if ($text.Substring($split + 1) -cne $template) { return }
-    try { return $text.Substring($prefix.Length, $split - $prefix.Length).TrimEnd("`r") | ConvertFrom-Json } catch { return }
+    if ($split -lt 0) { return }
+    if ($text.StartsWith($prefix, [StringComparison]::Ordinal)) { $marker = $prefix; $expected = $template }
+    elseif ($text.StartsWith($legacyPrefix, [StringComparison]::Ordinal)) { $marker = $legacyPrefix; $expected = $legacyTemplate }
+    else { return }
+    if ($text.Substring($split + 1) -cne $expected) { return }
+    try { return $text.Substring($marker.Length, $split - $marker.Length).TrimEnd("`r") | ConvertFrom-Json } catch { return }
 }
 $searched = @(([string]$env:PSModulePath).Split([IO.Path]::PathSeparator) | Where-Object { $_ } |
     ForEach-Object { [IO.Path]::GetFullPath($_).TrimEnd('\', '/') })
@@ -116,15 +129,18 @@ if ($Action -eq 'Remove') {
     }
     return
 }
-foreach ($command in @(Get-Command vardrsec -All -ErrorAction SilentlyContinue)) {
-    if (-not $command.Module -or $paths -notcontains $command.Module.Path) {
-        throw 'A different command named vardrsec already exists in PowerShell.'
+foreach ($name in @('vardrsec', 'vardrrunner')) {
+    foreach ($command in @(Get-Command $name -All -ErrorAction SilentlyContinue)) {
+        if (-not $command.Module -or $paths -notcontains $command.Module.Path) {
+            throw "A different command named $name already exists in PowerShell. The existing command is preserved."
+        }
     }
 }
 $json = @{installation=$owner; python=[IO.Path]::GetFullPath($Python)} | ConvertTo-Json -Compress
 foreach ($path in $paths) {
     $binding = Get-Binding $path
-    if ($binding -and $binding.installation -ieq $owner -and $binding.python -ieq $Python) { continue }
+    if ($binding -and $binding.installation -ieq $owner -and $binding.python -ieq $Python -and
+        [IO.File]::ReadAllText($path).StartsWith($prefix, [StringComparison]::Ordinal)) { continue }
     $directory = [IO.Path]::GetDirectoryName($path)
     [void][IO.Directory]::CreateDirectory($directory)
     $staging = Join-Path $directory ([IO.Path]::GetRandomFileName())

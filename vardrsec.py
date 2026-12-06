@@ -666,6 +666,7 @@ def cli_overview(*, advanced=False, mode=None):
     elif mode == "mapless":
         next_step = (
             "Mapless: after diagnostics, work through the bundled Runner.\n"
+            "On Windows after registration, use vardrrunner --help.\n"
             "Use .\\runner.ps1 --help (PowerShell) or ./runner.sh --help (Ubuntu) from this checkout.\n"
             "Follow docs/mapless.md for the first assessment.\n"
         )
@@ -695,7 +696,50 @@ def cli_overview(*, advanced=False, mode=None):
     )
 
 
+def verify_component_installation():
+    """Refuse ambiguous or unpinned installations before a registered Runner invocation."""
+    from uninstall import installed_project
+
+    mode = read_mode(ROOT)
+    files = compose_files(ROOT)
+    selection = ROOT / (".active-images.mapless.json" if mode == "mapless" else ".active-images.json")
+    if selection not in files or len(files) != 2:
+        raise ValueError("VardrRunner requires a completed, frozen VardrSec installation. See the installation guide.")
+    info = selection.lstat()
+    if (not stat.S_ISREG(info.st_mode) or selection.is_symlink()
+            or getattr(info, "st_file_attributes", 0) & 0x400 or info.st_size > 16384):
+        raise ValueError("VardrRunner requires a regular frozen image selection.")
+    record = json.loads(selection.read_text(encoding="utf-8"))
+    services = record.get("services") if isinstance(record, dict) else None
+    expected = {"runner"} if mode == "mapless" else {"db", "api", "web", "proxy", "runner"}
+    if (not isinstance(services, dict) or set(services) != expected
+            or any(not isinstance(item, dict) or set(item) != {"image"}
+                   or not re.fullmatch(r"sha256:[0-9a-f]{64}", str(item["image"]))
+                   for item in services.values())):
+        raise ValueError("VardrRunner requires the frozen component image IDs.")
+    project = installed_project(ROOT)
+    if not project or (mode == "mapless" and read_project(ROOT) != project):
+        raise ValueError("VardrRunner requires an unambiguous installed Compose project.")
+    if any(key.upper().startswith("COMPOSE_") and key.upper() != "COMPOSE_PROJECT_NAME"
+           for key in os.environ):
+        raise ValueError("Clear Compose environment overrides before using the registered VardrRunner.")
+    if os.environ.get("COMPOSE_PROJECT_NAME", project) != project:
+        raise ValueError("The shell selects a different Compose project. Clear COMPOSE_PROJECT_NAME first.")
+    model = json.loads(compose("--profile", "tools", "config", "--format", "json",
+                               capture_output=True, text=True).stdout)
+    if (model.get("name") != project or set(model.get("services", {})) != expected
+            or any(model["services"][name].get("image") != item["image"]
+                   for name, item in services.items())
+            or model.get("volumes", {}).get("runner-state", {}).get("name") != project + "_runner-state"):
+        raise ValueError("The effective Compose configuration differs from the installed toolkit or project.")
+    run("docker", "image", "inspect", services["runner"]["image"], capture_output=True)
+
+
 def main():
+    component_cli = sys.argv[1:2] == ["--runner-cli"]
+    if component_cli:
+        # The registered host command is an argv adapter, not a second parser.
+        sys.argv[1:] = ["runner", "--", *sys.argv[2:]]
     if sys.argv[1:2] == ["advanced"]:
         # Discovery only; existing commands retain their direct invocation syntax.
         parser = CLIHelpParser(
@@ -799,6 +843,9 @@ def main():
     import updater
 
     with updater.operation_guard(ROOT, args.action):
+        if component_cli:
+            verify_component_installation()
+            args.component_cli = True
         result = dispatch(args, parser)
     if args.action == "install":
         # Show the same primary help after a successful install, not after a
@@ -1254,6 +1301,7 @@ def guarded_queue_run(private, retention, mounts, command, environment_names, *,
 def invoke_runner(args):
     """Transfer selected files without exposing a host home or private issuer to tools."""
     flags, command = runner_invocation(args.runner_args)
+    component_cli = getattr(args, "component_cli", False)
     controlled = getattr(args, "controlled", False)
     queue = command[:2] == ["jobs", "run"] and read_mode(ROOT) == "full"
     environment_names = flags[1::2] if queue else []
@@ -1320,8 +1368,13 @@ def invoke_runner(args):
                                        export_volume=export_volume, target_network=target_network,
                                        has_grant=bool(grant))
         else:
+            # A bare registered command must override Compose's default
+            # ["--help"] with an explicit empty CLI invocation. Runner still
+            # decides whether stdin/stdout allow its interactive console.
+            runner_command = ["--local"] if controlled else (command or (["--"] if component_cli else []))
             result = compose(
-                "run", *retention, "--no-deps", *flags, "runner", *(["--local"] if controlled else command),
+                "run", *retention, "--no-deps", *(["--pull", "never"] if component_cli else []),
+                *flags, "runner", *runner_command,
                 **({"controlled": True} if controlled else {}), check=False,
             )
         if result.returncode:
