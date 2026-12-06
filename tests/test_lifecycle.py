@@ -17,11 +17,86 @@ class LifecycleTests(unittest.TestCase):
     def test_top_level_help_lists_uninstall_and_delegated_commands(self):
         result = subprocess.run([sys.executable, str(vardrsec.ROOT / "vardrsec.py"), "--help"],
                                 capture_output=True, text=True, check=True)
+        self.assertIn("usage: vardrsec <command> [options]", result.stdout)
+        self.assertNotIn("vardrsec.py", result.stdout)
         self.assertIn("Commands:\n", result.stdout)
+        self.assertIn("vardrsec install --full", result.stdout)
+        self.assertIn("vardrsec install --mapless", result.stdout)
+        self.assertIn("vardrsec uninstall --dry-run", result.stdout)
+        self.assertNotIn("--network-grant", result.stdout)
+        self.assertNotIn("--generate-password", result.stdout)
+        for section in ("Installation and daily use", "Account and certificate setup (Full)",
+                        "Assessment tools", "Backup, recovery and updates", "Advanced setup and maintenance"):
+            self.assertIn(section + ":", result.stdout)
         self.assertRegex(result.stdout, r"(?m)^  uninstall\s+Remove this installation and its stored data\.$")
         for name in ("source-notices", "worker", "mcp-config", "doctor"):
             with self.subTest(name=name):
                 self.assertRegex(result.stdout, rf"(?m)^  {name}  +\S")
+
+    def test_command_help_is_branded_and_scoped(self):
+        expected = {
+            "install": ("--full", "--mapless", "--username", "--runner-subnet"),
+            "start": ("--runner-subnet",),
+            "stop": (),
+            "doctor": (),
+            "uninstall": ("--dry-run", "--include-native", "--include-component-checkouts"),
+            "finish-setup": ("--username",),
+            "bootstrap": ("--username", "--generate-password"),
+            "export-ca": (),
+            "runner": ("--input-directory", "--output-directory", "--authority-volume",
+                       "--network-grant", "--target-network", "--controlled"),
+            "mcp-config": (),
+            "backup": ("--destination", "--recipient"),
+            "restore": ("--backup", "--destination", "--project"),
+            "seal-backup": ("--backup", "--destination", "--recipient"),
+            "unseal-backup": ("--backup", "--destination", "--identity"),
+            "update": ("--candidate", "--backup", "--destination", "--project"),
+            "cancel-update": (),
+            "configure": (),
+            "sources": ("--mapless",),
+            "build": (),
+            "database-role": ("--backup",),
+            "source-notices": ("--destination", "--include-sources"),
+        }
+        # Test the public command help without reading retained state or invoking Docker.
+        options = {flag for flags in expected.values() for flag in flags}
+        with tempfile.TemporaryDirectory() as directory, patch.object(vardrsec, "ROOT", Path(directory)):
+            for command, flags in expected.items():
+                with self.subTest(command=command), patch.object(sys, "argv", ["vardrsec.py", command, "--help"]), \
+                        patch.object(vardrsec, "dispatch") as dispatch, contextlib.redirect_stdout(io.StringIO()) as out:
+                    with self.assertRaises(SystemExit) as exit:
+                        vardrsec.main()
+                    self.assertEqual(exit.exception.code, 0)
+                    dispatch.assert_not_called()
+                    output = out.getvalue()
+                    self.assertTrue(output.startswith("usage: vardrsec " + command))
+                    self.assertNotIn("vardrsec.py", output)
+                    self.assertIn("Example", output)
+                    for flag in flags:
+                        self.assertIn(flag, output)
+                    # Other flags may be mentioned in guidance, so restrict absence
+                    # checks to the usage and option definitions.
+                    if command in vardrsec.CLI_EXAMPLES:
+                        definitions = output.split("\n\n", 1)[0] + "\n" + "\n".join(
+                            line for line in output.splitlines() if line.startswith("  --")
+                        )
+                        for flag in options.difference(flags):
+                            self.assertNotIn(flag, definitions)
+            self.assertEqual(list(Path(directory).iterdir()), [])
+
+    def test_install_mode_without_command_has_actionable_error(self):
+        for mode in ("--full", "--mapless"):
+            with self.subTest(mode=mode):
+                _, code, err = self._main(mode)
+                self.assertEqual(code, 2)
+                self.assertIn("vardrsec: error:", err)
+                self.assertIn("vardrsec install " + mode, err)
+                self.assertNotIn("vardrsec.py", err)
+
+    def test_runner_help_after_separator_reaches_runner(self):
+        args, code, _ = self._main("runner", "--", "--help")
+        self.assertIsNone(code)
+        self.assertEqual(args.runner_args, ["--help"])
 
     def test_configuration_never_overwrites_keys_or_prints_them(self):
         with (
@@ -320,7 +395,7 @@ class LifecycleTests(unittest.TestCase):
     def test_runner_requires_the_separator_so_its_options_stay_its_own(self):
         args, code, err = self._main("runner", "jobs", "run")
         self.assertEqual(2, code)
-        self.assertIn("runner -- jobs run", err)
+        self.assertIn("vardrsec runner -- --help", err)
         args, code, _ = self._main("runner", "--", "test-cases", "save", "--destination", "x")
         self.assertIsNone(code)
         self.assertEqual(["test-cases", "save", "--destination", "x"], args.runner_args)
