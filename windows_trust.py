@@ -68,18 +68,26 @@ def _current_user_root(der, *, enroll):
     return True
 
 
-def _confirm(fingerprint):
+def _confirm(fingerprint, thumbprint):
     box = ctypes.WinDLL("user32", use_last_error=True).MessageBoxW
     box.argtypes = [wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.UINT]
     box.restype = ctypes.c_int
     message = (
-        "Trust this VardrSec installation for your Windows account?\n\n"
-        "Applications using the Windows trust store will trust certificates issued "
-        "by this authority, including for sites outside VardrSec.\n\n"
-        f"SHA-256 fingerprint of your local authority:\n{fingerprint}"
+        "VardrSec uses HTTPS to protect your local browser connection. Setup verified "
+        "this installation's unique certificate authority against its running proxy. "
+        "The private key stays in the local proxy.\n\n"
+        "Windows will display a root certificate security warning. New installations "
+        "use VardrSec Local Root CA; existing installations may retain the Caddy Local "
+        "Authority name. Compare the Windows thumbprint below before approving.\n\n"
+        "Applications using your Windows account's trust store will trust certificates "
+        "issued by this authority, including for other sites. You can decline and "
+        "configure trust later. Uninstall can remove the verified installation CA.\n\n"
+        f"SHA-256 fingerprint:\n{fingerprint}\n\n"
+        f"Windows SHA-1 thumbprint (identifier only):\n{thumbprint}\n\n"
+        "Trust this local certificate authority and continue setup?"
     )
     # MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND
-    answer = box(None, message, "VardrSec setup", 0x4 | 0x30 | 0x100 | 0x10000)
+    answer = box(None, message, "VardrSec - Secure local access", 0x4 | 0x30 | 0x100 | 0x10000)
     if answer == 0:
         raise ctypes.WinError(ctypes.get_last_error())
     return answer == 6  # IDYES
@@ -87,10 +95,10 @@ def _confirm(fingerprint):
 
 def offer_trust(der: bytes) -> bool:
     """Return whether the verified root is trusted after an interactive offer."""
+    thumbprint = hashlib.sha1(der, usedforsecurity=False).hexdigest().upper()
     if not _current_user_root(der, enroll=False):
         fingerprint = hashlib.sha256(der).digest().hex(":").upper()
-        if not _confirm(fingerprint) or not _current_user_root(der, enroll=True):
+        if not _confirm(fingerprint, thumbprint) or not _current_user_root(der, enroll=True):
             return False
-    thumbprint = hashlib.sha1(der, usedforsecurity=False).hexdigest().upper()
     print(f"Current-user Root certificate thumbprint for removal: {thumbprint}")
     return True

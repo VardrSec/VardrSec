@@ -2,6 +2,13 @@
     admin off
     auto_https disable_redirects
     skip_install_trust
+    pki {
+        ca local {
+            name "VardrSec Local Authority"
+            root_cn "VardrSec Local Root CA"
+            intermediate_cn "VardrSec Local Intermediate CA"
+        }
+    }
 }
 
 https://localhost:{$HTTPS_PORT}, https://vardrsec.localhost:{$HTTPS_PORT} {

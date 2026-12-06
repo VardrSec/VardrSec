@@ -25,7 +25,10 @@ class WindowsTrustTests(unittest.TestCase):
                 patch.object(trust, "_confirm", return_value=False) as prompt:
             self.assertFalse(trust.offer_trust(self.der))
         store.assert_called_once_with(self.der, enroll=False)
-        prompt.assert_called_once_with(hashlib.sha256(self.der).digest().hex(":").upper())
+        prompt.assert_called_once_with(
+            hashlib.sha256(self.der).digest().hex(":").upper(),
+            hashlib.sha1(self.der, usedforsecurity=False).hexdigest().upper(),
+        )
 
     def test_consent_enrolls_only_verified_bytes_and_respects_native_cancellation(self):
         for accepted in (True, False):
@@ -42,12 +45,15 @@ class WindowsTrustTests(unittest.TestCase):
         box = Mock()
         box.side_effect = (7, 2, 6)  # IDNO, IDCANCEL, IDYES
         with patch.object(trust.ctypes, "WinDLL", return_value=Mock(MessageBoxW=box), create=True):
-            self.assertFalse(trust._confirm("AA:BB"))
-            self.assertFalse(trust._confirm("AA:BB"))
-            self.assertTrue(trust._confirm("AA:BB"))
-        _, message, _, flags = box.call_args.args
-        self.assertIn("AA:BB", message)
-        self.assertIn("Windows account", message)
+            self.assertFalse(trust._confirm("AA:BB", "112233"))
+            self.assertFalse(trust._confirm("AA:BB", "112233"))
+            self.assertTrue(trust._confirm("AA:BB", "112233"))
+        _, message, title, flags = box.call_args.args
+        self.assertIn("VardrSec", title)
+        for expected in ("AA:BB", "112233", "SHA-256 fingerprint", "Windows SHA-1 thumbprint",
+                         "VardrSec Local Root CA", "Caddy Local Authority", "security warning",
+                         "running proxy", "Windows account", "other sites", "decline", "Uninstall"):
+            self.assertIn(expected, message)
         self.assertEqual(flags & 0xF, 0x4)    # Yes/No buttons
         self.assertEqual(flags & 0xF00, 0x100)  # default second button (No)
 
