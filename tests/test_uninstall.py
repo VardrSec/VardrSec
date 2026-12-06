@@ -164,7 +164,18 @@ class UninstallTests(unittest.TestCase):
         self.untrust.assert_not_called()
         self.assertFalse(self.cert.exists())
 
-    def test_mapless_pipx_removal_is_part_of_uninstall(self):
+    def test_default_uninstall_does_not_inspect_shared_native_or_sibling_resources(self):
+        with contextlib.ExitStack() as stack:
+            for name in ("inspect_pipx_packages", "inspect_pipx_launchers",
+                         "inspect_windows_gate", "runner_profile", "inspect_component_checkouts"):
+                stack.enter_context(patch("uninstall_files." + name,
+                                          side_effect=AssertionError("Unexpected global inventory: " + name)))
+            self.cli("--dry-run")
+            self.cli("-y")
+        self.remove_docker.assert_called_once()
+        self.assertFalse(self.env.exists())
+
+    def test_mapless_pipx_removal_requires_native_opt_in(self):
         self.env.unlink()
         self.cert.unlink()
         from installation_mode import write_mode
@@ -174,9 +185,9 @@ class UninstallTests(unittest.TestCase):
         self.inventory.return_value = uninstall_docker.DockerPlan("daemon", (), (), (), (), (), None, None, ())
         with patch("uninstall_files.inspect_pipx_packages", return_value=(("vardrrunner", "mcp"),)), \
              patch("uninstall_files.remove_pipx_package") as remove:
-            self.cli("--dry-run")
+            self.cli("--include-native", "--dry-run")
             remove.assert_not_called()
-            self.cli("-y")
+            self.cli("--include-native", "-y")
             remove.assert_called_once_with(("vardrrunner", "mcp"))
         self.untrust.assert_not_called()
         self.inventory.assert_called_with(self.root, "ml", run=ANY)
