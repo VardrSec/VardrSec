@@ -76,11 +76,13 @@ class PowerShellInstallerTests(unittest.TestCase):
                           "def inspect_windows_gate(): return ()\n")
         installer = self.ps("-File", str(self.root / "install.ps1"), "--register-command")
         self.assertEqual(installer.returncode, 0, installer.stderr)
-        for invocation in ("vardrsec --help", "vardrsec doctor --help", "vardrsec uninstall --help"):
+        for invocation in ("vardrsec --help", "vardrsec install --help", "vardrsec doctor --help",
+                           "vardrsec runner --help", "vardrsec uninstall --help"):
             with self.subTest(invocation=invocation):
                 result = self.ps("-Command", invocation + "; exit $LASTEXITCODE")
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn("usage:", result.stdout)
+                self.assertIn("usage: vardrsec", result.stdout)
+                self.assertNotIn("vardrsec.py", result.stdout)
         preview = self.ps("-Command", "vardrsec uninstall --dry-run; exit $LASTEXITCODE")
         self.assertEqual(preview.returncode, 0, preview.stderr)
         self.assertIn("PowerShell command for this checkout", preview.stdout)
