@@ -44,8 +44,8 @@
 - Standalone Gate refuses to start when the same API key is assigned to
   different tenants.
 
-- Align platform support wording with the v0.1.0 Alpha owner decision: Ubuntu
-  24.04/amd64 only; retain but mark Windows/macOS paths deferred or unqualified.
+- Limit qualified v0.1.0 Alpha platform support to Ubuntu 24.04/amd64;
+  Windows/macOS paths remain deferred or unqualified.
 
 - Clarify the browser and terminal sequence in the Full first-assessment walkthrough.
 
@@ -120,8 +120,7 @@ The installation manifest does not declare an image release.
   alongside their existing runtime notices, and select Runner’s upstream
   license-corrected LDAP source dependency.
 
-- Align Full and Mapless source pins with merged source-access links, license
-  notice delivery and the public-documentation cleanup.
+- Align Full and Mapless source pins with source-access and license notice delivery.
 
 - Align installation platform guidance, managed-worker availability and historical
   notice-delivery descriptions with the current operator guides.

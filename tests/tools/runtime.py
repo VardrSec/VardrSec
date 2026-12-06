@@ -51,7 +51,7 @@ def inventory():
 
 
 def nmap_absent():
-    """What the image contains of Nmap: nothing, by design (see docs/release-license-inventory.md)."""
+    """Verify that the toolkit contains no Nmap binary, packages or files."""
     dpkg = [
         subprocess.run(["dpkg", "-s", name], capture_output=True).returncode == 0
         for name in ("nmap", "nmap-common")

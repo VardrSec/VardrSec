@@ -123,7 +123,7 @@ the installer. Both engines must resolve the same immutable image ID. The
 receipt records your qualification and must come from a builder you trust.
 A published database image must also satisfy the image security policy and
 applicable notice and corresponding-source obligations.
-See the [image evidence policy](image-evidence.md) and [license inventory](release-license-inventory.md).
+See the [image evidence policy](image-evidence.md) and [source-notice guide](source-notices.md).
 
 ## 3. Trust the local CA and create an account
 
@@ -555,7 +555,7 @@ python3 vardrsec.py runner --env OWNER_TOKEN --env PEER_TOKEN -- jobs run --expi
    After Runner checks the grants, review the targets and answer the separate
    terminal execution prompt. Managed jobs require their own signed approval.
    See Runner's pinned
-   [expiring-grant instructions](https://github.com/VardrSec/VardrRunner/blob/fed84553ae5d57c6ad51e442770c2ad4f86c14ef/docs/cli.md#expiring-gate-reference-grants).
+   [expiring-grant instructions](https://github.com/VardrSec/VardrRunner/blob/e9aa42b5d8b73c837ea52becf54e8a1291bb3052/docs/cli.md#expiring-gate-reference-grants).
 
    `--env NAME` passes one variable from your shell by name; its value never appears
    on a command line. An authorized private Gate target also needs

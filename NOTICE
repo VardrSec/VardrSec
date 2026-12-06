@@ -7,8 +7,8 @@ the Apache License, Version 2.0 (see LICENSE).
 
 VardrMap, VardrRunner and VardrGate, and every third-party tool, dependency, base image
 and package that this distribution pins, downloads or builds, are separate works under their
-own licenses and notices, which this file does not replace. See
-docs/release-license-inventory.md.
+own licenses and notices, which this file does not replace. Refer to the applicable
+license and notice files for those works.
 
 Upstream-derived source patches retain their own notices and terms in
 NOTICE.source-patches.txt; the repository's Apache-2.0 license does not replace them.
