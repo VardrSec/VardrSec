@@ -174,6 +174,58 @@ class LifecycleTests(unittest.TestCase):
         self.assertIn("\x1b[36musage:\x1b[0m", output.getvalue())
         self.assertEqual(re.sub(r"\x1b\[[0-9;]*m", "", output.getvalue()), parser.format_help())
 
+    def test_successful_install_prints_the_mode_specific_primary_help_once(self):
+        for mode in ("full", "mapless"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                with (
+                    patch.object(vardrsec, "ROOT", root),
+                    patch.object(sys, "argv", ["vardrsec.py", "install", "--" + mode]),
+                    patch("updater.operation_guard", return_value=contextlib.nullcontext()),
+                    patch.object(vardrsec, "dispatch", return_value=None) as dispatch,
+                    contextlib.redirect_stdout(io.StringIO()) as output,
+                ):
+                    vardrsec.main()
+                dispatch.assert_called_once()
+                text = output.getvalue()
+                self.assertEqual(text.count("VardrSec - Distribution Manager"), 1)
+                self.assertIn(f"Installation mode: {mode.title()}.", text)
+                self.assertIn("vardrsec advanced --help", text)
+                self.assertNotIn("\x1b[", text)
+                if mode == "full":
+                    self.assertIn("VardrMap dashboard", text)
+                    self.assertRegex(text, r"(?m)^  finish-setup\s+")
+                else:
+                    self.assertIn("runner.ps1 --help", text)
+                    self.assertNotRegex(text, r"(?m)^  finish-setup\s+")
+                self.assertEqual(list(root.iterdir()), [])
+
+    def test_failed_install_never_prints_completion_help(self):
+        for error in (RuntimeError("build failed"), SystemExit(2)):
+            with self.subTest(error=error), tempfile.TemporaryDirectory() as directory:
+                with (
+                    patch.object(vardrsec, "ROOT", Path(directory)),
+                    patch.object(sys, "argv", ["vardrsec.py", "install", "--full"]),
+                    patch("updater.operation_guard", return_value=contextlib.nullcontext()),
+                    patch.object(vardrsec, "dispatch", side_effect=error),
+                    contextlib.redirect_stdout(io.StringIO()) as output,
+                ):
+                    with self.assertRaises(type(error)):
+                        vardrsec.main()
+                self.assertNotIn("VardrSec - Distribution Manager", output.getvalue())
+
+    def test_non_install_commands_do_not_print_completion_help(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with (
+                patch.object(vardrsec, "ROOT", Path(directory)),
+                patch.object(sys, "argv", ["vardrsec.py", "doctor"]),
+                patch("updater.operation_guard", return_value=contextlib.nullcontext()),
+                patch.object(vardrsec, "dispatch", side_effect=lambda args, parser: print('{"healthy": true}')),
+                contextlib.redirect_stdout(io.StringIO()) as output,
+            ):
+                vardrsec.main()
+            self.assertEqual(output.getvalue(), '{"healthy": true}\n')
+
     def test_command_help_is_branded_and_scoped(self):
         expected = {
             "install": ("--full", "--mapless", "--username", "--runner-subnet"),

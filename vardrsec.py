@@ -799,7 +799,18 @@ def main():
     import updater
 
     with updater.operation_guard(ROOT, args.action):
-        return dispatch(args, parser)
+        result = dispatch(args, parser)
+    if args.action == "install":
+        # Show the same primary help after a successful install, not after a
+        # failed or interrupted core build. Full onboarding may still be pending.
+        mode = "mapless" if selected == "mapless" or args.mapless else "full"
+        parser.description = cli_overview(mode=mode)
+        print()
+        if os.name != "nt":
+            print("From this checkout, use python3 vardrsec.py in place of vardrsec.")
+            print()
+        parser.print_help()
+    return result
 
 
 INSTALL_STEPS = ("configure", "sources", "build", "database-role", "start", "export-ca")

@@ -37,8 +37,10 @@ Choose **one** guide and follow it from prerequisites through the first result:
 Both guides use the exact component pins. Normal startup does not execute
 assessments. Managed workers are a separate opt-in after Full setup.
 
-After Windows setup, type `vardrsec --help` in PowerShell for installation,
-management and maintenance commands. Use `vardrsec advanced --help` for
+After a successful installation, the installer displays the primary command
+help automatically. This does not certify component readiness or completed Full
+onboarding. Type `vardrsec --help` in PowerShell to show the same installation,
+management and maintenance commands again. Use `vardrsec advanced --help` for
 additional setup, component access and recovery commands. All existing commands
 remain callable directly (for example, `vardrsec runner '--' --help`).
 Use `vardrsec <command> --help` for its options and examples. Help uses subtle

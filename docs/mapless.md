@@ -52,7 +52,8 @@ Both installers delegate to `vardrsec.py install --mapless`. The remaining
 examples use `python3 vardrsec.py`; in PowerShell use `vardrsec` and use one line
 instead of Bash's `\` continuations. Type a standalone `--` separator as `'--'`
 so PowerShell passes it through. Keep the returned workspace ID.
-Use `vardrsec --help` for distribution lifecycle management and
+After successful installation, the installer displays the Mapless command
+help automatically. Use `vardrsec --help` to show it again and
 `vardrsec advanced --help` for additional operations, or use the equivalent
 `python3 vardrsec.py` commands on Ubuntu. For ordinary assessment work,
 use the existing Runner wrapper (`.\runner.ps1 --help` in PowerShell or
