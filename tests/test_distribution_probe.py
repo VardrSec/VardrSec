@@ -151,12 +151,12 @@ class DistributionProbeTests(unittest.TestCase):
     def test_existing_journal_schema_is_checked_without_migration(self):
         with tempfile.TemporaryDirectory() as directory:
             journal = Path(directory) / "runner-journal.sqlite3"
-            with sqlite3.connect(journal) as connection:
+            with contextlib.closing(sqlite3.connect(journal)) as connection, connection:
                 connection.executescript("CREATE TABLE runs (run_id TEXT, phase TEXT); PRAGMA user_version=1;")
             before = journal.read_bytes()
             self.assertEqual(self.p["journal_status"](journal)["status"], "ok")
             self.assertEqual(journal.read_bytes(), before)
-            with sqlite3.connect(journal) as connection:
+            with contextlib.closing(sqlite3.connect(journal)) as connection, connection:
                 connection.execute("PRAGMA user_version=9")
             before = journal.read_bytes()
             self.assertEqual(self.p["journal_status"](journal)["status"], "fail")
@@ -172,12 +172,12 @@ class DistributionProbeTests(unittest.TestCase):
     def test_workspace_metadata_is_observed_in_journal_without_initialization(self):
         with tempfile.TemporaryDirectory() as directory:
             journal = Path(directory) / "runner-journal.sqlite3"
-            with sqlite3.connect(journal) as connection:
+            with contextlib.closing(sqlite3.connect(journal)) as connection, connection:
                 connection.executescript("CREATE TABLE runs (run_id TEXT, phase TEXT); PRAGMA user_version=1;")
             before = journal.read_bytes()
             self.assertEqual(self.p["journal_status"](journal, workspace=True)["status"], "not_applicable")
             self.assertEqual(before, journal.read_bytes())
-            with sqlite3.connect(journal) as connection:
+            with contextlib.closing(sqlite3.connect(journal)) as connection, connection:
                 connection.execute("CREATE TABLE local_workspaces (workspace_id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, created_at TEXT NOT NULL, workspace_schema_version INTEGER NOT NULL)")
                 connection.execute("INSERT INTO local_workspaces VALUES ('id', 'private name', 'timestamp', 1)")
             before = journal.read_bytes()
@@ -185,7 +185,7 @@ class DistributionProbeTests(unittest.TestCase):
             self.assertEqual(observation["status"], "ok")
             self.assertNotIn("private name", json.dumps(observation))
             self.assertEqual(before, journal.read_bytes())
-            with sqlite3.connect(journal) as connection:
+            with contextlib.closing(sqlite3.connect(journal)) as connection, connection:
                 connection.execute("UPDATE local_workspaces SET workspace_schema_version=2")
             before = journal.read_bytes()
             self.assertEqual(self.p["journal_status"](journal, workspace=True)["status"], "fail")
@@ -194,7 +194,7 @@ class DistributionProbeTests(unittest.TestCase):
     def test_workspace_view_is_not_accepted_as_supported_metadata(self):
         with tempfile.TemporaryDirectory() as directory:
             journal = Path(directory) / "runner-journal.sqlite3"
-            with sqlite3.connect(journal) as connection:
+            with contextlib.closing(sqlite3.connect(journal)) as connection, connection:
                 connection.executescript("CREATE TABLE runs (run_id TEXT, phase TEXT); PRAGMA user_version=1; CREATE VIEW local_workspaces AS SELECT * FROM runs;")
             self.assertEqual(self.p["journal_status"](journal, workspace=True)["status"], "fail")
 
