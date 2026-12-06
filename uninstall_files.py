@@ -1,7 +1,8 @@
-"""Remove local files created by the distribution and, by request, a pipx Runner."""
+"""Identify and remove distribution files and dedicated pipx tools."""
 
 from dataclasses import dataclass
 import errno
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -18,6 +19,11 @@ IDENTITY = (".active-images.json", ".active-images.mapless.json", MARKER, ".env"
 FILES = (".last-update.json", ".update-state.json", ".update-private.yaml",
          "restore-receipt.json", ".managed-worker.json")
 SOURCES = {"map": "VardrMap", "runner": "VardrRunner", "gate": "VardrGate"}
+# The original VardrGate v0.1.0 release documents, verified against the tagged source.
+GATE_RELEASE_DOCS = {
+    "LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+    "README.md": "842c43db89c707738a261cc2802a8f16b1e5ff2a9c03681ea2620828056f61ed",
+}
 
 
 @dataclass(frozen=True)
@@ -190,7 +196,7 @@ def remove_files(root, plan):
             (root / name).unlink()
 
 
-def inspect_pipx_runner():
+def inspect_pipx_package(package):
     """List the main package and any injections removed with this single pipx venv."""
     if not shutil.which("pipx"):
         return False
@@ -199,23 +205,126 @@ def inspect_pipx_runner():
         venvs = json.loads(result.stdout)["venvs"]
         if not isinstance(venvs, dict):
             raise ValueError
-        if "vardrrunner" not in venvs:
+        if package not in venvs:
             return False
-        metadata = venvs["vardrrunner"]["metadata"]
+        metadata = venvs[package]["metadata"]
         injected = metadata.get("injected_packages", {})
-        if (metadata["main_package"]["package"] == "vardrrunner" and isinstance(injected, dict)
+        if (metadata["main_package"]["package"] == package and isinstance(injected, dict)
                 and all(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name) for name in injected)):
-            return ("vardrrunner", *sorted(injected))
+            return (package, *sorted(injected))
     except (TypeError, KeyError, ValueError):
         pass
-    raise ValueError("Cannot identify a dedicated pipx VardrRunner environment. Review pipx list first.")
+    raise ValueError(f"Cannot identify a dedicated pipx {package} environment. Review pipx list first.")
 
 
-def remove_pipx_runner(expected):
-    current = inspect_pipx_runner()
+def remove_pipx_package(expected):
+    package = expected[0]
+    current = inspect_pipx_package(package)
     if current:
         if current != expected:
-            raise ValueError("The pipx VardrRunner environment changed. Review uninstall again.")
-        subprocess.run(["pipx", "uninstall", "vardrrunner"], check=True)
-        if inspect_pipx_runner():
-            raise ValueError("pipx still lists VardrRunner after uninstall.")
+            raise ValueError(f"The pipx {package} environment changed. Review uninstall again.")
+        subprocess.run(["pipx", "uninstall", package], check=True)
+        if inspect_pipx_package(package):
+            raise ValueError(f"pipx still lists {package} after uninstall.")
+
+
+def clean_checkout(root, files):
+    """Recognize a normal clone with no work outside the planned removals."""
+    if _kind(root / ".git") != "directory" or _kind(root / ".git" / "worktrees") != "absent":
+        return False
+
+    def git(*args):
+        return subprocess.run(
+            ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", str(root), *args],
+            check=True, capture_output=True,
+        ).stdout
+
+    try:
+        if Path(os.fsdecode(git("rev-parse", "--show-toplevel").strip())).resolve() != root:
+            return False
+        if Path(os.fsdecode(git("rev-parse", "--absolute-git-dir").strip())).resolve() != root / ".git":
+            return False
+        if git("config", "--local", "--get", "remote.origin.url").strip() not in (
+            b"https://github.com/VardrSec/VardrSec.git", b"https://github.com/VardrSec/VardrSec",
+            b"git@github.com:VardrSec/VardrSec.git",
+        ):
+            return False
+        if git("rev-list", "HEAD", "--branches", "--tags", "--not", "--remotes=origin").strip():
+            return False
+        if git("stash", "list").strip():
+            return False
+        if any(entry[:1].islower() or entry.startswith(b"S ")
+               for entry in git("ls-files", "-v", "-z").split(b"\0")):
+            return False
+        allowed = {*files.files, ".update-lock", ".uninstall-docker.json"}
+        for entry in git("status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored").split(b"\0"):
+            if not entry:
+                continue
+            name = os.fsdecode(entry[3:]).rstrip("/")
+            if entry[:2] not in (b"??", b"!!") or (
+                name not in allowed and not any(name == cache or name.startswith(cache + "/") for cache in files.caches)
+            ):
+                return False
+        return True
+    except (OSError, subprocess.CalledProcessError):
+        return False
+
+
+def remove_checkout(root):
+    if not clean_checkout(root, FilePlan((), (), ())):
+        raise ValueError("The Git checkout changed during uninstall. Review it before removing it.")
+    shutil.rmtree(root, onerror=_readonly_git_file)
+
+
+def runner_profile():
+    profile = Path.home() / ".vardrmap"
+    kind = _kind(profile)
+    if kind not in ("directory", "absent"):
+        raise ValueError(f"Expected a regular VardrRunner profile directory at {profile}.")
+    return profile if kind == "directory" else None
+
+
+def remove_runner_profile(profile):
+    current = runner_profile()
+    if current == profile:
+        shutil.rmtree(profile, onerror=_readonly_git_file)
+
+
+def inspect_windows_gate():
+    """Recognize a per-user Gate release in the dedicated Windows Programs folder."""
+    local_data = os.environ.get("LOCALAPPDATA")
+    go = shutil.which("go.exe")
+    if not local_data or not go:
+        return ()
+    programs = Path(local_data) / "Programs"
+    directory = programs / "VardrGate"
+    binary = directory / "vardrgate.exe"
+    if not programs.is_absolute() or any(_kind(path) != "directory" for path in (programs, directory)):
+        return ()
+    if _kind(binary) != "file" or binary.stat().st_nlink != 1 or binary.stat().st_size > 64 * 1024 * 1024:
+        return ()
+    result = subprocess.run([go, "version", "-m", str(binary)], capture_output=True, timeout=15)
+    metadata = {tuple(line.split()[:2]) for line in result.stdout.splitlines()[1:]}
+    if result.returncode or (b"path", b"github.com/VardrSec/vardrgate/cmd/vardrgate") not in metadata:
+        return ()
+    files = [(binary, _sha256(binary))]
+    for name, digest in GATE_RELEASE_DOCS.items():
+        path = directory / name
+        if _kind(path) == "file" and path.stat().st_size < 65536 and _sha256(path) == digest:
+            files.append((path, digest))
+    return tuple(files)
+
+
+def _sha256(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def remove_windows_gate(expected):
+    if expected != inspect_windows_gate():
+        raise ValueError("The standalone VardrGate files changed. Review uninstall again.")
+    # Remove the identifying executable last so an interrupted removal can retry.
+    for path, _ in reversed(expected):
+        path.unlink()
+    directory = expected[0][0].parent
+    if not any(directory.iterdir()):
+        directory.rmdir()

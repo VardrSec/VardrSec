@@ -129,7 +129,7 @@ class PipxRemovalTests(unittest.TestCase):
                                                          "injected_packages": {"mcp": {}}}})
         run.side_effect = [Mock(stdout=json.dumps({"venvs": present})), Mock(),
                            Mock(stdout=json.dumps({"venvs": others}))]
-        uninstall.remove_pipx_runner(("vardrrunner", "mcp"))
+        uninstall.remove_pipx_package(("vardrrunner", "mcp"))
         self.assertEqual([call.args[0] for call in run.call_args_list],
                          [["pipx", "list", "--json"], ["pipx", "uninstall", "vardrrunner"],
                           ["pipx", "list", "--json"]])
@@ -138,7 +138,7 @@ class PipxRemovalTests(unittest.TestCase):
     @patch("uninstall_files.subprocess.run")
     def test_absent_unrelated_and_injected_packages(self, run, which):
         run.return_value.stdout = '{"venvs":{}}'
-        uninstall.remove_pipx_runner(("vardrrunner",))
+        uninstall.remove_pipx_package(("vardrrunner",))
         self.assertEqual(run.call_count, 1)
         for package, injected in [("other", {}), ("vardrrunner", {"other": {}})]:
             with self.subTest(package=package, injected=injected):
@@ -146,5 +146,5 @@ class PipxRemovalTests(unittest.TestCase):
                 run.return_value.stdout = json.dumps({"venvs": {"vardrrunner": {"metadata":
                     {"main_package": {"package": package}, "injected_packages": injected}}}})
                 with self.assertRaisesRegex(ValueError, "dedicated|changed"):
-                    uninstall.remove_pipx_runner(("vardrrunner",))
+                    uninstall.remove_pipx_package(("vardrrunner",))
                 self.assertEqual(run.call_count, 1)
