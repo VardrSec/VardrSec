@@ -36,17 +36,56 @@ try {
 } finally { $cert.Dispose() }
 """
 
+_WINDOWS_INSPECT = r"""
+$ErrorActionPreference = 'Stop'
+$public = [Console]::ReadLine()
+$cert = [Security.Cryptography.X509Certificates.X509Certificate2]::new([Convert]::FromBase64String($public))
+try {
+    foreach ($location in 'LocalMachine', 'CurrentUser') {
+        $store = [Security.Cryptography.X509Certificates.X509Store]::new('Root', $location)
+        try {
+            $store.Open([Security.Cryptography.X509Certificates.OpenFlags]::OpenExistingOnly)
+            $entries = $store.Certificates.Find('FindByThumbprint', $cert.Thumbprint, $false)
+            foreach ($entry in $entries) {
+                if ([Convert]::ToBase64String($entry.RawData) -cne $public) {
+                    throw "A different certificate has the same thumbprint in $location."
+                }
+                exit 5
+            }
+        } finally { $store.Close() }
+    }
+} finally { $cert.Dispose() }
+"""
 
-def _remove_windows(der):
+
+def _windows_store(der, *, inspect=False):
     powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
     # EncodedCommand preserves embedded PowerShell quotes on the Win32 command line.
-    script = base64.b64encode(_WINDOWS_REMOVE.encode("utf-16le")).decode("ascii")
+    command = _WINDOWS_INSPECT if inspect else _WINDOWS_REMOVE
+    script = base64.b64encode(command.encode("utf-16le")).decode("ascii")
     # The Cert: provider refuses CurrentUser Root removal if its host forbids UI.
-    flags = [] if sys.stdin.isatty() else ["-NonInteractive"]
-    result = subprocess.run(
+    flags = [] if not inspect and sys.stdin.isatty() else ["-NonInteractive"]
+    return subprocess.run(
         [str(powershell), "-NoLogo", "-NoProfile", *flags, "-EncodedCommand", script],
         input=base64.b64encode(der) + b"\n",
+        timeout=15 if inspect else None,
     )
+
+
+def windows_root_absent(der):
+    """Allow local export cleanup only after a successful read of both Windows stores."""
+    if sys.platform != "win32":
+        return False
+    result = _windows_store(der, inspect=True)
+    if result.returncode == 5:
+        return False
+    if result.returncode:
+        raise ValueError("Could not check both Windows Root certificate stores.")
+    return True
+
+
+def _remove_windows(der):
+    result = _windows_store(der)
     if result.returncode == 3:
         raise ValueError("Could not confirm removal of the current-user root certificate. "
                          "Retry vardrsec uninstall in a local interactive PowerShell window "

@@ -488,11 +488,16 @@ from outside the checkout. The same command works for Full and Mapless.
 
 Uninstall permanently deletes the selected VardrSec installation, including
 VardrMap accounts and engagements, Docker resources and installation images,
-verified pipx environments for VardrRunner and VardrGate (including their
-injections), and the current user's `~/.vardrmap` profile. The profile can
+verified pipx environments for VardrRunner, VardrGate, and VardrMap (including
+suffixed environments and their injections), and the current user's
+`~/.vardrmap` profile. On Windows it removes matching stale pipx launchers
+whose interpreter environment is gone. The profile can
 contain local history, documents, and tool files. The command also removes
 the Git checkout when it can verify that it is a clean clone with no unpublished
 commits or local files outside the removal plan.
+It also checks sibling `VardrRunner`, `VardrGate`, and `VardrMap` Git clones.
+The preview lists which clones qualify for deletion and which have local work
+or linked worktrees that need to be kept.
 On Windows, it recognizes the standalone Gate binary in
 `%LOCALAPPDATA%\Programs\VardrGate` when Go can verify its build metadata.
 It also removes matching VardrGate 0.1.0 release documents from that folder.
@@ -510,7 +515,9 @@ Full uninstall removes this installation’s public CA from the host trust store
 before deleting its proxy data. Windows or the system trust utility may ask for
 permission. If you previously removed the proxy and its volume, supply the SHA-256
 fingerprint recorded at install with `--ca-sha256 FINGERPRINT` to verify the
-remaining export. On retry, once the export and proxy CA are gone, the command
+remaining export. On Windows an export absent from both Windows Root stores
+can be deleted automatically without changing the trust stores.
+On retry, once the export and proxy CA are gone, the command
 skips the trust step. For a frozen installation, Docker cleanup still requires
 a matching project container, a verified project-volume CA matching the export,
 or this checkout’s uninstall receipt from the same Docker engine.

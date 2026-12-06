@@ -10,6 +10,7 @@ import re
 import shutil
 import stat
 import subprocess
+import zipfile
 
 from installation_mode import MARKER
 
@@ -19,6 +20,7 @@ IDENTITY = (".active-images.json", ".active-images.mapless.json", MARKER, ".env"
 FILES = (".last-update.json", ".update-state.json", ".update-private.yaml",
          "restore-receipt.json", ".managed-worker.json")
 SOURCES = {"map": "VardrMap", "runner": "VardrRunner", "gate": "VardrGate"}
+COMPONENT_PACKAGES = tuple(name.lower() for name in SOURCES.values())
 # The original VardrGate v0.1.0 release documents, verified against the tagged source.
 GATE_RELEASE_DOCS = {
     "LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
@@ -196,41 +198,116 @@ def remove_files(root, plan):
             (root / name).unlink()
 
 
-def inspect_pipx_package(package):
-    """List the main package and any injections removed with this single pipx venv."""
+def inspect_pipx_packages():
+    """List matching pipx environments, including parallel installations with suffixes."""
     if not shutil.which("pipx"):
-        return False
+        return ()
     result = subprocess.run(["pipx", "list", "--json"], check=True, capture_output=True)
+    packages = []
     try:
         venvs = json.loads(result.stdout)["venvs"]
         if not isinstance(venvs, dict):
             raise ValueError
-        if package not in venvs:
-            return False
-        metadata = venvs[package]["metadata"]
-        injected = metadata.get("injected_packages", {})
-        if (metadata["main_package"]["package"] == package and isinstance(injected, dict)
-                and all(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name) for name in injected)):
-            return (package, *sorted(injected))
-    except (TypeError, KeyError, ValueError):
-        pass
-    raise ValueError(f"Cannot identify a dedicated pipx {package} environment. Review pipx list first.")
+        for name, venv in sorted(venvs.items()):
+            metadata = venv.get("metadata", {})
+            main = metadata.get("main_package", {})
+            package = main.get("package")
+            if name not in COMPONENT_PACKAGES and package not in COMPONENT_PACKAGES:
+                continue
+            injected = metadata.get("injected_packages", {})
+            if (package not in COMPONENT_PACKAGES or name != package + main.get("suffix", "")
+                    or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name)
+                    or not isinstance(injected, dict)
+                    or not all(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", item) for item in injected)):
+                raise ValueError
+            packages.append((name, *sorted(injected)))
+        return tuple(packages)
+    except (AttributeError, TypeError, KeyError, ValueError):
+        raise ValueError("Cannot identify a dedicated pipx VardrSec component environment. Review pipx list first.") from None
 
 
 def remove_pipx_package(expected):
     package = expected[0]
-    current = inspect_pipx_package(package)
+    current = next((item for item in inspect_pipx_packages() if item[0] == package), None)
     if current:
         if current != expected:
             raise ValueError(f"The pipx {package} environment changed. Review uninstall again.")
         subprocess.run(["pipx", "uninstall", package], check=True)
-        if inspect_pipx_package(package):
+        if any(item[0] == package for item in inspect_pipx_packages()):
             raise ValueError(f"pipx still lists {package} after uninstall.")
 
 
-def clean_checkout(root, files):
+def _pipx_directory(variable):
+    result = subprocess.run(["pipx", "environment", "--value", variable], check=True,
+                            capture_output=True, text=True, timeout=15)
+    value = Path(result.stdout.strip())
+    if not value.is_absolute():
+        raise ValueError(f"pipx returned an invalid {variable} directory.")
+    return value
+
+
+def _orphaned_launcher(path, venvs):
+    if _kind(path) != "file" or path.stat().st_nlink != 1 or path.stat().st_size > 1024 * 1024:
+        return None
+    data = path.read_bytes()
+    if not data.startswith(b"MZ"):
+        return None
+    shebang = re.search(rb'#!(?:"([^"\r\n]+)"|([^"\r\n]+))\r?\n(?=PK\x03\x04)', data)
+    if not shebang:
+        return None
+    python = Path(os.fsdecode(shebang.group(1) or shebang.group(2)))
+    environment = python.parent.parent
+    if (not python.is_absolute() or environment.parent.resolve() != venvs.resolve()
+            or environment.name.casefold() != path.stem.casefold()
+            or python.parent.name.casefold() != "scripts" or python.name.casefold() != "python.exe"
+            or os.path.lexists(environment)):
+        return None
+    try:
+        with zipfile.ZipFile(path) as launcher:
+            script = launcher.getinfo("__main__.py")
+            if script.file_size > 4096 or script.flag_bits & 1:
+                return None
+            entrypoint = launcher.read(script)
+    except (KeyError, OSError, RuntimeError, zipfile.BadZipFile):
+        return None
+    for package in COMPONENT_PACKAGES:
+        if (environment.name.casefold().startswith(package)
+                and re.search(rb"(?m)^from " + package.encode() + rb"\.[\w.]+ import \w+\r?$", entrypoint)):
+            return hashlib.sha256(data).hexdigest()
+    return None
+
+
+def inspect_pipx_launchers():
+    """Find Windows launchers whose dedicated pipx environment is already gone."""
+    if os.name != "nt" or not shutil.which("pipx"):
+        return ()
+    directory = _pipx_directory("PIPX_BIN_DIR")
+    if _kind(directory) != "directory":
+        return ()
+    venvs = _pipx_directory("PIPX_LOCAL_VENVS")
+    candidates = [path for path in directory.glob("*.exe")
+                  if path.stem.casefold().startswith(COMPONENT_PACKAGES)]
+    return tuple((path, digest) for path in sorted(candidates)
+                 if (digest := _orphaned_launcher(path, venvs)))
+
+
+def remove_pipx_launchers(expected, *, recheck_after_uninstall=False):
+    current = dict(inspect_pipx_launchers())
+    for path, digest in expected:
+        if os.path.lexists(path) and current.get(path) != digest:
+            raise ValueError(f"The pipx launcher changed during uninstall: {path}")
+    for path, digest in (current.items() if recheck_after_uninstall else expected):
+        if not os.path.lexists(path):
+            continue
+        if _kind(path) != "file" or _sha256(path) != digest:
+            raise ValueError(f"The pipx launcher changed during uninstall: {path}")
+        path.unlink()
+
+
+def clean_checkout(root, files, repository="VardrSec"):
     """Recognize a normal clone with no work outside the planned removals."""
-    if _kind(root / ".git") != "directory" or _kind(root / ".git" / "worktrees") != "absent":
+    if (_kind(root) != "directory" or _kind(root / ".git") != "directory"
+            or _kind(root / ".git" / "worktrees") != "absent"):
         return False
 
     def git(*args):
@@ -244,10 +321,9 @@ def clean_checkout(root, files):
             return False
         if Path(os.fsdecode(git("rev-parse", "--absolute-git-dir").strip())).resolve() != root / ".git":
             return False
-        if git("config", "--local", "--get", "remote.origin.url").strip() not in (
-            b"https://github.com/VardrSec/VardrSec.git", b"https://github.com/VardrSec/VardrSec",
-            b"git@github.com:VardrSec/VardrSec.git",
-        ):
+        origin = git("config", "--local", "--get", "remote.origin.url").strip().lower()
+        remote = f"vardrsec/{repository.lower()}".encode()
+        if origin.removesuffix(b".git") not in (b"https://github.com/" + remote, b"git@github.com:" + remote):
             return False
         if git("rev-list", "HEAD", "--branches", "--tags", "--not", "--remotes=origin").strip():
             return False
@@ -270,10 +346,21 @@ def clean_checkout(root, files):
         return False
 
 
-def remove_checkout(root):
-    if not clean_checkout(root, FilePlan((), (), ())):
+def remove_checkout(root, repository="VardrSec"):
+    if not clean_checkout(root, FilePlan((), (), ()), repository):
         raise ValueError("The Git checkout changed during uninstall. Review it before removing it.")
     shutil.rmtree(root, onerror=_readonly_git_file)
+
+
+def inspect_component_checkouts(root):
+    clean, kept = [], []
+    for repository in SOURCES.values():
+        path = root.parent / repository
+        if _kind(path) != "directory" or _kind(path / ".git") == "absent":
+            continue
+        selected = clean if clean_checkout(path, FilePlan((), (), ()), repository) else kept
+        selected.append(path)
+    return tuple(clean), tuple(kept)
 
 
 def runner_profile():

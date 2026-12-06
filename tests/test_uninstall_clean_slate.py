@@ -38,8 +38,9 @@ class CleanSlateTests(unittest.TestCase):
         output = io.StringIO()
         with contextlib.redirect_stdout(output), patch.object(Path, "home", return_value=self.home), \
              patch("builtins.input", side_effect=replies) as prompts, \
-             patch("uninstall_files.inspect_pipx_package",
-                   side_effect=[("vardrrunner", "mcp"), ("vardrgate",)]), \
+             patch("uninstall_files.inspect_pipx_packages",
+                   return_value=(("vardrrunner", "mcp"), ("vardrgate",))), \
+             patch("uninstall_files.inspect_pipx_launchers", return_value=()), \
              patch("uninstall_files.inspect_windows_gate", return_value=()), \
              patch("uninstall_files.remove_pipx_package") as remove:
             uninstall.main(self.root, list(args))
@@ -78,6 +79,21 @@ class CleanSlateTests(unittest.TestCase):
         _, _, output = self.invoke(["-y"])
         self.assertTrue((self.root / ".git").exists())
         self.assertIn("Git checkout kept", output)
+
+    def test_removes_verified_component_clone_but_keeps_local_work(self):
+        runner = self.home / "VardrRunner"
+        gate = self.home / "VardrGate"
+        for path in (runner, gate):
+            self.git("clone", "--quiet", "--no-hardlinks", str(self.root), str(path))
+            subprocess.run(["git", "-C", str(path), "remote", "set-url", "origin",
+                            "https://github.com/VardrSec/" + path.name + ".git"], check=True)
+        notes = gate / "notes.md"
+        notes.write_text("local work")
+        _, _, output = self.invoke(["-y"])
+        self.assertFalse(runner.exists())
+        self.assertTrue(notes.is_file())
+        self.assertIn("Remove verified clean component checkouts", output)
+        self.assertIn("Component checkouts kept", output)
 
     def test_running_inside_clean_checkout_stops_before_removal(self):
         with patch.object(Path, "cwd", return_value=self.root):
