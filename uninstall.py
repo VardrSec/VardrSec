@@ -145,14 +145,33 @@ def uninstall(root, args):
     docker = uninstall_docker.plan(root, project, run=run_docker) if project else None
     exported = exported_ca(root)
     registered = _powershell_command(root, "Inspect")
-    packages = uninstall_files.inspect_pipx_packages()
-    launchers = uninstall_files.inspect_pipx_launchers()
-    standalone_gate = uninstall_files.inspect_windows_gate() if os.name == "nt" else ()
-    profile = uninstall_files.runner_profile()
+    # Native tools and sibling repositories are user-scoped, not owned by
+    # this Compose installation. Only inventory them with explicit consent.
+    packages = ()
+    launchers = ()
+    if args.include_native or args.include_pipx_runner:
+        packages = uninstall_files.inspect_pipx_packages()
+        launchers = uninstall_files.inspect_pipx_launchers()
+        if not args.include_native:
+            packages = tuple(package for package in packages if package[0] == "vardrrunner")
+            launchers = tuple(item for item in launchers if item[0].stem.casefold() == "vardrrunner")
+    standalone_gate = uninstall_files.inspect_windows_gate() if args.include_native and os.name == "nt" else ()
+    profile = uninstall_files.runner_profile() if args.include_native else None
     checkout = uninstall_files.clean_checkout(root, files)
-    components, kept_components = uninstall_files.inspect_component_checkouts(root)
+    components, kept_components = (uninstall_files.inspect_component_checkouts(root)
+                                   if args.include_component_checkouts else ((), ()))
     print(f"Installation folder: {root}")
-    print("Uninstall permanently removes the listed VardrSec, VardrMap, VardrRunner, and VardrGate files and data.")
+    print("Uninstall permanently removes the listed installation files and data.")
+    if args.include_native:
+        print("Explicit native cleanup: shared tools, pipx environments and Runner profile may serve other installations.")
+    elif args.include_pipx_runner:
+        print("Explicit native cleanup: the unsuffixed Runner pipx environment and orphaned launcher.")
+    else:
+        print("Native tools and shared Runner profile kept (opt in with --include-native).")
+    if args.include_component_checkouts:
+        print("Explicit component cleanup: verified clean sibling repositories may be independent clones.")
+    else:
+        print("Sibling component checkouts kept (opt in with --include-component-checkouts).")
     if checkout:
         print(f"Remove the Git checkout, including its source files: {root}")
     elif os.path.lexists(root / ".git"):
@@ -219,7 +238,7 @@ def uninstall(root, args):
     for package in packages:
         uninstall_files.remove_pipx_package(package)
     if launchers or packages:
-        uninstall_files.remove_pipx_launchers(launchers, recheck_after_uninstall=bool(packages))
+        uninstall_files.remove_pipx_launchers(launchers, package_names=tuple(package[0] for package in packages))
     if standalone_gate:
         uninstall_files.remove_windows_gate(standalone_gate)
     if profile:
@@ -240,6 +259,10 @@ def main(root, argv):
                         help="Uninstall an older distribution from its installation folder")
     parser.add_argument("--dry-run", action="store_true", help="Preview the installation and resources to remove")
     parser.add_argument("-y", "--yes", action="store_true", help="Skip the VardrSec uninstall confirmation")
+    parser.add_argument("--include-native", action="store_true",
+                        help="Also remove verified user-wide native VardrSec tools and the shared Runner profile")
+    parser.add_argument("--include-component-checkouts", action="store_true",
+                        help="Also remove verified clean sibling VardrMap, VardrRunner and VardrGate clones")
     parser.add_argument("--include-pipx-runner", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--ca-sha256", type=_fingerprint, metavar="FINGERPRINT",
                         help="Verify a remaining public certificate against its originally recorded SHA-256")
