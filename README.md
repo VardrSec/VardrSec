@@ -5,7 +5,7 @@ access with reviewed expectations for each identity. VardrMap organizes the
 assessment, evidence and retest; VardrRunner executes explicitly authorized work.
 This repository installs and maintains the selected components with Docker Compose.
 
-> **Source-built development software, not an official release.** Build locally
+> **Source-built preview, not an official release.** Build locally
 > from the component revisions in `versions.json`. No images are published and
 > there are no automatic updates. Review the [support and safety limits](docs/limitations.md)
 > before using it.

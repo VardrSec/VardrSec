@@ -8,7 +8,7 @@ fix is retained in source, but the binary build uses the `nopython` profile.
 
 ## Evidence emitted by the build
 
-`db/build-libxml2.sh` now fails unless all seven local patch names appear in
+`db/build-libxml2.sh` fails unless all seven local patch names appear in
 quilt's **applied** patch ledger before `dpkg-buildpackage`. Before building it
 records hashes of affected source files and local patches. It retains:
 
@@ -35,7 +35,7 @@ The `.buildinfo`, `.changes`, modified `.dsc`, original archives and build recip
 remain included as before. Checksums establish integrity only when anchored in
 a trusted artifact; they are not signatures.
 
-## Scope and remaining gates
+## Scope and limitations
 
 The existing image-evidence workflow now verifies this final-image comparison
 automatically with `tests/libxml2_runtime_custody.py`. It checks all retained source

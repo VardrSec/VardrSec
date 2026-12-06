@@ -1,6 +1,6 @@
-# Source access and library modification: reviewed candidate
+# Source access and library modification
 
-This notice describes distribution `dbd51e14a902249f2576fef18da8dd76b58097bc` only. It is not a release announcement or a statement that all license obligations are closed. Later candidates require their own image/package reconciliation.
+This notice describes distribution `dbd51e14a902249f2576fef18da8dd76b58097bc` only. It does not establish complete license compliance. Different image/package sets require separate verification.
 
 ## Obtaining and checking the reviewed OS sources
 
@@ -12,7 +12,7 @@ python3 docs/release/os-source-dbd51e14/verify_sources.py ./os-source-cache \
   --debian-keyring /usr/share/keyrings/debian-archive-keyring.gpg
 ```
 
-This requires Python 3.9+, sqv, OpenSSL and an already trusted Debian archive keyring. It does not install keys or execute downloaded source. Omit `--download` to verify an existing capture. If an upstream index changed, do not replace the pinned checksum or silently select a newer package: use the retained exact capture. **Pending before release:** a stable recipient-facing location for the retained capture, including static dependencies and custom-package source evidence, must be supplied. This draft does not represent a formal written source offer or promise a source-delivery service.
+This requires Python 3.9+, sqv, OpenSSL and an already trusted Debian archive keyring. It does not install keys or execute downloaded source. Omit `--download` to verify an existing capture. If an upstream index changed, do not replace the pinned checksum or silently select a newer package: use the retained exact capture. A stable recipient-facing location for the retained capture, including static dependencies and custom-package source evidence, must be supplied. These instructions are not a formal written source offer or a source-delivery service.
 
 For Debian packages retain together the `.dsc`, matching upstream archive and Debian archive, including their patches and `debian/rules`. A `.dsc` may reference multiple source inputs; use the complete set, not a bare upstream URL. Alpine packages require the pinned APKBUILD and every declared source/configuration/patch input. Read package copyrights and applicable exceptions before selecting license alternatives. Source possession and hash verification do not establish a reproduced binary.
 
@@ -36,15 +36,15 @@ Keep the original copyright, LGPL text and applicable additional notices with th
 
 For dynamically linked Debian/Alpine libraries, the proposed recipient route is a separate derivative image containing your ABI-compatible rebuilt shared library/package, built from the pinned source and packaging inputs. Keep SONAME, architecture and required symbol versions compatible, and retain the loader configuration needed by the executable. Do not alter a running deployment or system library merely to follow these instructions. The final release must document exact library installation paths, loader behavior and a working replacement procedure for its actual images. This review has not demonstrated that procedure and does not certify that all binaries use dynamic linkage or that every replacement is ABI-compatible.
 
-For statically linked LGPL components, providing a shared-library replacement instruction is insufficient. The final source package must include the applicable relinking/build materials required by the chosen license route, with exact build inputs and instructions. In this candidate sqv includes statically incorporated Rust dependencies: six Built-Using entries and 65 Static-Built-Using entries were identified; the [verified supplement](../sqv-static/README.md) now captures all 65 exact source pairs. Integration into a recipient-delivered bundle and demonstrated relinking remain separate requirements. Do not claim sqv relinking is complete from its application archive alone. Where user-product installation information is applicable, assess and provide it as required; applicability has not been determined here.
+For statically linked LGPL components, providing a shared-library replacement instruction is insufficient. The final source package must include the applicable relinking/build materials required by the chosen license route, with exact build inputs and instructions. In these images sqv includes statically incorporated Rust dependencies: six Built-Using entries and 65 Static-Built-Using entries were identified; the [verified supplement](../sqv-static/README.md) now captures all 65 exact source pairs. Integration into a recipient-delivered bundle and demonstrated relinking remain separate requirements. Do not claim sqv relinking is complete from its application archive alone. Where user-product installation information is applicable, assess and provide it as required; applicability has not been determined here.
 
-Any product terms must not prohibit modifications or reverse engineering for debugging those modifications where the applicable LGPL mechanism requires allowing them. This draft is not a substitute for checking actual distributed terms. GCC runtime libraries carry the GCC Runtime Library Exception, which must be preserved rather than replaced with an unconditional whole-application GPL assertion.
+Any product terms must not prohibit modifications or reverse engineering for debugging those modifications where the applicable LGPL mechanism requires allowing them. This notice is not a substitute for checking actual distributed terms. GCC runtime libraries carry the GCC Runtime Library Exception, which must be preserved rather than replaced with an unconditional whole-application GPL assertion.
 
-## Release readiness still pending
+## Remaining source-delivery requirements
 
 - Recipient-accessible image-bound source/notice bundle, including the static and custom source additions, with final artifact hashes.
-- Final candidate reconciliation: this is a historical reviewed image set, not an automatic endorsement of later packages.
+- Verify the exact image and package identities; this inventory does not cover later packages.
 - Tested and documented library replacement/relinking instructions where relied on, and assessment of any necessary installation information.
 - Exact non-package caller and static-combination mapping where current metadata cannot settle it.
 
-No images, archived payloads, builds or scans were executed for this review. This is an engineering evidence statement, not legal counsel approval.
+These records establish source acquisition and package-level evidence, not legal clearance or a demonstrated relinking procedure.

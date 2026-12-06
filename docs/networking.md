@@ -1,4 +1,4 @@
-# Networking and VPN guidance (development distribution)
+# Networking and VPN guidance
 
 Ordinary queued jobs run through the Full launcher on a local Linux Docker
 Engine. It applies a packet filter inside the job's network namespace. Host

@@ -1,10 +1,9 @@
-# Community Alpha license inventory — 2026-10-28
+# Component license inventory (2026-10-28 source set)
 
-Status: **direct-component inventory verified; distribution license adopted
-(Apache-2.0, 2026-10-31); release licensing review open**.
-This records the existing licenses, not a compatibility opinion,
-permission to publish, or substitute for the actual license texts. Source-built
-packaging is a proposal, not an exemption from license conditions.
+The distribution is Apache-2.0 (adopted 2026-10-31); each component retains
+its own license. This inventory records verified direct-component licenses,
+not a compatibility opinion or a substitute for the applicable license texts.
+Source-built packaging does not exempt distributors from license conditions.
 
 This inventory applies to the historical revisions below. It does not clear
 the component set currently selected by `versions.json`; transitive review and
@@ -20,7 +19,7 @@ Map `1c560f8b72f93c4396e57216e1ad93cc10785609`, Runner
 `af29a93140b54cf5b684a06f552a05cd92f6dee6`. The inventory uses the pinned
 Runner tool manifest and Dockerfile, distribution Dockerfiles and actual image
 SBOMs from [run 40794172256](https://github.com/VardrSec/VardrSec/actions/runs/40794172256).
-The CI merge tree equals the reviewed #41 tree. Each SBOM hash matches its receipt.
+Each SBOM hash matches its receipt.
 
 [Machine-readable evidence](release-license-inventory.json) records the immutable
 upstream revisions, license Git blob IDs and text SHA-256 values. All nine license
@@ -36,8 +35,7 @@ These are top-level licenses; dependency licenses require their own review.
 | [Runner](https://github.com/VardrSec/VardrRunner/blob/65186ddb6c26c9d895f146a74decc52e08d3913e/LICENSE) | MIT | Retain copyright and permission notice |
 | [Gate](https://github.com/VardrSec/VardrGate/blob/af29a93140b54cf5b684a06f552a05cd92f6dee6/LICENSE) | Apache-2.0 | Retain license/attributions and applicable notices; identify modifications as required |
 
-VardrForge is a separate research project with no license file; it is not part of the
-platform release and is unchanged. The repositories remain independent. This inventory makes
+The component repositories remain independent. This inventory makes
 no assertion about cross-component license compatibility or alternative commercial terms.
 Confirmed 2026-10-31: Map's root `LICENSE` is AGPL-3.0, Runner's is MIT and Gate's is
 Apache-2.0 (text identical to the official Apache-2.0 apart from surrounding whitespace);
@@ -90,8 +88,8 @@ or automatically approved for acquisition/distribution.
 
 ## Nmap: excluded from packaging; retained integration code is a separate question
 
-**Decision (owner, 2026-10-31):** Community Alpha uses Naabu for port discovery and does not
-package or support Nmap. Verified on the pins of
+Community Alpha uses Naabu for port discovery and does not
+package Nmap. Verified on the pins of
 [distribution #58](https://github.com/VardrSec/VardrSec/pull/58):
 
 - The Runner `toolkit` image no longer installs `nmap` or `nmap-common`
@@ -134,8 +132,7 @@ Removing Nmap from packaging does not resolve any other third-party obligation.
 | Go compiler and build/CI utilities | Go 1.27.3 builders and pinned workflow tools | Separate build inputs; audit notices for code incorporated into shipped binaries; do not count a discarded build stage as a runtime package |
 
 Base image digests are recorded in the JSON alongside the source recipes. They
-identify build inputs, not immutable apt/pip package resolutions. Re-run the
-inventory at the candidate freeze; no tagged candidate exists yet.
+identify build inputs, not immutable apt/pip package resolutions. Re-run the inventory against the exact images before distributing them.
 
 ## SBOM license-metadata coverage
 
@@ -156,14 +153,12 @@ Zero security findings would not close these licensing tasks.
 
 ## Before release approval
 
-1. **Done (2026-10-31):** the owner selected Apache-2.0 for the distribution; each
-   component's existing grant is preserved.
-2. **Packaging done (2026-10-31):** Nmap is excluded from every image. Still open: decide whether
-   the retained, opt-in Nmap integration code in Runner is acceptable or should be removed.
+1. Preserve the distribution's Apache-2.0 license and each component's existing grant.
+2. Nmap is excluded from every image; the licensing implications of the opt-in
+   Nmap integration code in Runner remain unresolved.
 3. Complete transitive Go/Rust/Python/npm/OS license and notice review, including
    missing/custom metadata, copyleft source obligations and statically linked code.
 4. Assemble and verify notices and corresponding source for the actual distributed
    artifacts. This inventory and its links are not that complete delivery bundle.
-5. Freeze the candidate, refresh evidence, and approve the packaging/publication
-   decision explicitly. Security dispositions and unfamiliar-user testing remain
-   separate open gates in the release checklist.
+5. Verify the inventory against the exact artifacts to be distributed. License
+   verification does not establish security or platform qualification.

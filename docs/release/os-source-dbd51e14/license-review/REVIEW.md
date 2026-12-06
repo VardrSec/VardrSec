@@ -1,18 +1,18 @@
-# OS source/license delivery review
+# OS package license and source-delivery requirements
 
-Scope: exact distribution `dbd51e14a902249f2576fef18da8dd76b58097bc` inventory, not automatic clearance of later builds. Read-only engineering review, not legal advice or counsel approval. No builds, scans, outreach, or publication performed. All 273 retained legal-text checksums verified successfully. Machine evidence and exact signed-index sqv stanza accompany this report.
+This inventory covers distribution `dbd51e14a902249f2576fef18da8dd76b58097bc` only. All 273 retained legal-text checksums verified successfully. The machine-readable evidence and signed-index sqv stanza accompany these records. This is technical evidence, not legal clearance.
 
 The source-completeness finding below applies to the original 119-source inventory. Later supplementary captures must be assessed separately; this document does not assert they are absent.
 
-## Acquisition follow-up
+## Static dependency sources
 
 The [verified sqv supplement](../sqv-static/README.md) now captures all 65 exact static source/version pairs (196 files), with authenticated repository bindings and 267 additional notices. The original gap below describes the initial 119-pair capture; source retention is now complete for that identified set. Relinking, semantic license review, recipient delivery and final image reconciliation remain open.
 
-## Material finding
+## Source inventory coverage
 
 The 119 source/version inventory is not a complete corresponding-source closure. Debian's authenticated Packages entry for the shipped `sqv 1.3.0-3+b2` declares six `Built-Using` and 65 `Static-Built-Using` source versions, none present in that inventory. The six are `rust-buffered-reader 1.3.1-2`, `rust-nettle 7.3.0-1`, `rust-nettle-sys 2.3.1-1`, `rust-sequoia-openpgp 2.0.0-2+deb13u1`, `rust-sequoia-policy-config 0.8.0-1`, and `rustc 1.85.0+dfsg3-1`. These are a subset of the 65, not 71 independent packages. The application source archive does not vendor them; Debian control uses Cargo-generated Built-Using substitutions. Retaining only the sqv application archive misses statically incorporated dependency sources. Obtain exact Debian source descriptors, orig archives and Debian patches for the six, and inventory/review all 65 for static notices and source obligations. Do not substitute newest crates or generic upstream tarballs.
 
-## Component / obligation / remaining-deliverable matrix
+## Component licensing and source-delivery requirements
 
 | Actual shipped component | Evidence and applicable distinction | Concrete delivery requirement or remaining check |
 |---|---|---|
@@ -32,14 +32,14 @@ The 119 source/version inventory is not a complete corresponding-source closure.
 | ca-certificates: Debian 20250419+deb13u1 and Alpine 20261020-r0 | Includes MPL-2.0-covered certificate source material | Retain covered-source access/license notices and packaging terms; no blanket whole-application copyleft conclusion. |
 | Custom libxml2/libpcap packages | Explicitly excluded from generic 97 Debian-source capture | Attach separately retained exact patched source, patch provenance/build configuration and license evidence to final image identity. Stock source URL alone cannot represent modified binaries. This review does not reassess those components. |
 
-## Deliverable corrections achievable without changing architecture
+## Source and notice verification
 
 1. Exact sqv static-dependency source capture is now verified in the supplement. Complete static-license/relinking review and recipient delivery; do not equate acquisition with compliance clearance.
 2. Build final per-image notice index from actual runtime notice files plus retained package copyrights, correcting empty/misleading scanner fields. Preserve full texts, copyright holders, license alternatives and GCC exception.
 3. Produce one image-bound source delivery index: binary package/version → exact source archives/patches/recipes → hashes → recipient-accessible source bundle location. Include custom packages and static dependencies. Upstream URLs that can disappear are not the only retention strategy.
 4. Document actual LGPL replacement/relink provisions and applicable terms. For statically incorporated LGPL pieces, retain precise build inputs and demonstrate the selected compliance mechanism; don't assume dynamic linking to another library resolves this.
-5. Map libdb callers from already captured binary/package evidence to accompanying-software source coverage, without a new scan or executing images.
-6. Reconcile this dbd-only evidence against the final candidate before calling source delivery complete. Preserve differences explicitly; later image packages are not automatically covered.
+5. Map libdb callers from already captured binary/package evidence to accompanying-software source coverage, using package and source evidence.
+6. Verify these records against the exact images to be distributed. Preserve differences explicitly; later image packages are not automatically covered.
 
 ## Evidence anchors
 
@@ -54,4 +54,4 @@ All paths are in the retained OS capture. Selected SHA-256s:
 - libidn2 Debian copyright: 32df8170a3c5e55c553f684576a2911e6a0611320ccd7fd65f7dceae26be61ee
 - sqv Debian copyright: b7ae2cde83ad585eae83cded853d125b034fcef480f6c4cee6d9ddd63327181a
 
-`review-evidence.json` records input hashes, all 273 legal hash-check results, exact sqv binary hash and parsed six/65 source-version identities. The original authenticated package-index stanza is retained verbatim separately. This review does not grant legal clearance, attest independent source rebuilds, or declare all corresponding-source obligations satisfied.
+`review-evidence.json` records input hashes, all 273 legal hash-check results, exact sqv binary hash and parsed six/65 source-version identities. The original authenticated package-index stanza is retained verbatim separately. These records do not grant legal clearance, attest independent source rebuilds, or declare all corresponding-source obligations satisfied.

@@ -51,12 +51,12 @@ and script hashes, raw build logs, package metadata/payload hashes and source
 receipts are retained. Output is read from a separate guest disk using read-only
 debugfs after the VM exits. A missing or nonzero guest verdict fails the job.
 
-Successful qualification would establish this package build/test result in this
+Successful qualification establishes this package build/test result in this
 VM. It would not prove independently reproducible binaries, close unrelated
 vulnerabilities, or automatically qualify a runtime image. Build dependencies
 are recorded, not snapshot-locked. The normal source build now binds all four output package hashes to independently
 reproduced bytes and retains VM builder/source custody. Actual-image acceptance
-remains separate from package qualification; no release claim is implied.
+remains separate from package qualification; package checks do not establish release readiness.
 
 Local harness checks do not boot a VM:
 

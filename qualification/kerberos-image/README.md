@@ -1,9 +1,9 @@
 # Source-built Kerberos database integration
 
-The normal `db/Dockerfile` now builds the four Kerberos client-library packages
-from exact source inside the previously qualified disposable Debian TCG guest.
+The `db/Dockerfile` builds the four Kerberos client-library packages
+from exact source inside the disposable Debian TCG guest.
 No prebuilt binary endpoint, GitHub token or expiring Actions artifact is needed.
-The approved PostgreSQL package/ABI and runtime configuration are unchanged.
+The PostgreSQL package/ABI and runtime configuration are unchanged.
 Both PostgreSQL 18.6 and libpq5 directly require libgssapi-krb5-2; removing it is
 not a compatible fix.
 
@@ -44,23 +44,11 @@ can take tens of minutes under TCG. The guest preparation/build budgets remain
 30/120 minutes. Docker may reuse an unchanged successful build layer. Windows
 Docker Desktop end-to-end qualification remains an independent platform check.
 
-The candidate acceptance workflow now tests the ordinary Compose recipe. Its
+The Full integration workflow tests the ordinary Compose recipe. Its
 explicit override changes only the image alias, never the recipe or runtime
 policy. It verifies source/runtime custody and PostgreSQL smoke, then exports
 the stopped image for retained legal notices and bounded component inventory.
-CI time budgets are expanded to accommodate the unchanged upstream tests, not
-to skip or suppress them. Whole-image reproducibility and unrelated CVEs/legal
-reviews remain open; this change does not authorize release or deployment.
+The workflow does not skip or suppress upstream tests. Package qualification
+does not establish whole-image reproducibility, unrelated vulnerability status,
+or license compliance.
 
-## Archived offline candidate
-
-The November 2026 candidate used a pinned VM artifact to build a temporary
-database image. Its preparer, exact ZIP hashes, command sequence and evidence
-are preserved in the [original runbook at beba220](https://github.com/VardrSec/VardrSec/blob/beba220fbb67b7aba57f59c964cea2a5f67dcf50/qualification/kerberos-image/README.md).
-
-The [candidate acceptance run](https://github.com/VardrSec/VardrSec/actions/runs/43071041475)
-exercised that image. Two independent VM builds produced identical bytes for
-the four linux-amd64 Kerberos packages. The comparison covered those packages
-only. See the [first build](https://github.com/VardrSec/VardrSec/actions/runs/43060945526),
-[second build](https://github.com/VardrSec/VardrSec/actions/runs/43068431525) and
-[archived comparison receipt](https://github.com/VardrSec/VardrSec/blob/beba220fbb67b7aba57f59c964cea2a5f67dcf50/qualification/kerberos-image/reproduction-evidence.json).

@@ -1,6 +1,6 @@
 # Support and safety limits
 
-This is source-built development software, not a published Community release.
+This is source-built preview software, not a published Community release.
 Use the pinned component set and documented commands. A successful build or
 completed scan does not certify security, unrestricted platform support or
 release readiness.

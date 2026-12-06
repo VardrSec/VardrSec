@@ -1,8 +1,7 @@
 # Map dependency source-delivery evidence
 
-The [November 11 review and manifests](https://github.com/VardrSec/VardrSec/tree/47084143a51e0e433fa09d53fcb520e09f1dce02/docs)
-document the build examined here. This is not a legal clearance or a
-claim that package metadata proves compliance. The input is the exact API/web
+The [November 11 source inventory and manifests](https://github.com/VardrSec/VardrSec/tree/47084143a51e0e433fa09d53fcb520e09f1dce02/docs)
+document the build examined here. These records do not establish license compliance. The input is the exact API/web
 CycloneDX inventory from image-evidence run 42988221940 (2026-11-11), not a new
 resolution of the direct dependency files. Map source pin:
 `8bde9ff0c919db83c8995f46eac7bd828163892d`.
@@ -44,8 +43,8 @@ license/source and native-bundle review, not an automatic permissive allowlist.
 
 The following exact registry artifacts were downloaded and SHA-512 integrity
 verified against their registry release metadata. Complete package tarballs were
-retained in the review workspace; this table is evidence of inspection, **not**
-proof of delivery to users or linkage into browser bundles.
+retained for inspection; this table does not establish recipient delivery or
+linkage into browser bundles.
 
 | Package | Version | SHA-256 of registry tarball | Inspection |
 |---|---|---|---|
@@ -55,7 +54,7 @@ proof of delivery to users or linkage into browser bundles.
 | `dompurify` | 3.4.17 | `056cbdae276897208b88c21d1d779adfa09ad7be488a2f510a28e900d3bbffe7` | MPL-2.0 OR Apache-2.0 declaration; LICENSE, LICENSE-MPL and source license header retained; no branch selection claimed |
 | `rgbcolor` | 1.0.1 | `51be5b477cbe2b12d89be8d72772c609d005bb4d6b271f6031796ecf18f7ca03` | MIT OR alternate FEEL-FREE declaration; LICENSE.md retained, no interpretation of alternate grant claimed |
 
-### Native web bundle gap is concrete
+### Native web bundle source requirements
 
 The exact libvips npm archive contains just six members: the
 `libvips-cpp.so.8.18.7` binary, glib config header, JS loader, package metadata,
@@ -64,12 +63,12 @@ libraries, including libvips, glib, fribidi, libexif, libheif, librsvg, pango an
 cairo. There are no full LICENSE/COPYING files or corresponding native sources in
 that package. The app repository source archive alone cannot fill this gap.
 
-Before claiming this gate closed: retain the exact sharp-libvips build recipe,
+For complete native source delivery: retain the exact sharp-libvips build recipe,
 patches and library source inputs matching its `versions.json`; retain applicable
 full license/notice material; determine and supply required replacement/relinking
 material for this binary arrangement; and verify delivery in the final image or
 accompanying release bundle. A list of upstream links to moving branches is not
-that evidence. This review does not change the image or select a new dependency.
+that evidence.
 
 ### Pinned native recipe recovered
 
@@ -100,9 +99,8 @@ The sole missing sdist is **psycopg-binary 3.3.6**: official PyPI metadata conta
 zero sdists. `psycopg` 3.3.6 source was retained separately, but it is **not**
 automatically substituted as complete source for the binary wheel or its bundled
 native libraries. Recover and verify that wheel's exact upstream build inputs,
-patches, libpq/OpenSSL and other native source/notice inventory before closing it.
-No package download failed or was silently skipped. This is a partial source
-bundle, not a completed release gate. Distribution and final wheel/image matching
+patches, libpq/OpenSSL and other native source/notice inventory before claiming complete source delivery.
+No package download failed or was silently skipped. This is a partial source bundle. Distribution and final wheel/image matching
 remain outstanding.
 
 ### Psycopg binary upstream mapping
@@ -136,12 +134,12 @@ rehash-checked against the capture manifest. Bundle SHA-256:
 The archived libvips source manifest records URLs, redirect results,
 local archive-relative paths and hashes. These are hashes of retrieved bytes,
 not an independent upstream checksum attestation or original-build proof.
-The earlier recipe-only manifest remains a historical discovery record.
+The recipe-only manifest does not establish source acquisition.
 
 Unresolved: unvendored librsvg Rust crates (`cargo update --workspace`), mutable
 upstream patch/notice inputs, full toolchain/relinking materials and reproducible
 native builds. The November 11 license review documents the selected final-image
-byte comparison. These source gaps remain open for that build.
+byte comparison. These limitations apply to that build.
 
 ### Linux native recipe inputs captured
 

@@ -1,13 +1,13 @@
 # Runtime notice and native identity evidence
 
 `runtime_notice_evidence.py` consumes a tar stream from a **stopped, never-started**
-container created from the exact candidate image. CI controls container creation,
+container created from the exact image. The caller controls container creation,
 export and cleanup; the collector does not call Docker, start services or load any
 native code. Use freshly built images, not exports of running application/user
 containers.
 
 ```sh
-# CI supplies container_id from docker create of the exact image_id, never starts it.
+# Use docker create with the exact image_id; do not start the container.
 # image_id is docker image inspect --format '{{.Id}}' of that same image.
 set -o pipefail
 docker export "$container_id" | python runtime_notice_evidence.py \
@@ -20,7 +20,7 @@ Output is an exclusively created tar containing `manifest.json` and retained
 legal texts under `notices/`. No raw export is retained. Bind its tar SHA-256,
 manifest `image_id` and `distribution_commit` to the corresponding image-evidence
 receipt. The collector validates identifier syntax, **not** Docker provenance:
-CI must ensure the exported container's inspected image ID matches the receipt.
+The caller must ensure the exported container's inspected image ID matches the receipt.
 Do not reuse evidence across rebuilt images even if the image tag is unchanged.
 
 ## Exact retention boundary
@@ -75,8 +75,7 @@ files/archives are retained verbatim, never decompressed or claimed inspected;
 `release_clearance` and `coverage_complete` are always false. Neither a zero exit
 status nor the presence of a license filename is legal approval.
 
-Tests use synthetic tar inputs only. Actual candidate-image extraction belongs in
-CI and remains unverified until that run and its artifact/receipt checks succeed.
+Tests use synthetic tar inputs only. Verification of an actual image requires a successful collection and matching artifact/receipt checks.
 
 ## Native source verification in CI
 

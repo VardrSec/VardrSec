@@ -1,7 +1,7 @@
 # Encrypted recovery packages
 
 Use official [age v1.3.2](https://github.com/FiloSottile/age/releases/tag/v1.3.2)
-on PATH for encryption commands. This slice uses native X25519 recipient/identity
+on PATH for encryption commands. Encryption uses native X25519 recipient/identity
 files and age's existing authenticated streaming format. It implements no cipher,
 key derivation or proprietary encrypted format. Normal installation, diagnostics
 and plaintext restore commands still work without age.
@@ -79,6 +79,4 @@ the same protection and credential review as any [recovery bundle](recovery.md).
 
 Age protects confidentiality and integrity; it does not identify the creator of
 a package. Accept trusted backups, retain recovery identities independently, and
-prove decryption plus restoration before relying on an encrypted backup. No
-plaintext or private-key artifact is uploaded by CI. Fresh OS trust acceptance is
-a separate test from backup encryption.
+prove decryption plus restoration before relying on an encrypted backup. A successful decryption does not verify operating-system certificate trust.

@@ -4,7 +4,7 @@ This is the canonical CLI-only source-built path using the **same Runner and
 Gate** as Full, without Map, PostgreSQL, an account or an API key. For the web
 workspace, use the separate [Full installation](installation.md). No automatic
 history or identity migration connects the modes; keep their checkouts and state
-separate. This is development software, not a published Community release.
+separate. This is a source-built installation, not a published Community release.
 
 Follow steps 1–3 for a signed Gate assessment, then keep the state and issuer
 backups in step 4. Finite Recon and the local assistant are optional workflows
@@ -179,7 +179,7 @@ This path supports the fixed HTTP Gate assessment and explicit finite Recon
 profile described below. The older Recon projection remains dormant; execution
 requires the separately compiled profile and verified managed tool bytes.
 Controlled execution across suspend/resume is not qualified. Broader Recon,
-independent benchmarks and release review remain outside this workflow’s claims.
+independent benchmark validation are outside this workflow’s guarantees.
 
 ## Optional workflows
 
