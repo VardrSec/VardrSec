@@ -152,6 +152,22 @@ class PipxRemovalTests(unittest.TestCase):
                 uninstall.remove_pipx_launchers(((path, digest),))
             self.assertFalse(path.exists())
 
+    def test_post_uninstall_launcher_cleanup_stays_with_selected_packages(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            previewed = root / "vardrmap.exe"
+            selected = root / "vardrrunner.exe"
+            unrelated = root / "vardrgate.exe"
+            for path in (previewed, selected, unrelated):
+                path.write_bytes(path.name.encode("ascii"))
+            candidates = tuple((path, uninstall._sha256(path))
+                               for path in (previewed, selected, unrelated))
+            with patch("uninstall_files.inspect_pipx_launchers", return_value=candidates):
+                uninstall.remove_pipx_launchers((candidates[0],), package_names=("vardrrunner",))
+            self.assertFalse(previewed.exists())
+            self.assertFalse(selected.exists())
+            self.assertTrue(unrelated.is_file())
+
     @patch("uninstall_files.shutil.which", return_value="pipx")
     @patch("uninstall_files.subprocess.run")
     def test_removes_only_dedicated_runner_package(self, run, which):
