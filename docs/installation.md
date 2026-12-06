@@ -488,23 +488,37 @@ from outside the checkout. The same command works for Full and Mapless.
 
 Uninstall permanently deletes the selected VardrSec installation, including
 VardrMap accounts and engagements, Docker resources and installation images,
-verified pipx environments for VardrRunner, VardrGate, and VardrMap (including
-suffixed environments and their injections), and the current user's
-`~/.vardrmap` profile. On Windows it removes matching stale pipx launchers
-whose interpreter environment is gone. The profile can
-contain local history, documents, and tool files. The command also removes
-the Git checkout when it can verify that it is a clean clone with no unpublished
-commits or local files outside the removal plan.
-It also checks sibling `VardrRunner`, `VardrGate`, and `VardrMap` Git clones.
-The preview lists which clones qualify for deletion and which have local work
-or linked worktrees that need to be kept.
-On Windows, it recognizes the standalone Gate binary in
-`%LOCALAPPDATA%\Programs\VardrGate` when Go can verify its build metadata.
-It also removes matching VardrGate 0.1.0 release documents from that folder.
+installation-local state, and the command registered to that checkout.
+The command also removes the Git checkout when it can verify that it is a
+clean clone with no unpublished commits or local files outside the removal plan.
 
 Run `vardrsec uninstall --dry-run` to see the list before deleting anything.
 Omit `-y` to review the same list and confirm it interactively. Windows
 may still ask you to approve removing the certificate from your account.
+
+Native tools and sibling repositories can be shared by independent projects
+and are **preserved by default**. For deliberate legacy/development cleanup,
+preview the optional additional scopes separately:
+
+```powershell
+vardrsec uninstall --include-native --include-component-checkouts --dry-run
+```
+
+- `--include-native` additionally selects verified pipx environments for
+  VardrRunner, VardrGate and VardrMap (including suffixes and injections),
+  verified orphaned Windows pipx launchers, recognized standalone Windows
+  Gate files, and the current user's shared `~/.vardrmap` profile. This
+  can delete native assessment history, documents and tools used by other
+  installations. Back up anything needed before opting in.
+- `--include-component-checkouts` additionally selects verified clean
+  sibling VardrMap, VardrRunner and VardrGate clones. Clones with unpublished
+  commits, uncommitted files or linked worktrees are retained. A clean clone
+  may still be an independent project: only use this option when you intend
+  to remove it.
+
+Use either flag alone or both together. Rerun the same selected command
+without `--dry-run` to review and confirm. Neither flag searches arbitrary
+directories or removes other Compose projects.
 
 To remove an older installation, run the command from a checkout containing the
 uninstaller and add `--installation "PATH-TO-THE-OLD-INSTALLATION"`.
@@ -524,9 +538,10 @@ or this checkout’s uninstall receipt from the same Docker engine.
 Separately imported browser certificates require removal in
 that browser’s settings. A restored copy using the same CA shares its trust.
 
-The preview reports separately installed Runner or Gate executables found on
-`PATH` whose installation it could not verify. Remove those through their original
-installation method. Docker build cache, external backups and exports, and
+The preview reports separately installed component executables found on
+`PATH` that are outside its selected removal scope. Use the explicit native
+cleanup option for verified legacy tools, or remove independent tools through
+their original installation method. Docker build cache, external backups and exports, and
 credentials stored in the operating system's credential manager are managed
 separately. Clone the distribution again to reinstall after checkout removal.
 
