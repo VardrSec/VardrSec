@@ -17,7 +17,6 @@ jobs:
     name: Package pinned account source
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    environment: component-source-read
     permissions:
       contents: read
     outputs:
@@ -35,20 +34,15 @@ jobs:
         run: |
           revision=$(jq -er '.components.map | select(.repository == "VardrSec/VardrMap") | .commit | select(test("^[0-9a-f]{40}$"))' versions.json)
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
-      - name: Check out the pinned account source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: VardrSec/VardrMap
-          ref: ${{ steps.pin.outputs.revision }}
-          path: account-source
-          ssh-key: ${{ secrets.VARDRSEC_MAP_READ_KEY }}
-          persist-credentials: false
       - id: archive
         name: Archive only the tracked backend files
         env:
           REVISION: ${{ steps.pin.outputs.revision }}
         run: |
-          test "$(git -C account-source rev-parse HEAD)" = "$REVISION"
+          git init --quiet --bare account-source
+          GIT_TERMINAL_PROMPT=0 git -c credential.helper= -C account-source fetch --quiet --no-tags --depth=1 \
+            https://github.com/VardrSec/VardrMap.git "$REVISION"
+          test "$(git -C account-source rev-parse 'FETCH_HEAD^{commit}')" = "$REVISION"
           git -C account-source archive --format=tar -o "$RUNNER_TEMP/account-backend.tar" "$REVISION" backend
           digest=$(sha256sum "$RUNNER_TEMP/account-backend.tar" | cut -d ' ' -f 1)
           echo "sha256=$digest" >> "$GITHUB_OUTPUT"
