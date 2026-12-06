@@ -298,8 +298,13 @@ rebuild the frontend. Bindings remain loopback-only.
 
 ## Explicit certificate trust
 
-Caddy generates an installation-specific CA in its persistent proxy-data volume
-and renews leaf certificates. Compose cannot enroll the host browser's trust store.
+The local HTTPS proxy (Caddy) generates an installation-specific CA in its
+persistent proxy-data volume and renews leaf certificates. Newly generated roots
+use the name **VardrSec Local Root CA**, with a VardrSec Local Intermediate CA.
+Existing stored roots retain their certificate identity, including the older
+Caddy Local Authority name; the branding change does not rotate them. The name
+alone is not proof of authenticity. Compose does not enroll the host browser's
+trust store.
 The documented checks do not qualify every certificate lifecycle scenario; see
 [support limits](limitations.md).
 Only `trust/root.crt`, the public root, is exported; its private key stays in the
@@ -317,9 +322,14 @@ affects only that client invocation and does not configure a browser. Keep
 certificate validation enabled in either case.
 
 **Windows (current user).** After an interactive Full install, select **Yes** in
-the Finish setup dialog to trust the displayed CA for your Windows account, then
-approve any consent prompt from Windows. The default is **No**. The installer
-prints the enrolled certificate's thumbprint for removal. With services running,
+the Finish setup dialog only if you wish to trust the verified CA for your
+Windows account. Setup explains why local HTTPS needs a CA, the trust scope,
+and the upcoming Windows warning. Compare the SHA-1 thumbprint in that warning
+with the one displayed by VardrSec (SHA-1 is the Windows identifier, not the
+integrity check; setup also displays the SHA-256 fingerprint). Approve the
+native prompt only if they match. The default is **No**; you may decline and
+configure trust later. The installer prints the enrolled certificate's
+thumbprint for removal. With services running,
 you can return to these prompts from the installed folder:
 
 ```powershell
