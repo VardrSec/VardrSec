@@ -91,6 +91,54 @@ $binding.Installation = $env:TEST_INSTALL
                 self.assertEqual(output, ["absent", "registered", "absent"])
                 self.assertFalse(self.module_file.exists())
 
+    def test_runner_command_forwards_arguments_and_exit_code(self):
+        for shell in self.shells:
+            with self.subTest(shell=shell):
+                self.run_ps(shell, "& $env:TEST_HELPER -Action Register -Python $env:TEST_PYTHON @binding")
+                output = self.run_ps(shell, r"""
+vardrrunner
+vardrrunner --help
+vardrrunner -help
+$values = @('jobs', 'run', '--flag', 'a b', '', 'c" d', 'C:\path with space\', 'a&b')
+vardrrunner @values
+vardrrunner fail
+$global:LASTEXITCODE
+""")
+                self.assertEqual([json.loads(item) for item in output[:-1]], [
+                    ["--runner-cli"], ["--runner-cli", "--help"], ["--runner-cli", "--help"],
+                    ["--runner-cli", "jobs", "run", "--flag", "a b", "", 'c" d',
+                     "C:\\path with space\\", "a&b"],
+                    ["--runner-cli", "fail"],
+                ])
+                self.assertEqual(output[-1], "7")
+                self.run_ps(shell, "& $env:TEST_HELPER -Action Remove @binding")
+                self.assertFalse(self.module_file.exists())
+
+    def test_legacy_owned_module_upgrades_and_foreign_runner_is_preserved(self):
+        # Reconstruct the exact recognized v1 template; migration must not
+        # overwrite a foreign module or depend on uninstalling the platform.
+        source = HELPER.read_text(encoding="utf-8")
+        legacy = source.split("$legacyTemplate = @'\n", 1)[1].split("\n'@", 1)[0]
+        self.module_file.parent.mkdir(parents=True, exist_ok=True)
+        prefix = "# VardrSec distribution command v1 "
+        original = (prefix + json.dumps({"installation": str(self.installation),
+                                        "python": sys.executable}) + "\n" + legacy).encode("utf-8-sig")
+        self.module_file.write_bytes(original)
+        shell = self.shells[0]
+        self.run_ps(shell, """
+function global:vardrrunner { 'independent runner' }
+& $env:TEST_HELPER -Action Register -Python $env:TEST_PYTHON @binding
+""", succeeds=False)
+        self.assertEqual(self.module_file.read_bytes(), original)
+        output = self.run_ps(shell, """
+& $env:TEST_HELPER -Action Inspect @binding
+& $env:TEST_HELPER -Action Register -Python $env:TEST_PYTHON @binding
+vardrrunner --help
+& $env:TEST_HELPER -Action Remove @binding
+""")
+        self.assertEqual(output, ["registered", '["--runner-cli", "--help"]'])
+        self.assertFalse(self.module_file.exists())
+
     def test_explicit_owner_switch_refreshes_loaded_command_and_protects_other_checkout(self):
         shell = self.shells[0]
         other = self.installation.parent / "other"
@@ -180,7 +228,7 @@ function global:vardrsec { 'other tool' }
                 foreign = documents / "PowerShell" / "Modules" / "VardrSec" / "VardrSec.psm1"
                 foreign.parent.mkdir(parents=True, exist_ok=True)
                 header, template = self.module_file.read_bytes().split(b"\n", 1)
-                prefix = "# VardrSec distribution command v1 "
+                prefix = "# VardrSec distribution command v2 "
                 metadata = json.loads(header.decode("utf-8-sig")[len(prefix):])
                 metadata["installation"] = str(other)
                 original = (prefix + json.dumps(metadata) + "\n").encode("utf-8") + template

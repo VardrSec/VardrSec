@@ -50,7 +50,8 @@ class PowerShellInstallerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("--full", (self.root / "vardrsec.log").read_text())
         for invocation, expected in (("vardrsec --help", "--help"), ("vardrsec uninstall --dry-run", "--dry-run"),
-                                     ("vardrsec export-ca", "export-ca")):
+                                     ("vardrsec export-ca", "export-ca"),
+                                     ("vardrrunner --help", "--runner-cli")):
             with self.subTest(invocation=invocation):
                 result = self.ps("-Command", invocation)
                 self.assertEqual(result.returncode, 0, result.stderr)

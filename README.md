@@ -47,8 +47,12 @@ Use `vardrsec <command> --help` for its options and examples. Help uses subtle
 terminal colors when supported; set `NO_COLOR=1` in the environment to disable
 colors. Redirected output remains plain text. On Ubuntu,
 run `python3 vardrsec.py --help` or `python3 vardrsec.py advanced --help` from
-the checkout. Full uses the Map dashboard and the documented Runner workflow;
-Mapless uses the bundled Runner through its existing wrapper. From outside
+the checkout. Full uses the Map dashboard and the documented Runner workflow.
+After Windows command registration, `vardrrunner --help` and `vardrrunner` access
+the installed container CLI directly from PowerShell. Mapless uses that CLI for
+ordinary work (`vardrrunner doctor --standalone --offline` for local diagnostics).
+Use the existing `vardrsec runner` wrapper for staged host input/output,
+authority volumes and network grants. On Ubuntu, continue using `./runner.sh`. From outside
 the checkout, use `vardrsec uninstall` to remove the
 installation and its local data. On Ubuntu pass the path to the checkout's
 `vardrsec.py` to `python3` followed by `uninstall`.

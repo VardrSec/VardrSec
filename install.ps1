@@ -47,5 +47,5 @@ try {
     if (-not $registerOnly) { [Console]::Error.WriteLine('Installation succeeded. To retry command setup, run .\install.ps1 --register-command.') }
     exit 1
 }
-Write-Output 'PowerShell command ready. Type vardrsec --help.'
+Write-Output 'PowerShell commands ready. Type vardrsec --help or vardrrunner --help.'
 exit 0

@@ -226,6 +226,78 @@ class LifecycleTests(unittest.TestCase):
                 vardrsec.main()
             self.assertEqual(output.getvalue(), '{"healthy": true}\n')
 
+    def test_registered_runner_uses_existing_dispatch_and_preserves_arguments(self):
+        for argv in ([], ["--help"], ["jobs", "run", "--yes"],
+                     ["workspace", "create", "name with spaces", "--destination", "literal path"]):
+            with self.subTest(argv=argv), tempfile.TemporaryDirectory() as directory:
+                with (
+                    patch.object(vardrsec, "ROOT", Path(directory)),
+                    patch.object(sys, "argv", ["vardrsec.py", "--runner-cli", *argv]),
+                    patch.object(vardrsec, "verify_component_installation") as verify,
+                    patch("updater.operation_guard", return_value=contextlib.nullcontext()) as guard,
+                    patch.object(vardrsec, "dispatch") as dispatch,
+                ):
+                    vardrsec.main()
+                    verify.assert_called_once()
+                    guard.assert_called_once_with(Path(directory), "runner")
+                    args = dispatch.call_args.args[0]
+                    self.assertEqual(args.action, "runner")
+                    self.assertTrue(args.component_cli)
+                    self.assertEqual(args.runner_args, argv)
+                    self.assertIsNone(args.destination)
+
+    def test_registered_runner_rejects_unpinned_checkout_before_dispatch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with (patch.object(vardrsec, "ROOT", root),
+                  patch.object(sys, "argv", ["vardrsec.py", "--runner-cli", "--help"]),
+                  patch("updater.operation_guard", return_value=contextlib.nullcontext()),
+                  patch.object(vardrsec, "dispatch") as dispatch):
+                with self.assertRaisesRegex(ValueError, "frozen"):
+                    vardrsec.main()
+                dispatch.assert_not_called()
+
+    def test_registered_runner_bare_uses_real_cli_not_compose_default_help(self):
+        with patch.object(vardrsec, "compose", return_value=subprocess.CompletedProcess([], 0)) as compose:
+            vardrsec.invoke_runner(argparse.Namespace(runner_args=[], component_cli=True))
+        self.assertEqual(compose.call_args.args,
+                         ("run", "--rm", "--no-deps", "--pull", "never", "runner", "--"))
+
+    def test_registered_runner_queue_still_uses_egress_guard(self):
+        with (patch.object(vardrsec, "read_mode", return_value="full"),
+              patch.object(vardrsec, "guarded_queue_run",
+                           return_value=subprocess.CompletedProcess([], 0)) as guarded,
+              patch.object(vardrsec, "compose") as compose):
+            vardrsec.invoke_runner(argparse.Namespace(runner_args=["jobs", "run"], component_cli=True))
+        guarded.assert_called_once()
+        self.assertEqual(guarded.call_args.args[3], ["jobs", "run"])
+        compose.assert_not_called()
+
+    def test_registered_runner_checks_frozen_mapless_project_and_image(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            vardrsec.write_mode(root, "mapless")
+            image = "sha256:" + "a" * 64
+            (root / ".active-images.mapless.json").write_text(json.dumps({
+                "name": "test-mapless", "services": {"runner": {"image": image}},
+            }))
+            model = {"name": "test-mapless", "services": {"runner": {"image": image}},
+                     "volumes": {"runner-state": {"name": "test-mapless_runner-state"}}}
+            with (patch.object(vardrsec, "ROOT", root),
+                  patch.dict(os.environ, {}, clear=True),
+                  patch.object(vardrsec, "compose", return_value=subprocess.CompletedProcess(
+                      [], 0, stdout=json.dumps(model))) as compose,
+                  patch.object(vardrsec, "run") as run):
+                vardrsec.verify_component_installation()
+                run.assert_called_once_with("docker", "image", "inspect", image, capture_output=True)
+                compose.reset_mock()
+                run.reset_mock()
+                os.environ["COMPOSE_PROJECT_NAME"] = "other-project"
+                with self.assertRaisesRegex(ValueError, "different Compose project"):
+                    vardrsec.verify_component_installation()
+                compose.assert_not_called()
+                run.assert_not_called()
+
     def test_command_help_is_branded_and_scoped(self):
         expected = {
             "install": ("--full", "--mapless", "--username", "--runner-subnet"),
