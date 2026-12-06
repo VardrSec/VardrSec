@@ -477,17 +477,28 @@ them. Never use `down --volumes` on a retained installation. Core start/stop com
 
 ## Uninstall VardrSec
 
-In PowerShell, run this from any folder to remove the registered installation:
+In PowerShell, open a folder outside the installation and run:
 
 ```powershell
-vardrsec uninstall
+vardrsec uninstall -y
 ```
 
-On Ubuntu or macOS, run `python3 ./vardrsec.py uninstall` from the installation folder. Both Full and Mapless
-use the same command. It lists the Docker resources and local files it found.
-Answer **y** to permanently erase the listed data, including accounts, engagements
-and Runner history in this installation. To see the list without making changes,
-add `--dry-run`. Use `-y` or `--yes` to skip VardrSec’s confirmation. Windows
+On Ubuntu or macOS, run `python3 /path/to/vardrsec/vardrsec.py uninstall -y`
+from outside the checkout. The same command works for Full and Mapless.
+
+Uninstall permanently deletes the selected VardrSec installation, including
+VardrMap accounts and engagements, Docker resources and installation images,
+verified pipx environments for VardrRunner and VardrGate (including their
+injections), and the current user's `~/.vardrmap` profile. The profile can
+contain local history, documents, and tool files. The command also removes
+the Git checkout when it can verify that it is a clean clone with no unpublished
+commits or local files outside the removal plan.
+On Windows, it recognizes the standalone Gate binary in
+`%LOCALAPPDATA%\Programs\VardrGate` when Go can verify its build metadata.
+It also removes matching VardrGate 0.1.0 release documents from that folder.
+
+Run `vardrsec uninstall --dry-run` to see the list before deleting anything.
+Omit `-y` to review the same list and confirm it interactively. Windows
 may still ask you to approve removing the certificate from your account.
 
 To remove an older installation, run the command from a checkout containing the
@@ -506,14 +517,11 @@ or this checkout’s uninstall receipt from the same Docker engine.
 Separately imported browser certificates require removal in
 that browser’s settings. A restored copy using the same CA shares its trust.
 
-Docker-based Runner and Gate are included in the uninstall. If you also installed
-VardrRunner separately with pipx, add `--include-pipx-runner` to remove that
-package and any packages injected into that pipx environment. Interactive
-uninstall also offers this choice. The preview names
-them. Its independent host profile can contain other work. Docker’s shared build
-cache is kept. The source checkout,
-backups, exports, and files that the command identifies as user-owned stay on
-disk. You can reinstall from the same checkout.
+The preview reports separately installed Runner or Gate executables found on
+`PATH` whose installation it could not verify. Remove those through their original
+installation method. Docker build cache, external backups and exports, and
+credentials stored in the operating system's credential manager are managed
+separately. Clone the distribution again to reinstall after checkout removal.
 
 ## First assessment walkthrough
 

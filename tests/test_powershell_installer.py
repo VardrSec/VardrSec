@@ -70,6 +70,9 @@ class PowerShellInstallerTests(unittest.TestCase):
     def test_real_cli_help_and_uninstall_in_an_empty_checkout(self):
         for source in ROOT.glob("*.py"):
             shutil.copyfile(source, self.root / source.name)
+        with (self.root / "uninstall_files.py").open("a") as fixture:
+            fixture.write("\ndef inspect_pipx_package(package): return False\ndef runner_profile(): return None\n"
+                          "def inspect_windows_gate(): return ()\n")
         installer = self.ps("-File", str(self.root / "install.ps1"), "--register-command")
         self.assertEqual(installer.returncode, 0, installer.stderr)
         for invocation in ("vardrsec --help", "vardrsec doctor --help", "vardrsec uninstall --help"):

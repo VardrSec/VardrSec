@@ -8,10 +8,10 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import shutil
 import ssl
 import stat
 import subprocess
-import sys
 import tempfile
 
 from installation_mode import read_mode, read_project
@@ -134,26 +134,6 @@ def _powershell_command(root, action):
     return result.stdout.strip() == "registered"
 
 
-def _select_pipx_runner(args):
-    if args.include_pipx_runner:
-        return uninstall_files.inspect_pipx_runner()
-    if args.yes or args.dry_run or not (sys.stdin.isatty() and sys.stdout.isatty()):
-        return False
-    try:
-        packages = uninstall_files.inspect_pipx_runner()
-    except (OSError, ValueError, subprocess.SubprocessError):
-        print("Could not verify a separate pipx VardrRunner environment. It will be kept.")
-        return False
-    if packages:
-        try:
-            reply = input(f"Also remove the separate pipx environment ({', '.join(packages)})? [y/N] ")
-        except EOFError:
-            return False
-        if reply.strip().lower() in ("y", "yes"):
-            return packages
-    return False
-
-
 def uninstall(root, args):
     project = installed_project(root)
     files = uninstall_files.inspect_files(root)
@@ -162,7 +142,17 @@ def uninstall(root, args):
     docker = uninstall_docker.plan(root, project, run=run_docker) if project else None
     exported = exported_ca(root)
     registered = _powershell_command(root, "Inspect")
+    tools = ("vardrrunner", "vardrgate")
+    packages = [package for tool in tools if (package := uninstall_files.inspect_pipx_package(tool))]
+    standalone_gate = uninstall_files.inspect_windows_gate() if os.name == "nt" else ()
+    profile = uninstall_files.runner_profile()
+    checkout = uninstall_files.clean_checkout(root, files)
     print(f"Installation folder: {root}")
+    print("Uninstall permanently removes the listed VardrSec, VardrMap, VardrRunner, and VardrGate files and data.")
+    if checkout:
+        print(f"Remove the Git checkout, including its source files: {root}")
+    elif os.path.lexists(root / ".git"):
+        print(f"Git checkout kept because it could not be verified as a clean VardrSec clone: {root}")
     if docker:
         print(f"Docker project: {project}")
         _show("Containers", docker.container_names or docker.containers)
@@ -175,20 +165,29 @@ def uninstall(root, args):
     _show("Kept", files.retained)
     if registered:
         print("Remove the current user's vardrsec PowerShell command for this checkout.")
-    pipx_runner = _select_pipx_runner(args)
-    if pipx_runner:
-        _show("Packages in the separate pipx VardrRunner environment", pipx_runner)
-        print("The independent Runner profile (~/.vardrmap) stays on disk.")
+    for package in packages:
+        _show(f"Packages in the pipx {package[0]} environment", package)
+    _show("Standalone Windows VardrGate files", [path for path, _ in standalone_gate])
+    if profile:
+        print(f"Remove the VardrRunner profile, including settings and local files: {profile}")
+    for tool in tools:
+        if not any(package[0] == tool for package in packages) and (executable := shutil.which(tool)) and (
+            not standalone_gate or Path(executable).resolve() != standalone_gate[0][0].resolve()
+        ):
+            print(f"Separately installed executable requires removal through its original install method: {executable}")
     if exported is not None:
         print("Public CA SHA-256: " + hashlib.sha256(exported).digest().hex(":").upper())
     if exported is not None or (docker and (docker.proxy_id or docker.proxy_volume)):
         print("Remove this installation's exact CA from the host trust store.")
-    if not (docker or files.files or files.caches or exported or pipx_runner or registered):
+    if not (docker or files.files or files.caches or exported or packages or standalone_gate or
+            profile or registered or checkout):
         print("No installed distribution state found.")
         return
     if args.dry_run:
         print("Preview only. No changes made.")
         return
+    if checkout and Path.cwd().resolve().is_relative_to(root):
+        raise ValueError("Change to a folder outside this checkout, then run vardrsec uninstall again.")
     if not args.yes:
         try:
             confirmed = input("Permanently uninstall the items above? [y/N] ").strip().lower()
@@ -209,14 +208,18 @@ def uninstall(root, args):
             files = replace(files, files=tuple(name for name in files.files if name != "trust/root.crt"))
     if docker:
         uninstall_docker.remove(root, project, expected=docker, run=run_docker)
-    if pipx_runner:
-        uninstall_files.remove_pipx_runner(pipx_runner)
+    for package in packages:
+        uninstall_files.remove_pipx_package(package)
+    if standalone_gate:
+        uninstall_files.remove_windows_gate(standalone_gate)
+    if profile:
+        uninstall_files.remove_runner_profile(profile)
     uninstall_files.remove_files(root, files)
     if registered:
         _powershell_command(root, "Remove")
     if docker:
         (root / uninstall_docker.RETRY).unlink(missing_ok=True)
-    print("VardrSec uninstalled. The distribution checkout is available for a fresh install.")
+    return checkout
 
 
 def main(root, argv):
@@ -225,8 +228,7 @@ def main(root, argv):
                         help="Uninstall an older distribution from its installation folder")
     parser.add_argument("--dry-run", action="store_true", help="Preview the installation and resources to remove")
     parser.add_argument("-y", "--yes", action="store_true", help="Skip the VardrSec uninstall confirmation")
-    parser.add_argument("--include-pipx-runner", action="store_true",
-                        help="Also uninstall this user's separate pipx vardrrunner package")
+    parser.add_argument("--include-pipx-runner", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--ca-sha256", type=_fingerprint, metavar="FINGERPRINT",
                         help="Verify a remaining public certificate against its originally recorded SHA-256")
     args = parser.parse_args(argv)
@@ -237,11 +239,16 @@ def main(root, argv):
             parser.error("--installation must point to a VardrSec installation folder")
     if os.path.lexists(root / "snapshot.json"):
         parser.error("This folder contains a recovery snapshot. Select the installed checkout.")
+    root = root.resolve()
     lock = root / ".update-lock"
     if os.path.lexists(lock):
         _regular(lock, 1024)
     try:
         with nullcontext() if args.dry_run else updater.installation_lock(root):
-            uninstall(root, args)
+            checkout = uninstall(root, args)
+        if checkout is not None:
+            if checkout:
+                uninstall_files.remove_checkout(root)
+            print("VardrSec uninstalled.")
     except (OSError, subprocess.SubprocessError) as error:
         raise ValueError(f"Uninstall stopped: {error}. Correct the problem and rerun uninstall.") from None

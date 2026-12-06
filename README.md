@@ -38,8 +38,9 @@ Both guides use the exact component pins. Normal startup does not execute
 assessments. Managed workers are a separate opt-in after Full setup.
 
 After Windows setup, type `vardrsec --help` in PowerShell to see the available
-commands. Use `vardrsec uninstall` to remove that installation. On Ubuntu run
-`python3 vardrsec.py uninstall` from the installation folder.
+commands. From outside the checkout, use `vardrsec uninstall` to remove the
+installation and its local data. On Ubuntu pass the path to the checkout's
+`vardrsec.py` to `python3` followed by `uninstall`.
 The command lists what it will remove and asks for confirmation. See
 [uninstalling VardrSec](docs/installation.md#uninstall-vardrsec).
 

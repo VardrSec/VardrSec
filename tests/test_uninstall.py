@@ -21,7 +21,7 @@ class UninstallTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = Path(tmp.name).resolve()
         self.env = self.root / ".env"
         self.env.write_text("POSTGRES_PASSWORD=a\nBACKEND_JWT_SECRET=b\nAUTH_SECRET=c\n"
                             "COMPOSE_PROJECT_NAME=first\nCOMPOSE_PROJECT_NAME=recorded\n")
@@ -40,6 +40,9 @@ class UninstallTests(unittest.TestCase):
         self.remove_docker = stack.enter_context(patch("uninstall_docker.remove"))
         self.read_ca = stack.enter_context(patch("uninstall._docker_ca", return_value=self.der))
         self.untrust = stack.enter_context(patch("uninstall_trust.remove_trust"))
+        stack.enter_context(patch("uninstall_files.inspect_pipx_package", return_value=False))
+        stack.enter_context(patch("uninstall_files.runner_profile", return_value=None))
+        stack.enter_context(patch("uninstall_files.inspect_windows_gate", return_value=()))
         self.out = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
 
     def cli(self, *args):
@@ -113,8 +116,8 @@ class UninstallTests(unittest.TestCase):
         (self.root / ".active-images.json").write_text('{"services":{}}')
         receipt = self.root / uninstall_docker.RETRY
         args = ("--include-pipx-runner", "--yes", "--ca-sha256", hashlib.sha256(self.der).hexdigest())
-        with patch("uninstall_files.inspect_pipx_runner", return_value=("vardrrunner",)), \
-             patch("uninstall_files.remove_pipx_runner", side_effect=[ValueError("pipx failed"), None]):
+        with patch("uninstall_files.inspect_pipx_package", side_effect=lambda name: (name,) if name == "vardrrunner" else False), \
+             patch("uninstall_files.remove_pipx_package", side_effect=[ValueError("pipx failed"), None]):
             with self.assertRaisesRegex(ValueError, "pipx failed"):
                 self.cli(*args)
             self.read_ca.assert_called_once_with("proxy", "/data", self.socket)
@@ -150,7 +153,7 @@ class UninstallTests(unittest.TestCase):
         self.untrust.assert_called_once_with(self.der)
         self.inventory.assert_not_called()
 
-    def test_mapless_pipx_removal_requires_opt_in(self):
+    def test_mapless_pipx_removal_is_part_of_uninstall(self):
         self.env.unlink()
         self.cert.unlink()
         from installation_mode import write_mode
@@ -158,11 +161,11 @@ class UninstallTests(unittest.TestCase):
         (self.root / ".active-images.mapless.json").write_text(
             '{"name":"ml","services":{"runner":{"image":"sha256:' + "a" * 64 + '"}}}')
         self.inventory.return_value = uninstall_docker.DockerPlan("daemon", (), (), (), (), (), None, None, ())
-        with patch("uninstall_files.inspect_pipx_runner", return_value=("vardrrunner", "mcp")) as pipx, \
-             patch("uninstall_files.remove_pipx_runner") as remove:
+        with patch("uninstall_files.inspect_pipx_package", side_effect=lambda name: (name, "mcp") if name == "vardrrunner" else False), \
+             patch("uninstall_files.remove_pipx_package") as remove:
             self.cli("--dry-run")
-            pipx.assert_not_called()
-            self.cli("--include-pipx-runner", "--yes")
+            remove.assert_not_called()
+            self.cli("-y")
             remove.assert_called_once_with(("vardrrunner", "mcp"))
         self.untrust.assert_not_called()
         self.inventory.assert_called_with(self.root, "ml", run=ANY)
