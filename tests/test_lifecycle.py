@@ -84,6 +84,18 @@ class LifecycleTests(unittest.TestCase):
                             self.assertNotIn(flag, definitions)
             self.assertEqual(list(Path(directory).iterdir()), [])
 
+    def test_worker_help_uses_the_registered_command_name(self):
+        import worker_cli
+
+        for argv, prefix in ((["--help"], "vardrsec worker"),
+                             (["status", "--help"], "vardrsec worker status")):
+            with self.subTest(argv=argv), contextlib.redirect_stdout(io.StringIO()) as out:
+                with self.assertRaises(SystemExit) as exit:
+                    worker_cli.parser().parse_args(argv)
+                self.assertEqual(exit.exception.code, 0)
+                self.assertTrue(out.getvalue().startswith("usage: " + prefix))
+                self.assertNotIn("vardrsec.py", out.getvalue())
+
     def test_install_mode_without_command_has_actionable_error(self):
         for mode in ("--full", "--mapless"):
             with self.subTest(mode=mode):
