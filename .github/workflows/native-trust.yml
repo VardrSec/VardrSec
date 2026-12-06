@@ -3,10 +3,17 @@ on:
   pull_request:
   push:
     branches: [main]
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
+  guides:
+    uses: ./.github/workflows/guide-changes.yml
   native-store:
+    needs: guides
+    if: ${{ !cancelled() && needs.guides.outputs.run_native_trust != 'false' }}
     strategy:
       fail-fast: false
       matrix:
@@ -35,6 +42,8 @@ jobs:
       - name: Verify actual native certificate enrollment and removal
         run: python tests/native_trust/acceptance.py
   ubuntu-finish:
+    needs: guides
+    if: ${{ !cancelled() && needs.guides.outputs.run_native_trust != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

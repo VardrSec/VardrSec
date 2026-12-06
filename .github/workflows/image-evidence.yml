@@ -3,6 +3,9 @@ on:
   pull_request:
   push:
     branches: [main]
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
@@ -10,14 +13,14 @@ jobs:
     uses: ./.github/workflows/guide-changes.yml
   database:
     needs: guides
-    if: ${{ !cancelled() && needs.guides.outputs.guide_only != 'true' }}
+    if: ${{ !cancelled() && needs.guides.outputs.run_images != 'false' }}
     uses: ./.github/workflows/database-cache.yml
     secrets:
       VARDRSEC_DB_CACHE_KEY: ${{ secrets.VARDRSEC_DB_CACHE_KEY }}
   collect-evidence:
     needs: [guides, database, component-inputs]
     if: >-
-      ${{ !cancelled() && needs.guides.outputs.guide_only != 'true' &&
+      ${{ !cancelled() && needs.guides.outputs.run_images != 'false' &&
       (needs.database.result == 'success' || needs.database.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 180
@@ -285,7 +288,7 @@ jobs:
 
   component-inputs:
     needs: guides
-    if: ${{ !cancelled() && needs.guides.outputs.guide_only != 'true' }}
+    if: ${{ !cancelled() && needs.guides.outputs.run_images != 'false' }}
     uses: ./.github/workflows/component-inputs.yml
     secrets:
       VARDRSEC_MAP_READ_KEY: ${{ secrets.VARDRSEC_MAP_READ_KEY }}
