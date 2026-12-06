@@ -38,8 +38,13 @@ def validate(config):
     authorities = apps["pki"].get("certificate_authorities", {})
     if (
         set(authorities) != {"local"}
-        or set(authorities["local"]) != {"install_trust"}
-        or authorities["local"]["install_trust"] is not False
+        or authorities["local"].get("install_trust") is not False
+        or authorities["local"] != {
+            "install_trust": False,
+            "name": "VardrSec Local Authority",
+            "root_common_name": "VardrSec Local Root CA",
+            "intermediate_common_name": "VardrSec Local Intermediate CA",
+        }
     ):
         raise ValueError(
             "The fixture must never install host trust or load operator CA keys"
@@ -240,6 +245,12 @@ def check(caddy, caddyfile, work):
                     )
                     try:
                         context = wait_for_tls(process, case, listener)
+                        # The fresh fixture must present the branded root, not merely
+                        # accept the new configuration syntax.
+                        roots = context.get_ca_certs()
+                        assert len(roots) == 1 and (
+                            ("commonName", "VardrSec Local Root CA"),
+                        ) in roots[0]["subject"], "Unexpected generated root identity"
                         header = {
                             "alg": "RS256",
                             "nonce": "fixture-nonce",
