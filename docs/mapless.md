@@ -60,8 +60,10 @@ help automatically. Use `vardrsec --help` to show it again and
 CLI work after registration, use `vardrrunner --help`, `vardrrunner` or
 `vardrrunner doctor --standalone --offline`. The existing shell wrappers remain
 available from the checkout. For signing-volume access, controlled execution
-and host file transfers, use the explicit distribution wrapper below. No
-independent Runner installation is needed.
+and host file transfers, use `vardrrunner --host --help` to discover the host
+options. In the examples below, registered users can replace `python3 vardrsec.py runner`
+with `vardrrunner --host`, keeping the options, separator and reviewed inputs unchanged.
+In PowerShell quote the separator as `'--'`. No independent Runner installation is needed.
 The mode marker selects the Mapless model on subsequent commands. Installation
 builds the pinned Runner/Gate toolkit and creates a stopped Runner container.
 Nuclei is not bundled; its [optional native Runner path](../README.md#optional-nuclei)

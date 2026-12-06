@@ -66,7 +66,13 @@ own help; `vardrrunner jobs run` takes the same guarded Full queue path as
 `vardrsec runner '--' jobs run`. A bare `vardrrunner` opens Runner's own console
 when a terminal is attached; start Full queue jobs from the host shell instead, since
 the console has no host egress bootstrap. For reviewed host files, credential
-environment references and explicit network grants, follow the existing wrapper examples.
+environment references and explicit network grants, use `vardrrunner --host --help`
+to discover the distribution options. Put those options before `--` and Runner
+arguments (including optional `--env NAME` references) after it. For example,
+`vardrrunner --host '--' --help` reaches Runner's own help in PowerShell.
+The existing `vardrsec runner` wrapper examples below remain valid; replace
+`vardrsec runner` with `vardrrunner --host` after registration. Do not pass secret
+values in command arguments. Quote the separator as `'--'` in Windows PowerShell.
 Registration refuses existing independent commands rather than overwriting them.
 Do not update the bundled Runner independently of the distribution.
 For an existing checkout, pull the update and run `.\install.ps1 --register-command`
