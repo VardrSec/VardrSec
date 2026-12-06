@@ -3,14 +3,14 @@ on:
   workflow_call:
     secrets:
       VARDRSEC_MAP_READ_KEY:
-        required: true
+        required: false
       VARDRSEC_RUNNER_READ_KEY:
-        required: true
+        required: false
       VARDRSEC_GATE_READ_KEY:
-        required: true
+        required: false
     outputs:
       artifact-id:
-        description: Private artifact containing the three pinned Git trees and their tip objects
+        description: Artifact containing the three pinned Git trees and their tip objects
         value: ${{ jobs.package.outputs.artifact-id }}
 permissions:
   contents: read
@@ -22,9 +22,22 @@ jobs:
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
-      - name: Require a private same-repository run
-        if: github.event.repository.private != true || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)
+      - name: Require a trusted repository event
+        if: >-
+          !contains(fromJSON('["push","pull_request","workflow_dispatch"]'), github.event_name) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)
         run: exit 1
+      - name: Verify current repository visibility
+        id: access
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          visibility=$(gh api "repos/$GITHUB_REPOSITORY" --jq .visibility)
+          case "$visibility:$EVENT_PRIVATE" in
+            public:false|private:true) echo "visibility=$visibility" >> "$GITHUB_OUTPUT" ;;
+            *) echo '::error::Repository visibility differs from the triggering event or is unsupported'; exit 1 ;;
+          esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -33,24 +46,27 @@ jobs:
             scripts/ci/component_inputs.py
           sparse-checkout-cone-mode: false
       - id: fetch
-        name: Fetch exact commits with per-repository read access
+        name: Fetch exact commits from the declared component repositories
         shell: bash
         env:
-          MAP_KEY: ${{ secrets.VARDRSEC_MAP_READ_KEY }}
-          RUNNER_KEY: ${{ secrets.VARDRSEC_RUNNER_READ_KEY }}
-          GATE_KEY: ${{ secrets.VARDRSEC_GATE_READ_KEY }}
+          VISIBILITY: ${{ steps.access.outputs.visibility }}
+          MAP_KEY: ${{ steps.access.outputs.visibility == 'private' && secrets.VARDRSEC_MAP_READ_KEY || '' }}
+          RUNNER_KEY: ${{ steps.access.outputs.visibility == 'private' && secrets.VARDRSEC_RUNNER_READ_KEY || '' }}
+          GATE_KEY: ${{ steps.access.outputs.visibility == 'private' && secrets.VARDRSEC_GATE_READ_KEY || '' }}
         run: |
           set -euo pipefail
           umask 077
           keys=$(mktemp -d "$RUNNER_TEMP/component-keys.XXXXXXXX")
           trap 'rm -rf -- "$keys"' EXIT
-          : "${MAP_KEY:?Missing VardrMap deploy key}" "${RUNNER_KEY:?Missing VardrRunner deploy key}" "${GATE_KEY:?Missing VardrGate deploy key}"
-          printf '%s\n' "$MAP_KEY" > "$keys/map"
-          printf '%s\n' "$RUNNER_KEY" > "$keys/runner"
-          printf '%s\n' "$GATE_KEY" > "$keys/gate"
-          unset MAP_KEY RUNNER_KEY GATE_KEY
-          # GitHub's published ED25519 SSH host key.
-          printf '%s\n' 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$keys/known_hosts"
+          if [[ "$VISIBILITY" == private ]]; then
+            : "${MAP_KEY:?Missing VardrMap deploy key}" "${RUNNER_KEY:?Missing VardrRunner deploy key}" "${GATE_KEY:?Missing VardrGate deploy key}"
+            printf '%s\n' "$MAP_KEY" > "$keys/map"
+            printf '%s\n' "$RUNNER_KEY" > "$keys/runner"
+            printf '%s\n' "$GATE_KEY" > "$keys/gate"
+            unset MAP_KEY RUNNER_KEY GATE_KEY
+            # GitHub's published ED25519 SSH host key.
+            printf '%s\n' 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$keys/known_hosts"
+          fi
 
           sources=$(mktemp -d "$RUNNER_TEMP/component-sources.XXXXXXXX")
           fetch_component() {
@@ -59,11 +75,17 @@ jobs:
               '.components[$name] | select(.repository == $repo) | .commit | select(test("^[0-9a-f]{40}$"))' versions.json)
             mirror="$sources/$name.git"
             git init --quiet --bare "$mirror"
-            printf -v ssh_command '%q ' ssh -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes \
-              -o IdentityAgent=none -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null \
-              -o "UserKnownHostsFile=$keys/known_hosts" -i "$keys/$name"
-            GIT_SSH_COMMAND="$ssh_command" git --git-dir="$mirror" fetch --quiet --no-tags --depth=1 \
-              "git@github.com:VardrSec/$repo.git" "$sha:refs/heads/pinned"
+            if [[ "$VISIBILITY" == public ]]; then
+              env -i PATH="$PATH" HOME="$sources" GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https \
+                git -c credential.helper= -c http.followRedirects=false --git-dir="$mirror" fetch --quiet --no-tags --depth=1 \
+                "https://github.com/VardrSec/$repo.git" "$sha:refs/heads/pinned"
+            else
+              printf -v ssh_command '%q ' ssh -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes \
+                -o IdentityAgent=none -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null \
+                -o "UserKnownHostsFile=$keys/known_hosts" -i "$keys/$name"
+              GIT_SSH_COMMAND="$ssh_command" git --git-dir="$mirror" fetch --quiet --no-tags --depth=1 \
+                "git@github.com:VardrSec/$repo.git" "$sha:refs/heads/pinned"
+            fi
             test "$(git --git-dir="$mirror" rev-parse 'refs/heads/pinned^{commit}')" = "$sha"
           }
           fetch_component map VardrMap
