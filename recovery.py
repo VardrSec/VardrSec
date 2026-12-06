@@ -41,6 +41,8 @@ MAPLESS_FILES = (
 )
 LAUNCHER_FILES = ("install.ps1", "install.sh", "runner.ps1", "runner.sh")
 POWERSHELL_COMMAND = "powershell_command.ps1"
+LINUX_COMMAND = "linux_command.py"
+COMMAND_HELPERS = (POWERSHELL_COMMAND, LINUX_COMMAND)
 ONBOARDING_FILES = ("worker_prepare.py", "worker_job.py", "worker_build.py")
 TRUST_HELPERS = ("windows_trust.py", "ubuntu_trust.py")
 UNINSTALL_FILES = ("uninstall.py", "uninstall_docker.py", "uninstall_files.py", "uninstall_trust.py")
@@ -377,13 +379,14 @@ def launcher_files(root):
         (root / name).is_symlink() or not (root / name).is_file() for name in present
     )):
         raise ValueError("Installation launchers must be a complete regular-file set")
-    helper = root / POWERSHELL_COMMAND
-    if os.path.lexists(helper):
-        info = helper.lstat()
-        if (not stat.S_ISREG(info.st_mode)
-                or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
-            raise ValueError(f"{POWERSHELL_COMMAND} must be a regular file")
-        present += (POWERSHELL_COMMAND,)
+    for name in COMMAND_HELPERS:
+        helper = root / name
+        if os.path.lexists(helper):
+            info = helper.lstat()
+            if (not stat.S_ISREG(info.st_mode)
+                    or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                raise ValueError(f"{name} must be a regular file")
+            present += (name,)
     return present
 
 
@@ -616,10 +619,10 @@ def snapshot_files(version, *, metadata=None):
         if version not in (5, 6) or not set(LAUNCHER_FILES).issubset(recorded):
             raise ValueError("Snapshot launchers must be complete")
         scripts += LAUNCHER_FILES
-    if POWERSHELL_COMMAND in recorded:
+    if recorded.intersection(COMMAND_HELPERS):
         if version not in (5, 6):
-            raise ValueError("The PowerShell command helper requires a Full or Mapless snapshot")
-        scripts += (POWERSHELL_COMMAND,)
+            raise ValueError("Command helpers require a Full or Mapless snapshot")
+        scripts += tuple(name for name in COMMAND_HELPERS if name in recorded)
     if recorded.intersection(ONBOARDING_FILES):
         if version != 5 or not set(ONBOARDING_FILES).issubset(recorded):
             raise ValueError("Snapshot managed onboarding helpers must be complete")
