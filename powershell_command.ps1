@@ -17,8 +17,8 @@ if ($recoverDocuments) {
 $roots = @(if ($ModuleRoot) {
     [IO.Path]::GetFullPath($ModuleRoot)
 } elseif ($documents) {
-    [IO.Path]::Combine($documents, 'WindowsPowerShell\Modules')
-    [IO.Path]::Combine($documents, 'PowerShell\Modules')
+    [IO.Path]::Combine($documents, 'WindowsPowerShell', 'Modules')
+    [IO.Path]::Combine($documents, 'PowerShell', 'Modules')
 } elseif ($Action -eq 'Register') {
     throw 'Cannot locate the current user Documents folder for PowerShell modules.'
 })
@@ -68,8 +68,15 @@ if ($recoverDocuments) {
     if ($profile) {
         $profilePrefix = [IO.Path]::GetFullPath($profile).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
         $roots += @($searched | Where-Object {
-            $_.StartsWith($profilePrefix, [StringComparison]::OrdinalIgnoreCase) -and
-            $_ -match '[\\/](WindowsPowerShell|PowerShell)[\\/]Modules$'
+            if ($_ -notmatch '[\\/](WindowsPowerShell|PowerShell)[\\/]Modules$' -or
+                -not $_.StartsWith($profilePrefix, [StringComparison]::OrdinalIgnoreCase)) { return $false }
+            # A junction in an inferred root can redirect cleanup outside the profile.
+            for ($path = $_; $path.StartsWith($profilePrefix, [StringComparison]::OrdinalIgnoreCase);
+                 $path = [IO.Path]::GetDirectoryName($path)) {
+                $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+                if (-not $item -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+            }
+            return $true
         })
     }
     $roots = @($roots | Sort-Object -Unique)

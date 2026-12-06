@@ -123,6 +123,28 @@ class CleanSlateTests(unittest.TestCase):
         self.assertTrue(self.profile.is_dir())
         self.assertTrue(self.receipt.is_file())
 
+    def test_component_cleanup_keeps_local_files_history_and_submodules(self):
+        for name in ("VardrRunner", "VardrGate", "VardrMap"):
+            path = self.home / name
+            self.git("clone", "--quiet", "--no-hardlinks", str(self.root), str(path))
+            self.git("-C", str(path), "remote", "set-url", "origin", f"https://github.com/VardrSec/{name}.git")
+        lock = self.home / "VardrRunner" / ".update-lock"
+        lock.write_text("independent component state")
+        gate = self.home / "VardrGate"
+        self.git("-C", str(gate), "commit", "--allow-empty", "-qm", "unpublished work")
+        self.git("-C", str(gate), "reset", "--hard", "origin/main")
+        component = self.home / "VardrMap"
+        self.git("-C", str(component), "update-index", "--add", "--cacheinfo",
+                 "160000,1111111111111111111111111111111111111111,nested")
+        self.git("-C", str(component), "commit", "-qm", "add submodule")
+        self.git("-C", str(component), "update-ref", "refs/remotes/origin/main", "HEAD")
+
+        self.invoke(["--include-component-checkouts", "-y"])
+
+        self.assertEqual(lock.read_text(), "independent component state")
+        self.assertTrue((gate / ".git" / "logs" / "HEAD").is_file())
+        self.assertTrue((component / ".git").is_dir())
+
 
 class StandaloneGateTests(unittest.TestCase):
     def test_removes_recognized_gate_and_release_document_only(self):

@@ -129,7 +129,7 @@ function global:vardrsec { 'other tool' }
         self.run_ps(shell, "& $env:TEST_HELPER -Action Remove @binding")
         self.assertEqual(self.module_file.read_text(), original)
 
-    def missing_documents_helper(self, configured):
+    def missing_documents_helper(self, configured, profile=None):
         # Simulate the known-folder API results without modifying the registry
         # or the real user's Documents folder.
         helper = self.installation.parent / "missing-documents.ps1"
@@ -137,7 +137,7 @@ function global:vardrsec { 'other tool' }
         for expression, value in (
             ("[Environment]::GetFolderPath('MyDocuments')", ""),
             ("[Environment]::GetFolderPath('MyDocuments', 'DoNotVerify')", configured),
-            ("[Environment]::GetFolderPath('UserProfile', 'DoNotVerify')", str(self.installation.parent)),
+            ("[Environment]::GetFolderPath('UserProfile', 'DoNotVerify')", str(profile or self.installation.parent)),
         ):
             self.assertIn(expression, source)
             source = source.replace(expression, "'" + value.replace("'", "''") + "'")
@@ -199,3 +199,26 @@ $env:PSModulePath += ';' + {quoted} + ';' + {ignored}
                 self.assertEqual(foreign.read_bytes(), original)
                 self.assertEqual((unrelated / "VardrSec" / "VardrSec.psm1").read_bytes(),
                                  self.module_file.read_bytes())
+
+    def test_missing_documents_keeps_modules_reached_through_profile_junction(self):
+        shell = self.shells[0]
+        self.run_ps(shell, "& $env:TEST_HELPER -Action Register -Python $env:TEST_PYTHON @binding")
+        profile = self.installation.parent / "profile"
+        profile.mkdir()
+        script = self.missing_documents_helper("", profile=profile)
+        quoted = "'" + str(profile).replace("'", "''") + "'"
+        outside = self.installation.parent / "shared documents"
+        module = outside / "PowerShell" / "Modules" / "VardrSec" / "VardrSec.psm1"
+        module.parent.mkdir(parents=True)
+        shutil.copyfile(self.module_file, module)
+        output = self.run_ps(shell, f"""
+$profile = {quoted}
+$shared = Join-Path (Split-Path $profile) 'shared documents'
+$junction = Join-Path $profile 'old documents'
+New-Item -ItemType Junction -Path $junction -Target $shared | Out-Null
+$env:PSModulePath += ';' + (Join-Path $junction 'PowerShell/Modules')
+& {script} -Action Inspect -Installation $env:TEST_INSTALL
+& {script} -Action Remove -Installation $env:TEST_INSTALL
+""")
+        self.assertEqual(output, ["absent"])
+        self.assertEqual(module.read_bytes(), self.module_file.read_bytes())

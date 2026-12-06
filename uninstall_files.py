@@ -332,14 +332,19 @@ def clean_checkout(root, files, repository="VardrSec"):
         remote = f"vardrsec/{repository.lower()}".encode()
         if origin.removesuffix(b".git") not in (b"https://github.com/" + remote, b"git@github.com:" + remote):
             return False
-        if git("rev-list", "HEAD", "--branches", "--tags", "--not", "--remotes=origin").strip():
+        component = repository != "VardrSec"
+        refs = ("--all", "--reflog") if component else ("--branches", "--tags")
+        if git("rev-list", "HEAD", *refs, "--not", "--remotes=origin", "--max-count=1").strip():
             return False
         if git("stash", "list").strip():
             return False
         if any(entry[:1].islower() or entry.startswith(b"S ")
                for entry in git("ls-files", "-v", "-z").split(b"\0")):
             return False
-        allowed = {*files.files, ".update-lock", ".uninstall-docker.json"}
+        # A sibling's submodules can contain their own refs and local work.
+        if component and any(entry.startswith(b"160000 ") for entry in git("ls-files", "--stage", "-z").split(b"\0")):
+            return False
+        allowed = set() if component else {*files.files, ".update-lock", ".uninstall-docker.json"}
         for entry in git("status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored").split(b"\0"):
             if not entry:
                 continue
