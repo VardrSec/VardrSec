@@ -398,7 +398,7 @@ CLI_GROUPS = (
     }),
     ("Assessment tools", {
         "runner": "Pass a command to the installed VardrRunner.",
-        "worker": "Manage the optional local worker.",
+        "worker": "Manage the optional local worker (Full only).",
         "mcp-config": "Print the local Runner configuration for an MCP client.",
     }),
     ("Backup, recovery and updates", {
@@ -442,25 +442,25 @@ CLI_EXAMPLES = {
                   "vardrsec bootstrap --username operator"),
     "backup": ("Protect backups: they can contain credentials and assessment data.",
                "vardrsec backup --destination backup-dir\n"
-               "vardrsec backup --destination encrypted-backup --recipient AGE_RECIPIENT"),
+               "vardrsec backup --destination encrypted-backup.age --recipient AGE_RECIPIENT"),
     "restore": ("Restore into a new folder and a distinct project; use a trusted backup.",
                 "vardrsec restore --backup backup-dir --destination restored --project vardrsec-restore-demo"),
     "seal-backup": ("Use an age recipient; see docs/encrypted-backups.md.",
-                    "vardrsec seal-backup --backup backup-dir --destination sealed --recipient AGE_RECIPIENT"),
+                    "vardrsec seal-backup --backup backup-dir --destination sealed.age --recipient AGE_RECIPIENT"),
     "unseal-backup": ("Use the corresponding private age identity; protect the decrypted output.",
-                      "vardrsec unseal-backup --backup sealed --destination unsealed --identity identity.txt"),
+                      "vardrsec unseal-backup --backup sealed.age --destination unsealed --identity identity.txt"),
     "update": ("Use the controlled update procedure in docs/updates.md; do not update by reinstalling.",
-               "vardrsec update --candidate candidate-dir --backup backup-dir\n"
-               "    --destination rehearsal-dir --project vardrsec-restore-demo"),
+               "vardrsec update --candidate candidate.json --backup backup-dir --destination rehearsal-dir "
+               "--project vardrsec-restore-demo"),
     "cancel-update": ("Cancel the pending controlled update; see docs/updates.md.", "vardrsec cancel-update"),
     "runner": (
         "Put distribution options before -- and Runner arguments after it.\n"
-        "Pass environment variable names, never secret values, with --env NAME.\n"
+        "After --, optionally pass --env NAME before Runner's command; never pass secret values.\n"
         "In Windows PowerShell, quote the separator as '--'.\n"
         "Controlled execution requires reviewed input documents and an empty Runner command.\n"
         "See docs/mapless.md or docs/installation.md before executing assessments.",
         "vardrsec runner -- --help\n"
-        "vardrsec runner -- heartbeat\n"
+        "vardrsec runner -- workspace --help\n"
         "vardrsec runner '--' --help    (Windows PowerShell)",
     ),
 }
@@ -490,7 +490,7 @@ def add_cli_options(parser, command=None):
     option("--project", ("restore", "update"), required_for=("restore", "update"),
            help="New, distinct Compose project (vardrsec-restore-NAME)")
     option("--candidate", ("update",), required_for=("update",), type=Path,
-           help="Prepared candidate distribution checkout")
+           help="Path to the reviewed candidate JSON manifest")
     option("--recipient", ("backup", "seal-backup"), required_for=("seal-backup",),
            help="age encryption recipient")
     option("--identity", ("unseal-backup",), required_for=("unseal-backup",), type=Path,
@@ -593,14 +593,14 @@ def main():
             options = options[:options.index("--")]
         if "-h" in options or "--help" in options:
             show_command_help(command)
-            return
+            raise SystemExit(0)
     parser = argparse.ArgumentParser(
         prog="vardrsec",
         usage="%(prog)s <command> [options]",
         description=cli_overview(),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("action", choices=CLI_COMMANDS, help=argparse.SUPPRESS)
+    parser.add_argument("action", metavar="COMMAND", choices=CLI_COMMANDS, help=argparse.SUPPRESS)
     add_cli_options(parser)
     if argv in (["--full"], ["--mapless"]):
         parser.error(f"{argv[0]} requires install. Example: vardrsec install {argv[0]}")
