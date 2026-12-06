@@ -47,7 +47,7 @@ class CleanSlateTests(unittest.TestCase):
         return prompts, remove, output.getvalue()
 
     def test_preview_and_decline_preserve_packages_profile_and_checkout(self):
-        for args, replies in ((["--dry-run"], []), ([], ["n"])):
+        for args, replies in ((["--include-native", "--dry-run"], []), (["--include-native"], ["n"])):
             with self.subTest(args=args):
                 prompts, remove, output = self.invoke(args, replies)
                 self.assertEqual(prompts.call_count, len(replies))
@@ -59,12 +59,31 @@ class CleanSlateTests(unittest.TestCase):
                 self.assertIn("Remove the Git checkout", output)
 
     def test_yes_removes_both_packages_profile_and_clean_checkout(self):
-        prompts, remove, output = self.invoke(["-y"])
+        prompts, remove, output = self.invoke(["--include-native", "-y"])
         prompts.assert_not_called()
         self.assertEqual(remove.call_args_list, [call(("vardrrunner", "mcp")), call(("vardrgate",))])
         self.assertFalse(self.profile.exists())
         self.assertFalse(self.root.exists())
         self.assertIn("VardrSec uninstalled.", output)
+
+    def test_default_uninstall_preserves_native_profile_and_clean_sibling(self):
+        runner = self.home / "VardrRunner"
+        self.git("clone", "--quiet", "--no-hardlinks", str(self.root), str(runner))
+        subprocess.run(["git", "-C", str(runner), "remote", "set-url", "origin",
+                        "https://github.com/VardrSec/VardrRunner.git"], check=True)
+        _, remove, output = self.invoke(["-y"])
+        remove.assert_not_called()
+        self.assertTrue(self.profile.is_dir())
+        self.assertTrue((runner / ".git").is_dir())
+        self.assertFalse(self.root.exists())
+        self.assertIn("Native tools and shared Runner profile kept", output)
+        self.assertIn("Sibling component checkouts kept", output)
+
+    def test_legacy_runner_opt_in_does_not_remove_gate_or_profile(self):
+        _, remove, _ = self.invoke(["--include-pipx-runner", "-y"])
+        remove.assert_called_once_with(("vardrrunner", "mcp"))
+        self.assertTrue(self.profile.is_dir())
+        self.assertFalse(self.root.exists())
 
     def test_dirty_checkout_keeps_user_documents(self):
         notes = self.root / "notes.md"
@@ -89,7 +108,9 @@ class CleanSlateTests(unittest.TestCase):
                             "https://github.com/VardrSec/" + path.name + ".git"], check=True)
         notes = gate / "notes.md"
         notes.write_text("local work")
-        _, _, output = self.invoke(["-y"])
+        _, remove, output = self.invoke(["--include-component-checkouts", "-y"])
+        remove.assert_not_called()
+        self.assertTrue(self.profile.exists())
         self.assertFalse(runner.exists())
         self.assertTrue(notes.is_file())
         self.assertIn("Remove verified clean component checkouts", output)
