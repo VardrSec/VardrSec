@@ -161,7 +161,7 @@ def parser():
                "See docs/local-managed-setup.md before enabling a managed worker.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    actions = result.add_subparsers(dest="action", required=True, parser_class=Parser)
+    actions = result.add_subparsers(prog="vardrsec worker", dest="action", required=True, parser_class=Parser)
     prepare = actions.add_parser("prepare", help="Explicitly prepare issuer custody and public worker metadata; never start work")
     for name in ("private-root", "admission-root", "worker-image", "issuer-id", "context", "credential-file"):
         prepare.add_argument("--" + name)
