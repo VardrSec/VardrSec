@@ -52,6 +52,11 @@ Both installers delegate to `vardrsec.py install --mapless`. The remaining
 examples use `python3 vardrsec.py`; in PowerShell use `vardrsec` and use one line
 instead of Bash's `\` continuations. Type a standalone `--` separator as `'--'`
 so PowerShell passes it through. Keep the returned workspace ID.
+Use `vardrsec --help` for distribution lifecycle management and
+`vardrsec advanced --help` for additional operations, or use the equivalent
+`python3 vardrsec.py` commands on Ubuntu. For ordinary assessment work,
+use the existing Runner wrapper (`.\runner.ps1 --help` in PowerShell or
+`./runner.sh --help` on Ubuntu); no independent Runner installation is needed.
 The mode marker selects the Mapless model on subsequent commands. Installation
 builds the pinned Runner/Gate toolkit and creates a stopped Runner container.
 Nuclei is not bundled; its [optional native Runner path](../README.md#optional-nuclei)
