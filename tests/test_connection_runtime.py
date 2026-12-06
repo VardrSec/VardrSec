@@ -24,7 +24,7 @@ IDENTITY = "5cd723b9-9525-4206-b8cd-37e60ee5c011"
 class InjectionTests(unittest.TestCase):
     def run_source(self, packet, *, suffix="", environment=None):
         return subprocess.run([sys.executable, "-I", "-B", "-c", runtime.INJECT_SOURCE + "\n" + suffix],
-                              input=packet, text=True, capture_output=True, timeout=5,
+                              input=packet.encode("ascii"), capture_output=True, timeout=5,
                               env=environment)
 
     def test_packet_keeps_key_in_stdin_and_leaves_following_input_untouched(self):
@@ -32,14 +32,15 @@ class InjectionTests(unittest.TestCase):
         result = self.run_source(runtime.packet(KEY) + "command input\n", suffix=source)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), {"present": True, "tail": "command input\n"})
-        self.assertNotIn(KEY, result.stdout + result.stderr + repr(result.args))
+        self.assertNotIn(KEY.encode("ascii"), result.stdout + result.stderr)
+        self.assertNotIn(KEY, repr(result.args))
 
     def test_absent_packet_key_clears_an_inherited_key(self):
         environment = {**os.environ, "VARDRMAP_API_KEY": KEY}
         result = self.run_source(runtime.packet(None), environment=environment,
                                  suffix="print('VARDRMAP_API_KEY' in _vardr_os.environ)")
         self.assertEqual(result.returncode, 0)
-        self.assertEqual(result.stdout.strip(), "False")
+        self.assertEqual(result.stdout.strip(), b"False")
 
     def test_apply_source_accepts_fifo_packet_without_reading_command_stdin(self):
         for value in (runtime.packet(KEY), runtime.packet(KEY).encode("ascii")):
@@ -61,9 +62,9 @@ class InjectionTests(unittest.TestCase):
             with self.subTest(kind=value[:12]):
                 result = self.run_source(value, suffix="print('command reached')")
                 self.assertEqual(result.returncode, 2)
-                self.assertEqual(result.stdout, "")
-                self.assertEqual(result.stderr.strip(), "Runner credential injection refused.")
-                self.assertNotIn(KEY, result.stderr)
+                self.assertEqual(result.stdout, b"")
+                self.assertEqual(result.stderr.strip(), b"Runner credential injection refused.")
+                self.assertNotIn(KEY.encode("ascii"), result.stderr)
 
     def test_host_packet_validation_does_not_include_bad_values(self):
         for key, digest in ((KEY + "\n", None), (False, None), (KEY, "private-value")):

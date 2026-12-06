@@ -26,7 +26,7 @@ class ConnectionUpdateTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
-        self.directory = Path(self.temporary.name)
+        self.directory = Path(self.temporary.name).resolve()
         self.root = self.directory / "installation"
         self.root.mkdir()
         installation_mode.write_mode(self.root, "full")

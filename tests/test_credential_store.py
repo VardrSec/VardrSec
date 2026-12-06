@@ -40,7 +40,7 @@ class SecretServiceTests(unittest.TestCase):
         with patch.object(subprocess, "run", return_value=completed(search_output())) as run:
             self.assertEqual(self.store.read(REFERENCE), PAYLOAD)
         args, kwargs = run.call_args
-        self.assertEqual(args[0], ["/usr/bin/secret-tool", "search", "--all", "application",
+        self.assertEqual(args[0], [str(Path("/usr/bin/secret-tool")), "search", "--all", "application",
                                   "vardrsec", "purpose", "runner-connection", "reference", REFERENCE])
         self.assertNotIn("--unlock", args[0])
         self.assertEqual(kwargs["timeout"], 10)
