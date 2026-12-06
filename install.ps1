@@ -1,6 +1,6 @@
 # Thin installer selector; vardrsec.py owns installation behavior.
 $PSNativeCommandUseErrorActionPreference = $false
-function Usage { Write-Output 'Usage: .\install.ps1 [--full | --mapless] [Python installer arguments]'; Write-Output 'Use .\install.ps1 --register-command to enable vardrsec for an existing checkout.'; Write-Output 'Full: Map interface + Runner/Gate + database/proxy. Mapless: Runner/Gate CLI only.' }
+function Usage { Write-Output 'Usage: .\install.ps1 [--full | --mapless] [Python installer arguments]'; Write-Output 'Use .\install.ps1 --register-command to enable vardrsec and vardrrunner for an existing checkout.'; Write-Output 'Full: Map interface + Runner/Gate + database/proxy. Mapless: Runner/Gate CLI only.' }
 $mode = $null; $help = $false; $registerOnly = $false; $forward = @()
 foreach ($item in $args) {
     switch -CaseSensitive ($item) {

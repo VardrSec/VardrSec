@@ -63,8 +63,11 @@ These commands retain their direct syntax (for example, `vardrsec export-ca`).
 The registered commands `vardrsec` and `vardrrunner` work from any directory and
 in new PowerShell sessions. `vardrrunner --help` displays the pinned Runner's
 own help; `vardrrunner jobs run` takes the same guarded Full queue path as
-`vardrsec runner '--' jobs run`. For reviewed host files, credential environment
-references and explicit network grants, follow the existing wrapper examples.
+`vardrsec runner '--' jobs run`. A bare `vardrrunner` opens Runner's own console
+when a terminal is attached; start Full queue jobs from PowerShell instead, since
+the console has no host egress bootstrap. For reviewed host files, credential
+environment references and explicit network grants, follow the existing wrapper examples.
+Registration refuses existing independent commands rather than overwriting them.
 Do not update the bundled Runner independently of the distribution.
 For an existing checkout, pull the update and run `.\install.ps1 --register-command`
 once from its folder. This also selects which checkout to use if you have several.

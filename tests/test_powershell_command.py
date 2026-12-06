@@ -150,17 +150,23 @@ vardrsec --help
 $binding.Installation = Join-Path (Split-Path $env:TEST_INSTALL) 'other'
 & $env:TEST_HELPER -Action Register -SwitchInstallation -Python $env:TEST_PYTHON @binding
 vardrsec --help
+vardrrunner --help
 $binding.Installation = $env:TEST_INSTALL
 & $env:TEST_HELPER -Action Remove @binding
 vardrsec --help
+vardrrunner --help
 $binding.Installation = Join-Path (Split-Path $env:TEST_INSTALL) 'other'
 & $env:TEST_HELPER -Action Remove @binding
+try { vardrrunner --help; throw 'Runner command unexpectedly ran.' } catch {
+    if ($_.Exception.Message -notmatch 'unregistered') { throw }
+}
 try { vardrsec --help; throw 'Command unexpectedly ran.' } catch {
     if ($_.Exception.Message -notmatch 'unregistered') { throw }
 }
 exit 0
 """)
-        self.assertEqual(output, ['["--help"]', "second checkout", "second checkout"])
+        self.assertEqual(output, ['["--help"]', "second checkout", "second checkout",
+                                  "second checkout", "second checkout"])
         self.assertFalse(self.module_file.exists())
 
     def test_preserves_foreign_modules_and_commands(self):

@@ -189,7 +189,7 @@ def uninstall(root, args):
     _show("Source caches", files.caches)
     _show("Kept", files.retained)
     if registered:
-        print("Remove the current user's vardrsec PowerShell command for this checkout.")
+        print("Remove the current user's vardrsec PowerShell command for this checkout, including vardrrunner if registered.")
     for package in packages:
         _show(f"Packages in the pipx {package[0]} environment", package)
     _show("Orphaned pipx launchers", [path for path, _ in launchers])
