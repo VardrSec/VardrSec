@@ -381,6 +381,175 @@ def _component_sources(names, *, prepare):
         run("git", "-C", str(path), "-c", "core.autocrlf=input", "checkout", "--detach", "FETCH_HEAD")
 
 
+# Help metadata is shared by the overview and command help. The existing flat
+# parser remains the authority for execution and argument validation.
+CLI_GROUPS = (
+    ("Installation and daily use", {
+        "install": "Set up a new Full or Mapless installation.",
+        "start": "Start Full services or prepare the Mapless Runner.",
+        "stop": "Stop services and keep their data.",
+        "doctor": "Run offline diagnostics for this installation.",
+        "uninstall": "Remove this installation and its stored data.",
+    }),
+    ("Account and certificate setup (Full)", {
+        "finish-setup": "Finish certificate trust and sign-in setup.",
+        "bootstrap": "Create the first local account.",
+        "export-ca": "Export the public root certificate.",
+    }),
+    ("Assessment tools", {
+        "runner": "Pass a command to the installed VardrRunner.",
+        "worker": "Manage the optional local worker (Full only).",
+        "mcp-config": "Print the local Runner configuration for an MCP client.",
+    }),
+    ("Backup, recovery and updates", {
+        "backup": "Back up the installation and its data.",
+        "restore": "Restore a backup into a separate installation.",
+        "seal-backup": "Encrypt an existing backup.",
+        "unseal-backup": "Decrypt an encrypted backup.",
+        "update": "Back up the installation, rehearse the update, then apply it.",
+        "cancel-update": "Cancel a pending update.",
+    }),
+    ("Advanced setup and maintenance", {
+        "configure": "Create the local configuration for a Full installation.",
+        "sources": "Fetch the pinned component sources.",
+        "build": "Build the distribution's container images.",
+        "database-role": "Prepare the database account used by the API.",
+        "source-notices": "Collect license notices from the component sources.",
+    }),
+)
+
+CLI_COMMANDS = {name: summary for _, group in CLI_GROUPS for name, summary in group.items()}
+
+CLI_EXAMPLES = {
+    "install": (
+        "Use a fresh checkout for each installation mode. Full is the default.\n"
+        "Full includes Map, Runner, Gate, PostgreSQL and the local HTTPS proxy.\n"
+        "Mapless includes Runner and Gate only. Existing state is not overwritten.",
+        "vardrsec install --full\n"
+        "vardrsec install --mapless",
+    ),
+    "start": ("Retains existing data. Does not start scans or a managed worker.", "vardrsec start"),
+    "stop": ("Retains volumes. Stop and reconcile a separately enabled worker first.", "vardrsec stop"),
+    "doctor": ("Runs diagnostics without starting an assessment.", "vardrsec doctor"),
+    "configure": ("Full only. Creates local secrets and refuses to replace an existing .env.", "vardrsec configure"),
+    "sources": ("Fetches the pinned sources without resetting local changes.", "vardrsec sources\nvardrsec sources --mapless"),
+    "build": ("Build in a separate workspace if the installed images are frozen.", "vardrsec build"),
+    "database-role": ("Full only. An existing database may require a backup before changing its role.",
+                      "vardrsec database-role\nvardrsec database-role --backup backup-dir"),
+    "export-ca": ("Full only. Exports the public CA, not the private key; does not enroll trust.", "vardrsec export-ca"),
+    "finish-setup": ("Full only. Certificate enrollment requires explicit consent.", "vardrsec finish-setup"),
+    "bootstrap": ("Full only. The default username is operator. Enter the password privately.",
+                  "vardrsec bootstrap --username operator"),
+    "backup": ("Protect backups: they can contain credentials and assessment data.",
+               "vardrsec backup --destination backup-dir\n"
+               "vardrsec backup --destination encrypted-backup.age --recipient AGE_RECIPIENT"),
+    "restore": ("Restore into a new folder and a distinct project; use a trusted backup.",
+                "vardrsec restore --backup backup-dir --destination restored --project vardrsec-restore-demo"),
+    "seal-backup": ("Use an age recipient; see docs/encrypted-backups.md.",
+                    "vardrsec seal-backup --backup backup-dir --destination sealed.age --recipient AGE_RECIPIENT"),
+    "unseal-backup": ("Use the corresponding private age identity; protect the decrypted output.",
+                      "vardrsec unseal-backup --backup sealed.age --destination unsealed --identity identity.txt"),
+    "update": ("Use the controlled update procedure in docs/updates.md; do not update by reinstalling.",
+               "vardrsec update --candidate candidate.json --backup backup-dir --destination rehearsal-dir "
+               "--project vardrsec-restore-demo"),
+    "cancel-update": ("Cancel the pending controlled update; see docs/updates.md.", "vardrsec cancel-update"),
+    "runner": (
+        "Put distribution options before -- and Runner arguments after it.\n"
+        "After --, optionally pass --env NAME before Runner's command; never pass secret values.\n"
+        "In Windows PowerShell, quote the separator as '--'.\n"
+        "Controlled execution requires reviewed input documents and an empty Runner command.\n"
+        "See docs/mapless.md or docs/installation.md before executing assessments.",
+        "vardrsec runner -- --help\n"
+        "vardrsec runner -- workspace --help\n"
+        "vardrsec runner '--' --help    (Windows PowerShell)",
+    ),
+}
+
+
+def add_cli_options(parser, command=None):
+    """Register the existing options, or just the relevant ones for a help view."""
+    def option(flag, commands, *, required_for=(), group=None, **kwargs):
+        if command is not None and command not in commands:
+            return
+        if command is None:
+            kwargs["help"] = argparse.SUPPRESS
+        elif command in required_for:
+            kwargs["required"] = True
+        (parser if group is None else group).add_argument(flag, **kwargs)
+
+    option("--username", ("install", "finish-setup", "bootstrap"), default="operator",
+           help="Local account name (default: operator); Full only")
+    option("--generate-password", ("bootstrap",), action="store_true",
+           help="Bootstrap with a securely generated password, shown once")
+    option("--destination", ("backup", "restore", "update", "seal-backup", "unseal-backup"),
+           required_for=("backup", "restore", "update", "seal-backup", "unseal-backup"), type=Path,
+           help="Destination path for the backup, restore, rehearsal or encrypted output")
+    option("--backup", ("database-role", "restore", "update", "seal-backup", "unseal-backup"),
+           required_for=("restore", "update", "seal-backup", "unseal-backup"), type=Path,
+           help="Backup path; for database-role, the required safety backup of an existing database")
+    option("--project", ("restore", "update"), required_for=("restore", "update"),
+           help="New, distinct Compose project (vardrsec-restore-NAME)")
+    option("--candidate", ("update",), required_for=("update",), type=Path,
+           help="Path to the reviewed candidate JSON manifest")
+    option("--recipient", ("backup", "seal-backup"), required_for=("seal-backup",),
+           help="age encryption recipient")
+    option("--identity", ("unseal-backup",), required_for=("unseal-backup",), type=Path,
+           help="Path to the private age identity for decryption")
+    option("--input-directory", ("runner",), type=Path,
+           help="Flat host input directory, staged read-only at /inputs")
+    option("--output-directory", ("runner",), type=Path,
+           help="New private host directory receiving /exports after completion")
+    option("--authority-volume", ("runner",),
+           help="Private issuer volume, only for workspace authority-init/authorize; never execution")
+    option("--network-grant", ("runner",), type=Path,
+           help="Ordinary Full queue only: read-only destination grant for one job")
+    option("--target-network", ("runner",),
+           help="Ordinary Full queue only: isolated bridge for a granted target")
+    option("--controlled", ("runner",), action="store_true",
+           help="Explicit one-job contained local execution")
+    option("--runner-subnet", ("install", "start"),
+           help="Mapless only: optional unused private IPv4 /24 for the Runner bridge")
+    if command in (None, "install", "sources"):
+        modes = parser.add_mutually_exclusive_group()
+        option("--full", ("install",), group=modes, action="store_true",
+               help="Install the complete platform (default)")
+        option("--mapless", ("install", "sources"), group=modes, action="store_true",
+               help=("Fetch only Runner and Gate sources" if command == "sources"
+                     else "Install standalone Runner and Gate without Map, database or proxy"))
+
+
+def show_command_help(command):
+    notes, examples = CLI_EXAMPLES[command]
+    usage = "%(prog)s [options] -- [Runner arguments]" if command == "runner" else None
+    parser = argparse.ArgumentParser(
+        prog=f"vardrsec {command}", usage=usage,
+        description=f"{CLI_COMMANDS[command]}\n\n{notes}",
+        epilog="Examples:\n  " + examples.replace("\n", "\n  "),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    add_cli_options(parser, command)
+    parser.print_help()
+
+
+def cli_overview():
+    width = max(map(len, CLI_COMMANDS))
+    groups = "\n\n".join(
+        title + ":\n" + "\n".join(f"  {name:<{width}}  {summary}" for name, summary in group.items())
+        for title, group in CLI_GROUPS
+    )
+    return (
+        "Manage a VardrSec installation.\n\n"
+        "Examples:\n"
+        "  vardrsec install --full       Install the complete platform\n"
+        "  vardrsec install --mapless    Install standalone Runner and Gate\n"
+        "  vardrsec doctor               Check the installation\n"
+        "  vardrsec uninstall --dry-run  Preview removal (no changes)\n\n"
+        f"Commands:\n{groups}\n\n"
+        "Run vardrsec <command> --help for command-specific options and examples.\n"
+        "Use separate checkouts for Full and Mapless. See docs/installation.md and docs/mapless.md."
+    )
+
+
 def main():
     if sys.argv[1:2] == ["uninstall"]:
         import uninstall
@@ -388,8 +557,9 @@ def main():
         return uninstall.main(ROOT, sys.argv[2:])
     if sys.argv[1:2] == ["mcp-config"]:
         argparse.ArgumentParser(
-            prog="vardrsec.py mcp-config",
+            prog="vardrsec mcp-config",
             description="Print the stdio client configuration for local Runner metadata.",
+            epilog="Example: vardrsec mcp-config",
         ).parse_args(sys.argv[2:])
         server = {
             "command": sys.executable,
@@ -413,63 +583,27 @@ def main():
         if result:
             raise SystemExit(result)
         return
-    commands = {
-        "install": "Set up a new Full or Mapless installation.",
-        "uninstall": "Remove this installation and its stored data.",
-        "start": "Start Full services or prepare the Mapless Runner.",
-        "stop": "Stop services and keep their data.",
-        "doctor": "Run offline diagnostics for this installation.",
-        "configure": "Create the local configuration for a Full installation.",
-        "sources": "Fetch the pinned component sources.",
-        "source-notices": "Collect license notices from the component sources.",
-        "build": "Build the distribution's container images.",
-        "database-role": "Prepare the database account used by the API.",
-        "export-ca": "Export the public root certificate.",
-        "finish-setup": "Finish certificate trust and sign-in setup.",
-        "bootstrap": "Create the first local account.",
-        "backup": "Back up the installation and its data.",
-        "restore": "Restore a backup into a separate installation.",
-        "seal-backup": "Encrypt an existing backup.",
-        "unseal-backup": "Decrypt an encrypted backup.",
-        "update": "Back up the installation, rehearse the update, then apply it.",
-        "cancel-update": "Cancel a pending update.",
-        "runner": "Pass a command to the installed VardrRunner.",
-        "worker": "Manage the optional local worker.",
-        "mcp-config": "Print the local Runner configuration for an MCP client.",
-    }
-    width = max(map(len, commands))
-    rows = "\n".join(f"  {name:<{width}}  {summary}" for name, summary in commands.items())
+    # Only display distribution help before the Runner separator. In particular,
+    # runner -- --help must still reach Runner, not this help view.
+    argv = sys.argv[1:]
+    command = argv[0] if argv else None
+    if command in CLI_EXAMPLES:
+        options = argv[1:]
+        if "--" in options:
+            options = options[:options.index("--")]
+        if "-h" in options or "--help" in options:
+            show_command_help(command)
+            raise SystemExit(0)
     parser = argparse.ArgumentParser(
-        description=f"Manage a VardrSec installation.\n\nCommands:\n{rows}",
+        prog="vardrsec",
+        usage="%(prog)s <command> [options]",
+        description=cli_overview(),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("action", metavar="COMMAND", choices=commands)
-    parser.add_argument("--username", default="operator")
-    parser.add_argument(
-        "--generate-password",
-        action="store_true",
-        help="Bootstrap with a securely generated password, shown once",
-    )
-    parser.add_argument("--destination", type=Path)
-    parser.add_argument("--backup", type=Path)
-    parser.add_argument("--project")
-    parser.add_argument("--candidate", type=Path)
-    parser.add_argument("--recipient")
-    parser.add_argument("--identity", type=Path)
-    parser.add_argument("--input-directory", type=Path, help="Runner-only flat host input directory, staged read-only at /inputs")
-    parser.add_argument("--output-directory", type=Path, help="Runner-only new private host directory receiving /exports after completion")
-    parser.add_argument("--authority-volume", help="Private issuer volume, only for workspace authority-init/authorize; never execution")
-    parser.add_argument("--network-grant", type=Path, help="Ordinary Full queue only: read-only destination grant for one job")
-    parser.add_argument("--target-network", help="Ordinary Full queue only: isolated bridge for a granted target")
-    parser.add_argument("--controlled", action="store_true", help="Runner-only explicit one-job contained local execution")
-    parser.add_argument("--runner-subnet", help="Optional unused private IPv4 /24 for the Mapless Runner bridge")
-    modes = parser.add_mutually_exclusive_group()
-    modes.add_argument("--full", action="store_true", help="Explicitly select a Full installation")
-    modes.add_argument(
-        "--mapless",
-        action="store_true",
-        help="Install standalone Runner and Gate without Map, database or proxy",
-    )
+    parser.add_argument("action", metavar="COMMAND", choices=CLI_COMMANDS, help=argparse.SUPPRESS)
+    add_cli_options(parser)
+    if argv in (["--full"], ["--mapless"]):
+        parser.error(f"{argv[0]} requires install. Example: vardrsec install {argv[0]}")
     args, extra = parser.parse_known_args()
     if args.action == "runner":
         # Everything after `--` belongs to Runner, so none of its options can be
@@ -477,7 +611,7 @@ def main():
         if "--" not in sys.argv[2:]:
             parser.error(
                 "separate Runner's arguments with --, for example: "
-                "python3 vardrsec.py runner -- jobs run"
+                "vardrsec runner -- --help (quote the separator as '--' in Windows PowerShell)"
             )
         args.runner_args = extra
     elif extra:
