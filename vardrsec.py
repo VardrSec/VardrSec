@@ -1,6 +1,7 @@
 """Development distribution lifecycle. Diagnostics remain in VardrRunner."""
 
 import argparse
+from contextlib import contextmanager
 import hashlib
 import ipaddress
 import json
@@ -530,10 +531,85 @@ def add_cli_options(parser, command=None):
                      else "Install standalone Runner and Gate without Map, database or proxy"))
 
 
+def colorize_cli_help(text):
+    """Style an already formatted help message without changing its alignment."""
+    cyan, amber, reset = "\033[36m", "\033[33m", "\033[0m"
+    lines = []
+    for line in text.split("\n"):
+        if line.startswith(("usage:", "Installation mode:")):
+            label, rest = line.split(":", 1)
+            line = cyan + label + ":" + reset + rest
+        elif line and not line[0].isspace() and (
+            line.endswith(":") or line.startswith("VardrSec - ")
+        ):
+            line = cyan + line + reset
+        elif re.match(r"^  \S", line):
+            field, *rest = re.split(r"( {2,})", line[2:], maxsplit=1)
+            first = field.split()[0]
+            if first in CLI_COMMANDS or first == "vardrsec" or first.startswith("-"):
+                line = "  " + amber + field + reset + "".join(rest)
+        lines.append(line)
+    return "\n".join(lines)
+
+
+@contextmanager
+def cli_help_colors(stream):
+    """Use ANSI only for an interactive terminal that supports it."""
+    if ("NO_COLOR" in os.environ or os.environ.get("TERM") == "dumb"
+            or not stream.isatty()):
+        yield False
+        return
+    if os.name != "nt":
+        yield True
+        return
+
+    # Older Windows consoles need virtual terminal processing enabled. Change
+    # only the output handle, only while printing help, and restore its mode.
+    try:
+        import ctypes
+        import msvcrt
+        from ctypes import wintypes
+
+        console = ctypes.WinDLL("kernel32", use_last_error=True)
+        handle = wintypes.HANDLE(msvcrt.get_osfhandle(stream.fileno()))
+        mode = wintypes.DWORD()
+        enabled = bool(console.GetConsoleMode(handle, ctypes.byref(mode)))
+        changed = enabled and not (mode.value & 0x0004)
+        if changed:
+            enabled = bool(console.SetConsoleMode(handle, wintypes.DWORD(mode.value | 0x0004)))
+    except (ImportError, AttributeError, OSError, ValueError):
+        yield False
+        return
+    try:
+        yield enabled
+    finally:
+        if enabled and changed:
+            try:
+                stream.flush()
+            finally:
+                console.SetConsoleMode(handle, mode)
+
+
+class CLIHelpParser(argparse.ArgumentParser):
+    """Apply the same palette to distribution help, not to data or errors."""
+
+    def __init__(self, *args, **kwargs):
+        # Python 3.14+ can color argparse output itself; use one palette only.
+        if sys.version_info >= (3, 14):
+            kwargs["color"] = False
+        super().__init__(*args, **kwargs)
+
+    def print_help(self, file=None):
+        stream = sys.stdout if file is None else file
+        message = self.format_help()
+        with cli_help_colors(stream) as enabled:
+            stream.write(colorize_cli_help(message) if enabled else message)
+
+
 def show_command_help(command):
     notes, examples = CLI_EXAMPLES[command]
     usage = "%(prog)s [options] -- [Runner arguments]" if command == "runner" else None
-    parser = argparse.ArgumentParser(
+    parser = CLIHelpParser(
         prog=f"vardrsec {command}", usage=usage,
         description=f"{CLI_COMMANDS[command]}\n\n{notes}",
         epilog="Examples:\n  " + examples.replace("\n", "\n  "),
@@ -622,7 +698,7 @@ def cli_overview(*, advanced=False, mode=None):
 def main():
     if sys.argv[1:2] == ["advanced"]:
         # Discovery only; existing commands retain their direct invocation syntax.
-        parser = argparse.ArgumentParser(
+        parser = CLIHelpParser(
             prog="vardrsec advanced",
             description=cli_overview(advanced=True, mode=cli_help_mode()),
             formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -673,7 +749,7 @@ def main():
         if "-h" in options or "--help" in options:
             show_command_help(command)
             raise SystemExit(0)
-    parser = argparse.ArgumentParser(
+    parser = CLIHelpParser(
         prog="vardrsec",
         usage="%(prog)s <command> [options]",
         description=cli_overview(mode=cli_help_mode() if argv in (["-h"], ["--help"]) else None),

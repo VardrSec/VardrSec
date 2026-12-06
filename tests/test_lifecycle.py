@@ -2,6 +2,8 @@ import contextlib
 import argparse
 import io
 import json
+import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -132,6 +134,45 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(len(names), len(set(names)))
         self.assertEqual(set(names), expected)
         self.assertEqual(set(vardrsec.CLI_COMMANDS), expected)
+
+    def test_help_palette_preserves_text_and_alignment(self):
+        for advanced in (False, True):
+            with self.subTest(advanced=advanced):
+                parser = vardrsec.CLIHelpParser(
+                    prog="vardrsec",
+                    description=vardrsec.cli_overview(advanced=advanced),
+                    formatter_class=argparse.RawDescriptionHelpFormatter,
+                )
+                plain = parser.format_help()
+                styled = vardrsec.colorize_cli_help(plain)
+                self.assertEqual(re.sub(r"\x1b\[[0-9;]*m", "", styled), plain)
+                self.assertIn("\x1b[36mCommands:\x1b[0m", styled)
+                command = "runner" if advanced else "doctor"
+                self.assertIn(f"\x1b[33m{command}\x1b[0m", styled)
+                self.assertNotIn("\x1b[", plain)
+
+    def test_help_color_respects_terminal_and_opt_out(self):
+        class Terminal(io.StringIO):
+            def isatty(self):
+                return True
+
+        parser = vardrsec.CLIHelpParser(prog="vardrsec")
+        for output, environment in (
+            (io.StringIO(), {"TERM": "xterm"}),
+            (Terminal(), {"NO_COLOR": "1"}),
+            (Terminal(), {"TERM": "dumb"}),
+        ):
+            with self.subTest(environment=environment), patch.dict(os.environ, environment, clear=True):
+                parser.print_help(output)
+                self.assertEqual(output.getvalue(), parser.format_help())
+
+        # Exercise the rendered interactive path independent of host console
+        # availability; actual Windows virtual-terminal support is host-specific.
+        output = Terminal()
+        with patch.object(vardrsec, "cli_help_colors", return_value=contextlib.nullcontext(True)):
+            parser.print_help(output)
+        self.assertIn("\x1b[36musage:\x1b[0m", output.getvalue())
+        self.assertEqual(re.sub(r"\x1b\[[0-9;]*m", "", output.getvalue()), parser.format_help())
 
     def test_command_help_is_branded_and_scoped(self):
         expected = {

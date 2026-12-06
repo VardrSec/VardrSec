@@ -41,7 +41,9 @@ After Windows setup, type `vardrsec --help` in PowerShell for installation,
 management and maintenance commands. Use `vardrsec advanced --help` for
 additional setup, component access and recovery commands. All existing commands
 remain callable directly (for example, `vardrsec runner '--' --help`).
-Use `vardrsec <command> --help` for its options and examples. On Ubuntu,
+Use `vardrsec <command> --help` for its options and examples. Help uses subtle
+terminal colors when supported; set `NO_COLOR=1` in the environment to disable
+colors. Redirected output remains plain text. On Ubuntu,
 run `python3 vardrsec.py --help` or `python3 vardrsec.py advanced --help` from
 the checkout. Full uses the Map dashboard and the documented Runner workflow;
 Mapless uses the bundled Runner through its existing wrapper. From outside
