@@ -291,12 +291,19 @@ def inspect_pipx_launchers():
                  if (digest := _orphaned_launcher(path, venvs)))
 
 
-def remove_pipx_launchers(expected, *, recheck_after_uninstall=False):
+def remove_pipx_launchers(expected, *, package_names=()):
     current = dict(inspect_pipx_launchers())
     for path, digest in expected:
         if os.path.lexists(path) and current.get(path) != digest:
             raise ValueError(f"The pipx launcher changed during uninstall: {path}")
-    for path, digest in (current.items() if recheck_after_uninstall else expected):
+    # A selected pipx environment may leave its own launcher behind. Do not
+    # sweep up newly discovered launchers for packages outside the removal plan.
+    selected = dict(expected)
+    names = {name.casefold() for name in package_names}
+    for path, digest in current.items():
+        if path.stem.casefold() in names:
+            selected[path] = digest
+    for path, digest in selected.items():
         if not os.path.lexists(path):
             continue
         if _kind(path) != "file" or _sha256(path) != digest:
