@@ -46,7 +46,16 @@ class ProxyJWKBoundaryTests(unittest.TestCase):
                         }
                     }
                 },
-                "pki": {"certificate_authorities": {"local": {"install_trust": False}}},
+                "pki": {
+                    "certificate_authorities": {
+                        "local": {
+                            "install_trust": False,
+                            "name": "VardrSec Local Authority",
+                            "root_common_name": "VardrSec Local Root CA",
+                            "intermediate_common_name": "VardrSec Local Intermediate CA",
+                        }
+                    }
+                },
                 "tls": {
                     "automation": {"policies": [{"issuers": [{"module": "internal"}]}]}
                 },
@@ -121,6 +130,16 @@ class ProxyJWKBoundaryTests(unittest.TestCase):
         self.config["apps"]["pki"]["certificate_authorities"]["other"] = {}
         with self.assertRaisesRegex(ValueError, "never install host trust"):
             validate(self.config)
+
+    def test_unreviewed_ca_settings_are_rejected(self):
+        local = self.config["apps"]["pki"]["certificate_authorities"]["local"]
+        for key, value in (("root_common_name", "Unexpected CA"), ("intermediate_lifetime", "30d")):
+            with self.subTest(key=key):
+                config = copy.deepcopy(self.config)
+                config["apps"]["pki"]["certificate_authorities"]["local"][key] = value
+                with self.assertRaisesRegex(ValueError, "never install host trust"):
+                    validate(config)
+        self.assertEqual(local["root_common_name"], "VardrSec Local Root CA")
 
     def test_operator_ca_keys_are_never_loaded_by_the_fixture(self):
         self.config["apps"]["pki"]["certificate_authorities"]["local"]["root"] = {
