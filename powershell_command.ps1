@@ -11,9 +11,7 @@ $owner = (Get-Item -LiteralPath $Installation).FullName
 $documents = [Environment]::GetFolderPath('MyDocuments')
 $recoverDocuments = -not $ModuleRoot -and -not $documents -and $Action -ne 'Register'
 if ($recoverDocuments) {
-    # A redirected or temporarily missing Documents directory can make the
-    # default known-folder lookup return empty. Recover the configured location
-    # without creating it or requiring it to exist.
+    # Recover the configured location without creating a missing directory.
     $documents = [Environment]::GetFolderPath('MyDocuments', 'DoNotVerify')
 }
 $roots = @(if ($ModuleRoot) {
@@ -64,69 +62,14 @@ $searched = @(([string]$env:PSModulePath).Split([IO.Path]::PathSeparator) | Wher
     ForEach-Object { [IO.Path]::GetFullPath($_).TrimEnd('\', '/') })
 if ($recoverDocuments) {
     # Include conventional per-user module roots still visible to PowerShell
-    # (for example an old OneDrive location). Do not search arbitrary or
-    # machine-wide module paths. Get-Binding still verifies exact ownership.
+    # (for example an old OneDrive location), not machine-wide module paths.
+    # Get-Binding still verifies the exact wrapper and installation owner.
     $profile = [Environment]::GetFolderPath('UserProfile', 'DoNotVerify')
     if ($profile) {
         $profilePrefix = [IO.Path]::GetFullPath($profile).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
         $roots += @($searched | Where-Object {
             $_.StartsWith($profilePrefix, [StringComparison]::OrdinalIgnoreCase) -and
-            $_ -match '[\\/](WindowsPowerShell|PowerShell)[\\/]Modules
-if ($Action -eq 'Register') {
-    if (-not $visible.Count) { throw 'The current user module directory is missing from PSModulePath.' }
-    if (-not $Python -or -not [IO.Path]::IsPathRooted($Python) -or -not [IO.File]::Exists($Python)) {
-        throw 'Register requires the absolute path to the selected Python executable.'
-    }
-    if (-not [IO.File]::Exists((Join-Path $owner 'vardrsec.py'))) { throw 'This folder has no vardrsec.py.' }
-}
-$registered = $false
-$paths = foreach ($root in $roots) {
-    # Construct filesystem paths even if a redirected drive is unavailable.
-    $directory = [IO.Path]::Combine($root, 'VardrSec')
-    $path = [IO.Path]::Combine($directory, 'VardrSec.psm1')
-    $item = Get-Item -LiteralPath $directory -Force -ErrorAction SilentlyContinue
-    if ($item -and (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
-        if ($Action -eq 'Register') { throw "The PowerShell module path is already occupied: $directory" }
-        continue
-    }
-    $existing = Get-Binding $path
-    if ($existing -and $existing.installation -ieq $owner) { $registered = $true; $path; continue }
-    if ($Action -eq 'Register') {
-        if ($existing -and $SwitchInstallation) { $path; continue }
-        if ($existing) { throw "The vardrsec command belongs to $($existing.installation)." }
-        if ($item) { throw "An existing PowerShell module already occupies $directory." }
-        $path
-    }
-}
-if ($Action -eq 'Inspect') { if ($registered) { 'registered' } else { 'absent' }; return }
-if ($Action -eq 'Remove') {
-    foreach ($path in $paths) {
-        [IO.File]::Delete($path)
-        $directory = [IO.Path]::GetDirectoryName($path)
-        if (-not [IO.Directory]::GetFileSystemEntries($directory).Length) { [IO.Directory]::Delete($directory) }
-    }
-    return
-}
-foreach ($command in @(Get-Command vardrsec -All -ErrorAction SilentlyContinue)) {
-    if (-not $command.Module -or $paths -notcontains $command.Module.Path) {
-        throw 'A different command named vardrsec already exists in PowerShell.'
-    }
-}
-$json = @{installation=$owner; python=[IO.Path]::GetFullPath($Python)} | ConvertTo-Json -Compress
-foreach ($path in $paths) {
-    $binding = Get-Binding $path
-    if ($binding -and $binding.installation -ieq $owner -and $binding.python -ieq $Python) { continue }
-    $directory = [IO.Path]::GetDirectoryName($path)
-    [void][IO.Directory]::CreateDirectory($directory)
-    $staging = Join-Path $directory ([IO.Path]::GetRandomFileName())
-    try {
-        [IO.File]::WriteAllText($staging, $prefix + $json + "`n" + $template, [Text.UTF8Encoding]::new($true))
-        if ($binding) { [IO.File]::Replace($staging, $path, [NullString]::Value) }
-        else { [IO.File]::Move($staging, $path) }
-    } finally { [IO.File]::Delete($staging) }
-}
-Import-Module (Join-Path $visible[0] 'VardrSec\VardrSec.psm1') -Global -Force
-
+            $_ -match '[\\/](WindowsPowerShell|PowerShell)[\\/]Modules$'
         })
     }
     $roots = @($roots | Sort-Object -Unique)
@@ -141,8 +84,8 @@ if ($Action -eq 'Register') {
 }
 $registered = $false
 $paths = foreach ($root in $roots) {
-    $directory = Join-Path $root 'VardrSec'
-    $path = Join-Path $directory 'VardrSec.psm1'
+    $directory = [IO.Path]::Combine($root, 'VardrSec')
+    $path = [IO.Path]::Combine($directory, 'VardrSec.psm1')
     $item = Get-Item -LiteralPath $directory -Force -ErrorAction SilentlyContinue
     if ($item -and (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
         if ($Action -eq 'Register') { throw "The PowerShell module path is already occupied: $directory" }
