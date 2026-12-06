@@ -1,6 +1,7 @@
 """Development distribution lifecycle. Diagnostics remain in VardrRunner."""
 
 import argparse
+from contextlib import contextmanager
 import hashlib
 import ipaddress
 import json
@@ -381,44 +382,54 @@ def _component_sources(names, *, prepare):
         run("git", "-C", str(path), "-c", "core.autocrlf=input", "checkout", "--detach", "FETCH_HEAD")
 
 
-# Help metadata is shared by the overview and command help. The existing flat
-# parser remains the authority for execution and argument validation.
-CLI_GROUPS = (
-    ("Installation and daily use", {
-        "install": "Set up a new Full or Mapless installation.",
+# Help metadata separates daily distribution management from less common
+# operations. Both groups feed the existing flat execution parser.
+CLI_PRIMARY_GROUPS = (
+    ("Setup", {
+        "install": "Set up a new Full or Mapless installation in a separate checkout.",
+        "finish-setup": "Finish certificate trust and sign-in setup (Full only).",
+    }),
+    ("Management", {
+        "doctor": "Run bundled Runner diagnostics (JSON).",
         "start": "Start Full services or prepare the Mapless Runner.",
         "stop": "Stop services and keep their data.",
-        "doctor": "Run offline diagnostics for this installation.",
+    }),
+    ("Maintenance", {
+        "update": "Back up the installation, rehearse the update, then apply it.",
+        "backup": "Back up the installation and its data.",
+        "restore": "Restore a backup into a separate installation.",
         "uninstall": "Remove this installation and its stored data.",
     }),
-    ("Account and certificate setup (Full)", {
-        "finish-setup": "Finish certificate trust and sign-in setup.",
+)
+
+CLI_ADVANCED_GROUPS = (
+    ("Account and certificate setup (Full only)", {
         "bootstrap": "Create the first local account.",
         "export-ca": "Export the public root certificate.",
     }),
-    ("Assessment tools", {
+    ("Component access and execution", {
         "runner": "Pass a command to the installed VardrRunner.",
-        "worker": "Manage the optional local worker (Full only).",
+        "worker": "Manage the optional local worker (Full only; explicit opt-in).",
         "mcp-config": "Print the local Runner configuration for an MCP client.",
     }),
-    ("Backup, recovery and updates", {
-        "backup": "Back up the installation and its data.",
-        "restore": "Restore a backup into a separate installation.",
+    ("Backup and update recovery", {
         "seal-backup": "Encrypt an existing backup.",
         "unseal-backup": "Decrypt an encrypted backup.",
-        "update": "Back up the installation, rehearse the update, then apply it.",
         "cancel-update": "Cancel a pending update.",
     }),
-    ("Advanced setup and maintenance", {
+    ("Build and maintenance", {
         "configure": "Create the local configuration for a Full installation.",
         "sources": "Fetch the pinned component sources.",
         "build": "Build the distribution's container images.",
-        "database-role": "Prepare the database account used by the API.",
+        "database-role": "Prepare the database account used by the API (Full only).",
         "source-notices": "Collect license notices from the component sources.",
     }),
 )
 
+CLI_GROUPS = CLI_PRIMARY_GROUPS + CLI_ADVANCED_GROUPS
 CLI_COMMANDS = {name: summary for _, group in CLI_GROUPS for name, summary in group.items()}
+CLI_FULL_ONLY = frozenset({"finish-setup", "bootstrap", "export-ca", "worker",
+                           "configure", "database-role"})
 
 CLI_EXAMPLES = {
     "install": (
@@ -430,7 +441,9 @@ CLI_EXAMPLES = {
     ),
     "start": ("Retains existing data. Does not start scans or a managed worker.", "vardrsec start"),
     "stop": ("Retains volumes. Stop and reconcile a separately enabled worker first.", "vardrsec stop"),
-    "doctor": ("Runs diagnostics without starting an assessment.", "vardrsec doctor"),
+    "doctor": ("Runs Runner diagnostics without starting an assessment.\n"
+               "Full requires Runner credentials for connection checks; Mapless does not.\n"
+               "JSON is written to stdout. See the installation guide for setup.", "vardrsec doctor"),
     "configure": ("Full only. Creates local secrets and refuses to replace an existing .env.", "vardrsec configure"),
     "sources": ("Fetches the pinned sources without resetting local changes.", "vardrsec sources\nvardrsec sources --mapless"),
     "build": ("Build in a separate workspace if the installed images are frozen.", "vardrsec build"),
@@ -518,10 +531,85 @@ def add_cli_options(parser, command=None):
                      else "Install standalone Runner and Gate without Map, database or proxy"))
 
 
+def colorize_cli_help(text):
+    """Style an already formatted help message without changing its alignment."""
+    cyan, amber, reset = "\033[36m", "\033[33m", "\033[0m"
+    lines = []
+    for line in text.split("\n"):
+        if line.startswith(("usage:", "Installation mode:")):
+            label, rest = line.split(":", 1)
+            line = cyan + label + ":" + reset + rest
+        elif line and not line[0].isspace() and (
+            line.endswith(":") or line.startswith("VardrSec - ")
+        ):
+            line = cyan + line + reset
+        elif re.match(r"^  \S", line):
+            field, *rest = re.split(r"( {2,})", line[2:], maxsplit=1)
+            first = field.split()[0]
+            if first in CLI_COMMANDS or first == "vardrsec" or first.startswith("-"):
+                line = "  " + amber + field + reset + "".join(rest)
+        lines.append(line)
+    return "\n".join(lines)
+
+
+@contextmanager
+def cli_help_colors(stream):
+    """Use ANSI only for an interactive terminal that supports it."""
+    if ("NO_COLOR" in os.environ or os.environ.get("TERM") == "dumb"
+            or not stream.isatty()):
+        yield False
+        return
+    if os.name != "nt":
+        yield True
+        return
+
+    # Older Windows consoles need virtual terminal processing enabled. Change
+    # only the output handle, only while printing help, and restore its mode.
+    try:
+        import ctypes
+        import msvcrt
+        from ctypes import wintypes
+
+        console = ctypes.WinDLL("kernel32", use_last_error=True)
+        handle = wintypes.HANDLE(msvcrt.get_osfhandle(stream.fileno()))
+        mode = wintypes.DWORD()
+        enabled = bool(console.GetConsoleMode(handle, ctypes.byref(mode)))
+        changed = enabled and not (mode.value & 0x0004)
+        if changed:
+            enabled = bool(console.SetConsoleMode(handle, wintypes.DWORD(mode.value | 0x0004)))
+    except (ImportError, AttributeError, OSError, ValueError):
+        yield False
+        return
+    try:
+        yield enabled
+    finally:
+        if enabled and changed:
+            try:
+                stream.flush()
+            finally:
+                console.SetConsoleMode(handle, mode)
+
+
+class CLIHelpParser(argparse.ArgumentParser):
+    """Apply the same palette to distribution help, not to data or errors."""
+
+    def __init__(self, *args, **kwargs):
+        # Python 3.14+ can color argparse output itself; use one palette only.
+        if sys.version_info >= (3, 14):
+            kwargs["color"] = False
+        super().__init__(*args, **kwargs)
+
+    def print_help(self, file=None):
+        stream = sys.stdout if file is None else file
+        message = self.format_help()
+        with cli_help_colors(stream) as enabled:
+            stream.write(colorize_cli_help(message) if enabled else message)
+
+
 def show_command_help(command):
     notes, examples = CLI_EXAMPLES[command]
     usage = "%(prog)s [options] -- [Runner arguments]" if command == "runner" else None
-    parser = argparse.ArgumentParser(
+    parser = CLIHelpParser(
         prog=f"vardrsec {command}", usage=usage,
         description=f"{CLI_COMMANDS[command]}\n\n{notes}",
         epilog="Examples:\n  " + examples.replace("\n", "\n  "),
@@ -531,26 +619,93 @@ def show_command_help(command):
     parser.print_help()
 
 
-def cli_overview():
+def cli_help_mode():
+    """Discover a recorded mode for help only; an absent or invalid marker is neutral."""
+    if not (os.path.lexists(ROOT / MARKER) or os.path.lexists(ROOT / ".active-images.json")):
+        return None
+    try:
+        return read_mode(ROOT)
+    except (OSError, ValueError):
+        # Help must remain available even when the installation needs recovery.
+        return None
+
+
+def cli_overview(*, advanced=False, mode=None):
+    """Render discovery without changing which commands the parser accepts."""
     width = max(map(len, CLI_COMMANDS))
-    groups = "\n\n".join(
-        title + ":\n" + "\n".join(f"  {name:<{width}}  {summary}" for name, summary in group.items())
-        for title, group in CLI_GROUPS
+    sections = []
+    for title, group in CLI_ADVANCED_GROUPS if advanced else CLI_PRIMARY_GROUPS:
+        visible = [
+            f"  {name:<{width}}  {summary}"
+            for name, summary in group.items()
+            if mode != "mapless" or name not in CLI_FULL_ONLY
+        ]
+        if visible:
+            sections.append(title + ":\n" + "\n".join(visible))
+    groups = "\n\n".join(sections)
+    mode_label = f"Installation mode: {mode.title()}.\n\n" if mode else ""
+    if advanced:
+        return (
+            "VardrSec - Advanced commands\n\n"
+            + mode_label
+            + "Additional setup, component access and recovery operations.\n"
+            "Call these commands directly; advanced is a help index, not an execution prefix.\n\n"
+            f"Commands:\n{groups}\n\n"
+            "Examples:\n"
+            "  vardrsec runner -- --help        Runner help (Ubuntu)\n"
+            "  vardrsec runner '--' --help      Runner help (PowerShell)\n"
+            "  vardrsec cancel-update --help    Update recovery options\n\n"
+            "Run vardrsec <command> --help for command-specific options.\n"
+            "Return to vardrsec --help for installation and daily management."
+        )
+    if mode == "full":
+        next_step = (
+            "Full: finish setup, then use the VardrMap dashboard.\n"
+            "Follow docs/installation.md to connect Runner and explicitly execute queued work.\n"
+        )
+    elif mode == "mapless":
+        next_step = (
+            "Mapless: after diagnostics, work through the bundled Runner.\n"
+            "Use .\\runner.ps1 --help (PowerShell) or ./runner.sh --help (Ubuntu) from this checkout.\n"
+            "Follow docs/mapless.md for the first assessment.\n"
+        )
+    else:
+        next_step = (
+            "Full: web workspace with Map and the bundled Runner/Gate toolkit.\n"
+            "Mapless: standalone Runner/Gate toolkit; no Map account or API key.\n"
+            "Choose one mode and follow docs/installation.md or docs/mapless.md.\n"
+        )
+    examples = (
+        "  vardrsec install --full       Install the complete platform\n"
+        "  vardrsec install --mapless    Install without Map\n"
+        if mode is None else ""
     )
     return (
-        "Manage a VardrSec installation.\n\n"
+        "VardrSec - Distribution Manager\n\n"
+        + mode_label + next_step + "\n"
         "Examples:\n"
-        "  vardrsec install --full       Install the complete platform\n"
-        "  vardrsec install --mapless    Install standalone Runner and Gate\n"
-        "  vardrsec doctor               Check the installation\n"
+        + examples
+        + "  vardrsec doctor               Run installation diagnostics\n"
         "  vardrsec uninstall --dry-run  Preview removal (no changes)\n\n"
         f"Commands:\n{groups}\n\n"
+        "Advanced:\n"
+        "  vardrsec advanced --help      Additional setup, component and recovery commands\n\n"
         "Run vardrsec <command> --help for command-specific options and examples.\n"
-        "Use separate checkouts for Full and Mapless. See docs/installation.md and docs/mapless.md."
+        "Use separate checkouts for Full and Mapless."
     )
 
 
 def main():
+    if sys.argv[1:2] == ["advanced"]:
+        # Discovery only; existing commands retain their direct invocation syntax.
+        parser = CLIHelpParser(
+            prog="vardrsec advanced",
+            description=cli_overview(advanced=True, mode=cli_help_mode()),
+            formatter_class=argparse.RawDescriptionHelpFormatter,
+        )
+        parser.parse_args(sys.argv[2:])
+        parser.print_help()
+        return
     if sys.argv[1:2] == ["uninstall"]:
         import uninstall
 
@@ -594,10 +749,10 @@ def main():
         if "-h" in options or "--help" in options:
             show_command_help(command)
             raise SystemExit(0)
-    parser = argparse.ArgumentParser(
+    parser = CLIHelpParser(
         prog="vardrsec",
         usage="%(prog)s <command> [options]",
-        description=cli_overview(),
+        description=cli_overview(mode=cli_help_mode() if argv in (["-h"], ["--help"]) else None),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("action", metavar="COMMAND", choices=CLI_COMMANDS, help=argparse.SUPPRESS)
@@ -644,7 +799,18 @@ def main():
     import updater
 
     with updater.operation_guard(ROOT, args.action):
-        return dispatch(args, parser)
+        result = dispatch(args, parser)
+    if args.action == "install":
+        # Show the same primary help after a successful install, not after a
+        # failed or interrupted core build. Full onboarding may still be pending.
+        mode = "mapless" if selected == "mapless" or args.mapless else "full"
+        parser.description = cli_overview(mode=mode)
+        print()
+        if os.name != "nt":
+            print("From this checkout, use python3 vardrsec.py in place of vardrsec.")
+            print()
+        parser.print_help()
+    return result
 
 
 INSTALL_STEPS = ("configure", "sources", "build", "database-role", "start", "export-ca")

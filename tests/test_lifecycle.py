@@ -2,6 +2,8 @@ import contextlib
 import argparse
 import io
 import json
+import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -14,24 +16,215 @@ import vardrsec
 
 
 class LifecycleTests(unittest.TestCase):
-    def test_top_level_help_lists_uninstall_and_delegated_commands(self):
-        result = subprocess.run([sys.executable, str(vardrsec.ROOT / "vardrsec.py"), "--help"],
-                                capture_output=True, text=True, check=True)
-        self.assertIn("usage: vardrsec <command> [options]", result.stdout)
-        self.assertNotIn("vardrsec.py", result.stdout)
-        self.assertIn("Commands:\n", result.stdout)
-        self.assertIn("vardrsec install --full", result.stdout)
-        self.assertIn("vardrsec install --mapless", result.stdout)
-        self.assertIn("vardrsec uninstall --dry-run", result.stdout)
-        self.assertNotIn("--network-grant", result.stdout)
-        self.assertNotIn("--generate-password", result.stdout)
-        for section in ("Installation and daily use", "Account and certificate setup (Full)",
-                        "Assessment tools", "Backup, recovery and updates", "Advanced setup and maintenance"):
-            self.assertIn(section + ":", result.stdout)
-        self.assertRegex(result.stdout, r"(?m)^  uninstall\s+Remove this installation and its stored data\.$")
-        for name in ("source-notices", "worker", "mcp-config", "doctor"):
-            with self.subTest(name=name):
-                self.assertRegex(result.stdout, rf"(?m)^  {name}  +\S")
+    def _help(self, root, *argv):
+        with (patch.object(vardrsec, "ROOT", root),
+              patch.object(sys, "argv", ["vardrsec.py", *argv]),
+              patch.object(vardrsec, "dispatch") as dispatch,
+              patch.object(vardrsec, "run") as run,
+              patch("updater.operation_guard") as guard,
+              contextlib.redirect_stdout(io.StringIO()) as out,
+              contextlib.redirect_stderr(io.StringIO()) as err):
+            try:
+                vardrsec.main()
+            except SystemExit as exc:
+                code = exc.code
+            else:
+                code = 0
+            dispatch.assert_not_called()
+            run.assert_not_called()
+            guard.assert_not_called()
+        return code, out.getvalue(), err.getvalue()
+
+    def test_primary_help_lists_only_distribution_management(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            code, output, _ = self._help(root, "--help")
+            self.assertEqual(code, 0)
+            self.assertEqual(list(root.iterdir()), [])
+        self.assertIn("usage: vardrsec <command> [options]", output)
+        self.assertIn("VardrSec - Distribution Manager", output)
+        self.assertNotIn("vardrsec.py", output)
+        self.assertIn("vardrsec install --full", output)
+        self.assertIn("vardrsec install --mapless", output)
+        self.assertIn("vardrsec uninstall --dry-run", output)
+        self.assertIn("vardrsec advanced --help", output)
+        for section in ("Setup", "Management", "Maintenance", "Advanced"):
+            self.assertIn(section + ":", output)
+        for _, group in vardrsec.CLI_PRIMARY_GROUPS:
+            for name in group:
+                self.assertRegex(output, rf"(?m)^  {name}\s+\S")
+        for _, group in vardrsec.CLI_ADVANCED_GROUPS:
+            for name in group:
+                self.assertNotRegex(output, rf"(?m)^  {name}\s+\S")
+        for future in ("connect", "disconnect", "status", "version"):
+            self.assertNotRegex(output, rf"(?m)^  {future}\s+\S")
+        self.assertNotIn("--network-grant", output)
+        self.assertNotIn("--generate-password", output)
+
+    def test_advanced_help_retains_discovery_and_is_not_an_execution_prefix(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            code, output, _ = self._help(root, "advanced", "--help")
+            self.assertEqual(code, 0)
+            self.assertIn("usage: vardrsec advanced", output)
+            self.assertIn("Call these commands directly", output)
+            for _, group in vardrsec.CLI_ADVANCED_GROUPS:
+                for name in group:
+                    self.assertRegex(output, rf"(?m)^  {name}\s+\S")
+            code, bare, _ = self._help(root, "advanced")
+            self.assertEqual(code, 0)
+            self.assertEqual(bare, output)
+            code, _, err = self._help(root, "advanced", "build")
+            self.assertEqual(code, 2)
+            self.assertIn("unrecognized arguments: build", err)
+            self.assertEqual(list(root.iterdir()), [])
+
+    def test_help_reflects_recorded_installation_mode(self):
+        for mode in ("full", "mapless"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                vardrsec.write_mode(root, mode)
+                original = (root / vardrsec.MARKER).read_bytes()
+                code, primary, _ = self._help(root, "--help")
+                self.assertEqual(code, 0)
+                code, advanced, _ = self._help(root, "advanced", "--help")
+                self.assertEqual(code, 0)
+                self.assertIn(f"Installation mode: {mode.title()}.", primary)
+                self.assertIn(f"Installation mode: {mode.title()}.", advanced)
+                self.assertNotIn("vardrsec install --mapless", primary)
+                combined = primary + "\n" + advanced
+                for name in vardrsec.CLI_FULL_ONLY:
+                    if mode == "mapless":
+                        self.assertNotRegex(combined, rf"(?m)^  {name}\s+\S")
+                    else:
+                        self.assertRegex(combined, rf"(?m)^  {name}\s+\S")
+                if mode == "full":
+                    self.assertIn("VardrMap dashboard", primary)
+                else:
+                    self.assertIn("runner.ps1 --help", primary)
+                    self.assertIn("runner.sh --help", primary)
+                self.assertEqual((root / vardrsec.MARKER).read_bytes(), original)
+
+    def test_unmarked_full_and_invalid_marker_help(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / ".active-images.json").write_text("{}")
+            code, output, _ = self._help(root, "--help")
+            self.assertEqual(code, 0)
+            self.assertIn("Installation mode: Full.", output)
+            marker = root / vardrsec.MARKER
+            marker.write_text("not JSON")
+            code, output, _ = self._help(root, "--help")
+            self.assertEqual(code, 0)
+            self.assertNotIn("Installation mode:", output)
+            self.assertIn("Choose one mode", output)
+            self.assertEqual(marker.read_text(), "not JSON")
+            code, output, _ = self._help(root, "advanced", "--help")
+            self.assertEqual(code, 0)
+            self.assertIn("source-notices", output)
+
+    def test_help_groups_preserve_existing_execution_commands(self):
+        expected = {
+            "install", "start", "stop", "doctor", "uninstall", "finish-setup",
+            "bootstrap", "export-ca", "runner", "worker", "mcp-config", "backup",
+            "restore", "seal-backup", "unseal-backup", "update", "cancel-update",
+            "configure", "sources", "build", "database-role", "source-notices",
+        }
+        names = [name for _, group in vardrsec.CLI_GROUPS for name in group]
+        self.assertEqual(len(names), len(set(names)))
+        self.assertEqual(set(names), expected)
+        self.assertEqual(set(vardrsec.CLI_COMMANDS), expected)
+
+    def test_help_palette_preserves_text_and_alignment(self):
+        for advanced in (False, True):
+            with self.subTest(advanced=advanced):
+                parser = vardrsec.CLIHelpParser(
+                    prog="vardrsec",
+                    description=vardrsec.cli_overview(advanced=advanced),
+                    formatter_class=argparse.RawDescriptionHelpFormatter,
+                )
+                plain = parser.format_help()
+                styled = vardrsec.colorize_cli_help(plain)
+                self.assertEqual(re.sub(r"\x1b\[[0-9;]*m", "", styled), plain)
+                self.assertIn("\x1b[36mCommands:\x1b[0m", styled)
+                command = "runner" if advanced else "doctor"
+                self.assertIn(f"\x1b[33m{command}\x1b[0m", styled)
+                self.assertNotIn("\x1b[", plain)
+
+    def test_help_color_respects_terminal_and_opt_out(self):
+        class Terminal(io.StringIO):
+            def isatty(self):
+                return True
+
+        parser = vardrsec.CLIHelpParser(prog="vardrsec")
+        for output, environment in (
+            (io.StringIO(), {"TERM": "xterm"}),
+            (Terminal(), {"NO_COLOR": "1"}),
+            (Terminal(), {"TERM": "dumb"}),
+        ):
+            with self.subTest(environment=environment), patch.dict(os.environ, environment, clear=True):
+                parser.print_help(output)
+                self.assertEqual(output.getvalue(), parser.format_help())
+
+        # Exercise the rendered interactive path independent of host console
+        # availability; actual Windows virtual-terminal support is host-specific.
+        output = Terminal()
+        with patch.object(vardrsec, "cli_help_colors", return_value=contextlib.nullcontext(True)):
+            parser.print_help(output)
+        self.assertIn("\x1b[36musage:\x1b[0m", output.getvalue())
+        self.assertEqual(re.sub(r"\x1b\[[0-9;]*m", "", output.getvalue()), parser.format_help())
+
+    def test_successful_install_prints_the_mode_specific_primary_help_once(self):
+        for mode in ("full", "mapless"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                with (
+                    patch.object(vardrsec, "ROOT", root),
+                    patch.object(sys, "argv", ["vardrsec.py", "install", "--" + mode]),
+                    patch("updater.operation_guard", return_value=contextlib.nullcontext()),
+                    patch.object(vardrsec, "dispatch", return_value=None) as dispatch,
+                    contextlib.redirect_stdout(io.StringIO()) as output,
+                ):
+                    vardrsec.main()
+                dispatch.assert_called_once()
+                text = output.getvalue()
+                self.assertEqual(text.count("VardrSec - Distribution Manager"), 1)
+                self.assertIn(f"Installation mode: {mode.title()}.", text)
+                self.assertIn("vardrsec advanced --help", text)
+                self.assertNotIn("\x1b[", text)
+                if mode == "full":
+                    self.assertIn("VardrMap dashboard", text)
+                    self.assertRegex(text, r"(?m)^  finish-setup\s+")
+                else:
+                    self.assertIn("runner.ps1 --help", text)
+                    self.assertNotRegex(text, r"(?m)^  finish-setup\s+")
+                self.assertEqual(list(root.iterdir()), [])
+
+    def test_failed_install_never_prints_completion_help(self):
+        for error in (RuntimeError("build failed"), SystemExit(2)):
+            with self.subTest(error=error), tempfile.TemporaryDirectory() as directory:
+                with (
+                    patch.object(vardrsec, "ROOT", Path(directory)),
+                    patch.object(sys, "argv", ["vardrsec.py", "install", "--full"]),
+                    patch("updater.operation_guard", return_value=contextlib.nullcontext()),
+                    patch.object(vardrsec, "dispatch", side_effect=error),
+                    contextlib.redirect_stdout(io.StringIO()) as output,
+                ):
+                    with self.assertRaises(type(error)):
+                        vardrsec.main()
+                self.assertNotIn("VardrSec - Distribution Manager", output.getvalue())
+
+    def test_non_install_commands_do_not_print_completion_help(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with (
+                patch.object(vardrsec, "ROOT", Path(directory)),
+                patch.object(sys, "argv", ["vardrsec.py", "doctor"]),
+                patch("updater.operation_guard", return_value=contextlib.nullcontext()),
+                patch.object(vardrsec, "dispatch", side_effect=lambda args, parser: print('{"healthy": true}')),
+                contextlib.redirect_stdout(io.StringIO()) as output,
+            ):
+                vardrsec.main()
+            self.assertEqual(output.getvalue(), '{"healthy": true}\n')
 
     def test_command_help_is_branded_and_scoped(self):
         expected = {

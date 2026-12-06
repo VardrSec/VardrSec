@@ -53,8 +53,14 @@ Windows PowerShell:
 .\install.ps1 --full
 ```
 
-After setup, type `vardrsec --help` in PowerShell to see every distribution
-command. The command works from any directory and in new PowerShell sessions.
+After a successful installation, the installer displays the primary command
+help automatically. Certificate trust, first account setup or Runner connection
+may still be pending; follow the remaining setup instructions. Type
+`vardrsec --help` in PowerShell to see the distribution's installation,
+management and maintenance commands again. For additional setup,
+component access and recovery commands, use `vardrsec advanced --help`.
+These commands retain their direct syntax (for example, `vardrsec export-ca`).
+The registered command works from any directory and in new PowerShell sessions.
 For an existing checkout, pull the update and run `.\install.ps1 --register-command`
 once from its folder. This also selects which checkout to use if you have several.
 
