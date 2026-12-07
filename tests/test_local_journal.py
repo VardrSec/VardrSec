@@ -58,6 +58,7 @@ IMAGE = os.environ.get("VARDRSEC_TEST_JOURNAL_IMAGE")
 SEED = """
 import hashlib, json, sqlite3
 from vardrrunner import config
+from vardrrunner.authorization.claim import ClaimStore
 from vardrrunner.authorization.ledger import AuthorizationLedger
 from vardrrunner.journal import Journal, Phase
 config.CONFIG_FILE.write_text('{"api_key":"private-managed-key-canary"}')
@@ -73,10 +74,15 @@ artifact.write_text(json.dumps({"result": "retained", "password": "private-test-
 j.attach_artifact(run.run_id, artifact)
 j.transition(run.run_id, Phase.UPLOADING, upload_state="failed")
 j.finish(run.run_id, Phase.FAILED, status="failed", failure_category="upload_failed", failure_reason="upload unavailable")
+ClaimStore(j)
 ledger = AuthorizationLedger(j)
 with sqlite3.connect(config.journal_file()) as con:
     con.execute("INSERT INTO authorization_contracts VALUES ('issuer','contract','approval',1,'job','attempt',1,1)")
     con.execute("INSERT INTO authorization_fences VALUES ('issuer','job',1)")
+    con.execute("INSERT INTO managed_claim_intents (run_id,backend,job,owner,state,plan_sha256,case_sha256,"
+                "tool_sha256,association_sha256,issuer,contract,attempt,fence,consumption_acknowledged) "
+                "VALUES (?,?,'job','claim-token','consume_acknowledged','p','c','t',?,'issuer','contract','attempt',1,1)",
+                (run.run_id, run.backend_url, 'a'*64))
 print(run.run_id)
 """
 FINGERPRINT = """
@@ -138,6 +144,8 @@ class LocalJournalDocker(unittest.TestCase):
                     argv = tuple(guard + a if a == vardrsec.JOURNAL_READ_SOURCE else a for a in argv)
                     kwargs.update(capture_output=True, text=True)
                     result = original_run(*argv, **kwargs)
+                    if result.returncode in (42, 43) and "--match-receipt" in argv:
+                        return result
                     self.assertEqual(result.returncode, 0, result.stderr)
                     if "list" in argv:
                         self.assertEqual([r["run_id"] for r in json.loads(result.stdout)], [run_id])
@@ -169,6 +177,22 @@ class LocalJournalDocker(unittest.TestCase):
                 launch("runner", "--output-directory", str(root / "out"), "--",
                        "audit", "export-run", run_id, "--output", "/exports/result")
                 self.assertEqual(before, fixture(FINGERPRINT, readonly=True))
+                from argparse import Namespace
+
+                def selected(attempt, destination):
+                    vardrsec.invoke_runner(
+                        Namespace(runner_args=["audit", "export-run", attempt, "--output", "/exports/result"],
+                                  output_directory=destination),
+                        receipt_match=("job", "eng", "https://fixture.invalid/backend", "a"*64),
+                    )
+
+                selected("attempt", root / "selected")
+                self.assertEqual((root / "out/result/artifact.json").read_bytes(),
+                                 (root / "selected/result/artifact.json").read_bytes())
+                with self.assertRaisesRegex(ValueError, "not exported"):
+                    selected("other-attempt", root / "wrong")
+                self.assertFalse((root / "wrong").exists())
+                self.assertEqual(before, fixture(FINGERPRINT, readonly=True))
                 # Keep a committed WAL frame without closing the final connection.
                 fixture("import os, sqlite3; from vardrrunner import config; "
                         "c=sqlite3.connect(config.journal_file()); "
@@ -181,6 +205,16 @@ class LocalJournalDocker(unittest.TestCase):
                 wal_audit, = json.loads((root / "wal-out/result/audit.json").read_text())["runs"]
                 self.assertEqual(wal_audit["failure_reason"], "retained WAL frame")
                 self.assertEqual(wal_state, fixture(FINGERPRINT, readonly=True))
+                # A lost managed upload reply leaves a nonterminal row, even with no PID.
+                fixture("import sqlite3; from vardrrunner import config; "
+                        "c=sqlite3.connect(config.journal_file()); "
+                        "c.execute(\"UPDATE runs SET phase='uploading',upload_state='in_progress' WHERE job_id='job'\"); "
+                        "c.commit(); c.close()")
+                held = fixture(FINGERPRINT, readonly=True)
+                with self.assertRaisesRegex(ValueError, "not exported"):
+                    selected("attempt", root / "held")
+                self.assertFalse((root / "held").exists())
+                self.assertEqual(held, fixture(FINGERPRINT, readonly=True))
                 record["binding"]["ca_sha256"] = "0" * 64
                 contact.write_text(json.dumps(record))
                 with self.assertRaisesRegex(ValueError, "binding differs"):
