@@ -18,7 +18,9 @@ Keep the protected contact created during Full setup. Sign in as its owner for
 managed preparation and configuration. Both steps verify the same installation
 and its active contact. The managed Runner receives its own execution credential.
 If you previously saved a legacy execution credential with `vardrsec connect`,
-disconnect that legacy connection before managed enrollment.
+disconnect that legacy connection before managed enrollment. Clear any legacy
+`VARDRMAP_API_KEY` value from the shell and the installation's `.env` before
+preparing or configuring managed enrollment alongside a protected contact.
 
 From the Full checkout, authenticate interactively:
 

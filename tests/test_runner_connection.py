@@ -348,23 +348,30 @@ class ConnectionTests(unittest.TestCase):
 
         legacy = self.saved()
         binding = legacy["binding"]
-        api, owner = Mock(), Mock()
+        api, owner, client = Mock(), Mock(), Mock()
+        model = {**deepcopy(self.observer.model), "name": "fixture"}
         selected = {"origin": binding["backend"]}
         key = "11111111-1111-4111-8111-111111111111"
         contact = {**legacy, "schema_version": 2, "owner": "local:operator", "key_id": key, "stage": "active"}
         with self.assertRaisesRegex(ValueError, "legacy"):
-            worker_cli.setup_contact(self.root, api, "fixture", preparation=selected)
+            worker_cli.setup_contact(self.root, api, client, model=model, preparation=selected)
         self.assertEqual(connection.inspect_connection(self.root), legacy)
         connection._publish(self.root, contact, legacy)
         before = (self.root / connection.CONNECTION_FILE).read_bytes()
         with patch.object(connection, "observe", return_value=self.observer), \
                 patch.object(connection, "contact_client", return_value=api), \
                 patch.object(connection, "get_store", side_effect=AssertionError("contact secret access")):
-            self.assertEqual(worker_cli.setup_contact(self.root, api, "fixture", preparation=selected), contact)
+            self.assertEqual(worker_cli.setup_contact(self.root, api, client, model=model, preparation=selected), contact)
             for candidate, project, preparation in [(Mock(), "fixture", selected), (api, "elsewhere", selected),
                                                      (api, "fixture", {"origin": None})]:
                 with self.subTest(project=project), self.assertRaisesRegex(ValueError, "verified installation"):
-                    worker_cli.setup_contact(self.root, candidate, project, preparation=preparation)
+                    worker_cli.setup_contact(self.root, candidate, client, model={**model, "name": project}, preparation=preparation)
+            for effective in (self.observer.model, model):
+                env = effective["services"]["runner"]["environment"]
+                with patch.dict(env, VARDRMAP_API_KEY="fixture-only"), \
+                        patch("worker_prepare._compose", return_value=json.dumps(model).encode()):
+                    with self.assertRaisesRegex(ValueError, "legacy Runner execution credential"):
+                        worker_cli.setup_contact(self.root, api, client, preparation=selected)
             expected = {**connection._identity(contact), "revoked": False}
             owner.owner_id.return_value = contact["owner"]
             owner.owned_contact.return_value = expected
