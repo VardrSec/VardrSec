@@ -143,12 +143,21 @@ class ConnectionUpdateTests(unittest.TestCase):
                   "binding": {"ca_sha256": hashlib.sha256(der).hexdigest(), "project": "installation",
                               "backend": "https://vardrsec.localhost:18443/backend"}}
         key = "vmct_" + "x" * 43
-        with (patch.object(updater, "private_proxy", return_value=subprocess.CompletedProcess([], 0)) as proxy,
+        image = "sha256:" + "a" * 64
+        (self.root / ".active-images.json").write_text(json.dumps({"services": {"runner": {"image": image}}}))
+        healthy = subprocess.CompletedProcess([], 0, stdout='{"healthy":true}')
+        with (patch.object(recovery, "command", return_value=healthy) as docker,
               patch.object(runner_connection, "inspect_connection", return_value=record),
               patch.object(runner_connection, "get_store"),
               patch.object(runner_connection, "_stored_key", return_value=key) as read):
             updater.verify_private_contact(self.root, "installation", record)
-            call = proxy.call_args
+            call, doctor = docker.call_args_list
+            self.assertEqual(call.args[call.args.index("--network") + 1], "installation_runner")
+            self.assertEqual(doctor.args[doctor.args.index("--network") + 1], "none")
+            self.assertEqual(doctor.args[-5:], (image, "doctor", "--standalone", "--offline", "--json"))
+            for invocation in (call, doctor):
+                self.assertFalse({"-e", "--env", "-v", "--volume", "--mount"} & set(invocation.args))
+            self.assertNotIn("input", doctor.kwargs)
             self.assertNotIn(key, repr(call.args))
             packet = json.loads(call.kwargs["input"])
             self.assertEqual(packet, {"port": 18443, "ca": pem, "key": key,

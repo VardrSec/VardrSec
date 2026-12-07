@@ -40,9 +40,9 @@ upgrades and Compose configuration changes require separate procedures.
 For a Full installation enrolled during setup, finish any pending contact change
 and run the update as the host account that enrolled it. The updater verifies
 the active installation contact before backup. After applying the candidate it
-runs offline standalone Runner diagnostics, then authenticates the same owner,
-installation binding and credential against the private proxy using the original
-CA. The contact credential is read from the host keyring and sent only to the
+authenticates the same owner, installation binding and credential against the
+private proxy using the original CA. It then runs standalone diagnostics on the
+selected Runner image with networking disabled and fresh disposable state. The contact credential is read from the host keyring and sent only to the
 original installation. This procedure requires no job authorization.
 
 For a legacy Full installation, use a verified connection created with `vardrsec connect` for the original
@@ -142,7 +142,7 @@ the exact images, declared component commits and recovery locations. Later
 snapshots retain that audit record. `versions.json` remains the distribution's
 source-build recipe; `.active-images.json` controls the running installation.
 New Full backups use format version 5 and Mapless backups use version 6. The
-current reader also accepts versions 1Ã¢â‚¬â€œ4. See the
+current reader also accepts versions 1ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“4. See the
 [backup format details](recovery.md#portable-helper-completeness).
 Cancellation compares exactly the installation files covered by the validated
 snapshot version. It still refuses
@@ -152,7 +152,7 @@ it does not rewrite old snapshots or infer hashes for files they never covered.
 There is no pending-update continuation command: another update and ordinary
 startup remain blocked. Pre-mutation cancellation resumes the pinned baseline;
 post-mutation failure requires restoration. Synthetic tests exercise versions
-1Ã¢â‚¬â€œ4 through rehearsal cancellation, preparing cancellation and post-mutation
+1ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“4 through rehearsal cancellation, preparing cancellation and post-mutation
 refusal with mocked Docker. This does not certify installed upgrades, replace
 old tooling during a pending update safely, or establish seamless cross-version
 rollback. Retain matching recovery tooling and the original installation.

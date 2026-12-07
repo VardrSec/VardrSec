@@ -298,13 +298,26 @@ def verify_private_contact(root, project, record):
     port = urlsplit(record["binding"]["backend"]).port
     key = connection._stored_key(record, connection.get_store(record["provider"]))
     packet = {"ca": ssl.DER_cert_to_PEM_cert(der), "port": port, "key": key, "identity": connection._identity(record)}
-    result = private_proxy(
-        root, "-p", project, "run", "--rm", "--no-deps", "-T", "--entrypoint", "python", "runner",
-        "-I", "-B", "-c", CONTACT_PROBE, input=json.dumps(packet), text=True,
-        capture_output=True, check=False,
+    selection = json.loads((root / ".active-images.json").read_text(encoding="utf-8"))
+    image = selection["services"]["runner"]["image"]
+    if not recovery.IMAGE_ID.fullmatch(image):
+        raise ValueError("Contact update diagnostics require an immutable Runner image")
+    # Neither helper inherits the Compose environment, state or trust mounts.
+    run = ("docker", "run", "--rm", "--pull", "never", "--user", "10001:10001",
+           "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true")
+    result = recovery.command(
+        *run, "-i", "--network", project + "_runner", "--read-only", "--entrypoint", "python",
+        image, "-I", "-B", "-c", CONTACT_PROBE, input=json.dumps(packet), text=True,
+        capture_output=True, check=False, timeout=WAIT_SECONDS,
     )
     if result.returncode:
         raise ValueError("Installation contact verification failed during private update")
+    result = recovery.command(
+        *run, "--network", "none", "--entrypoint", "vardrrunner", image, "doctor",
+        "--standalone", "--offline", "--json", text=True, capture_output=True, check=False, timeout=WAIT_SECONDS,
+    )
+    if result.returncode or json.loads(result.stdout).get("healthy") is not True:
+        raise ValueError("Offline Runner diagnostics failed during private update")
 
 
 def verify_private(root, project, *, snapshot=None, rehearsal=False, protected_connection=None, contact=None):
@@ -360,6 +373,9 @@ def verify_private(root, project, *, snapshot=None, rehearsal=False, protected_c
         capture_output=True,
     )
     (root / "trust/root.crt").chmod(0o644)
+    if contact is not None:
+        verify_private_contact(root, project, contact)
+        return
     result = private_proxy(
         root,
         "-p",
@@ -368,7 +384,7 @@ def verify_private(root, project, *, snapshot=None, rehearsal=False, protected_c
         "--rm",
         "--no-deps",
         *command,
-        "--standalone" if rehearsal or contact is not None else "--platform",
+        "--standalone" if rehearsal else "--platform",
         "--offline",
         "--json",
         capture_output=True,
@@ -380,8 +396,6 @@ def verify_private(root, project, *, snapshot=None, rehearsal=False, protected_c
     # Do not copy a credential or raw exception into update records/logs.
     if result.returncode or report.get("healthy") is not True:
         raise ValueError("Runner diagnostics failed during private update verification")
-    if contact is not None:
-        verify_private_contact(root, project, contact)
 
 
 def assert_quiesced(root, metadata, project):
