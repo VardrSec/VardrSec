@@ -1599,7 +1599,7 @@ def invoke_runner(args, *, receipt_match=None):
             if record and record["schema_version"] == 2:
                 if record["stage"] != "active":
                     raise ValueError("Contact enrollment is pending. Resume finish-setup.")
-                runner_connection.check_contact(runner_connection.observe(ROOT), record, report=True)
+                runner_connection.check_contact(runner_connection.observe(ROOT, expected_contact=record), record, report=True)
                 print("Map acknowledged this installation's contact.")
                 return subprocess.CompletedProcess(command, 0)
         connection = runner_connection.for_runner(ROOT)
@@ -1888,10 +1888,10 @@ def finish_full_setup(offer_trust, browser_address, username, *, reconnect=False
     if not offer_trust(consented_ca):
         print("Certificate trust skipped. You can run finish-setup later.")
         return
-    observer = connection.observe(ROOT)
+    record = connection.inspect_connection(ROOT)
+    observer = connection.observe(ROOT, expected_contact=record)
     if observer.ca != consented_ca or browser_address != f"https://localhost:{observer.port}":
         raise ValueError("The installation identity changed after certificate consent.")
-    record = connection.inspect_connection(ROOT)
     if record and record["schema_version"] == 1:
         connection.verify_and_report(observer, connection.key_for_observer(observer))
     elif record and record["stage"] == "active" and not reconnect:
