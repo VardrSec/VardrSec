@@ -366,10 +366,13 @@ class HostClient:
             "ca_sha256": self.ca_sha256,
         }
 
-    def installation_contact(self, key, *, report=False):
+    def installation_contact(self, key, *, report=False, operation=None):
         require(type(key) is str and re.fullmatch(r"vmct_[A-Za-z0-9_-]{43}", key))
-        return self._request("POST" if report else "GET", "/installation/contact",
-                             headers={"Authorization": "Bearer " + key})[0]
+        headers = {"Authorization": "Bearer " + key}
+        if operation is not None:
+            require(report)
+            headers["X-Contact-Operation"] = _uuid(operation)
+        return self._request("POST" if report else "GET", "/installation/contact", headers=headers)[0]
 
     def _owner_transport(self):
         # Bind both the durable public pin and the actual in-memory route/TLS

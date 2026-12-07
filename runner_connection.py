@@ -173,14 +173,16 @@ def _network(observer):
         raise ConnectionError("The Runner network does not belong to the verified local proxy.", "fail")
 
 
-def observe(root):
+def observe(root, *, expected_contact=None):
     from distribution_health import Observer, ObservationError
 
     root = Path(root).resolve()
     if read_mode(root) != "full":
         raise ConnectionError("Mapless needs no Map connection. Use vardrrunner after distribution diagnostics.")
     if os.path.lexists(root / ".managed-worker.json"):
-        raise ConnectionError("Managed-worker enrollment uses separate credential custody. Ordinary connect does not replace or start that worker.")
+        if (not expected_contact or expected_contact["schema_version"] != 2
+                or expected_contact != inspect_connection(root)):
+            raise ConnectionError("Managed-worker enrollment uses separate credential custody. Ordinary connect does not replace or start that worker.")
     if os.path.lexists(root / ".update-state.json"):
         raise ConnectionError("Finish or cancel the pending update before changing the Runner connection.")
     observer = Observer(root)
@@ -549,7 +551,7 @@ def replace_contact(observer, store, session, operation):
     status = session.contact_operation(operation)
     if (status.get("binding") != digest or status.get("owner") != owner or status.get("id") != operation
             or status.get("action") not in ("rotate", "reconnect", "cleanup")
-            or status.get("stage") not in ("requested", "staged", "activated")):
+            or status.get("stage") not in ("requested", "staged", "verified", "activated")):
         raise ConnectionError("This request belongs to a different installation or owner.")
     if not (status["stage"] == "activated" or status["key_id"] != operation):
         raise ConnectionError("Map returned an inconsistent contact operation.")
@@ -604,8 +606,12 @@ def replace_contact(observer, store, session, operation):
         new_key = _stored_key(candidate, store)
         proof_key = _stored_key(predecessor, store) if status["action"] == "rotate" else new_key
         staged = session.contact_step(operation, digest, "stage", proof_key, new_key)
-        if staged != {**status, "stage": "staged"}:
+        expected_stage = "verified" if status["stage"] == "verified" else "staged"
+        if staged != {**status, "stage": expected_stage}:
             raise ConnectionError("Map did not confirm this exact staged credential.")
+        reply = contact_client(observer).installation_contact(_stored_key(candidate, store), report=True, operation=operation)
+        if reply != _identity(candidate):
+            raise ConnectionError("Map did not authenticate the replacement for this installation.")
         if record != candidate:
             _publish(root, candidate, record)
         record = inspect_connection(root)
@@ -634,10 +640,11 @@ def open_contact_link(root, link):
     if not match or str(uuid.UUID(match[2])) != match[2] or not sys.stdin.isatty() or not sys.stdout.isatty():
         raise ConnectionError("Open the installation link in a private terminal on its owning computer.")
     with installation_lock(root):
-        observer = observe(root)
         record = inspect_connection(root)
-        if (not record or record["schema_version"] != 2 or record["binding"] != binding_for_observer(observer)
-                or _binding_digest(record["binding"]) != match[1]):
+        if not record or record["schema_version"] != 2 or _binding_digest(record["binding"]) != match[1]:
+            raise ConnectionError("The link does not match this enrolled installation.")
+        observer = observe(root, expected_contact=record)
+        if record["binding"] != binding_for_observer(observer):
             raise ConnectionError("The link does not match this enrolled installation.")
         client = contact_client(observer)
         store = get_store(record["provider"], for_enrollment=True)

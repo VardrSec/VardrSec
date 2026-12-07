@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import credential_store
 import installation_mode
@@ -189,7 +189,8 @@ class ConnectionTests(unittest.TestCase):
         owner.register_contact.side_effect = lambda key, binding, *_: {
             "id": key, "binding": binding, "scope": "contact", "owner": "local:fixture"}
         op = str(uuid.uuid4())
-        with self.session(), patch.object(connection, "check_contact"), patch("builtins.input", return_value="yes"):
+        with self.session(), patch.object(connection, "check_contact") as check, \
+                patch.object(connection, "contact_client") as transport, patch("builtins.input", return_value="yes") as consent:
             connection.enroll_contact(self.observer, self.store, owner)
             old = connection.inspect_connection(self.root)
             status = {"id": op, "key_id": old["key_id"], "owner": old["owner"], "action": "rotate",
@@ -197,12 +198,26 @@ class ConnectionTests(unittest.TestCase):
                       "expires_at": "2099-01-01T00:00:00+00:00"}
             owner.contact_operation.side_effect = lambda _: dict(status)
 
+            for field, wrong in (("owner", "local:other"), ("binding", "0" * 64)):
+                with patch.dict(status, {field: wrong}), self.assertRaises(connection.ConnectionError):
+                    connection.replace_contact(self.observer, self.store, owner, op)
+            consent.return_value = "no"
+            connection.replace_contact(self.observer, self.store, owner, op)
+            owner.contact_step.assert_not_called()
+            self.assertEqual(connection.inspect_connection(self.root), old)
+            self.assertEqual(list(self.store.values), [old["reference"]])
+            consent.return_value = "yes"
+            contact = transport.return_value.installation_contact
+            contact.return_value = {"id": op, "owner": old["owner"], "binding": status["binding"], "scope": "contact"}
+
             def advance(operation, binding, step, *_):
                 if step == "stage":
                     self.assertEqual(connection.inspect_connection(self.root)["key_id"], old["key_id"])
                     status["stage"] = "staged"
                 elif step == "activate":
                     self.assertEqual(connection.inspect_connection(self.root)["key_id"], op)
+                    candidate = connection.inspect_connection(self.root)
+                    contact.assert_called_with(connection._stored_key(candidate, self.store), report=True, operation=op)
                     status.update(stage="activated", key_id=op)
                     raise HostRefused()  # Map committed before the helper received the reply
                 else:
@@ -210,20 +225,82 @@ class ConnectionTests(unittest.TestCase):
                 return dict(status)
 
             owner.contact_step.side_effect = advance
+            with patch.dict(contact.return_value, {"binding": "0" * 64}), self.assertRaises(connection.ConnectionError):
+                connection.replace_contact(self.observer, self.store, owner, op)
+            self.assertEqual(connection.inspect_connection(self.root)["key_id"], old["key_id"])
+            self.assertEqual([call.args[2] for call in owner.contact_step.call_args_list], ["stage"])
             with self.assertRaises(HostRefused):
                 connection.replace_contact(self.observer, self.store, owner, op)
             self.assertEqual(len(self.store.values), 2)
+            check.side_effect = connection.ConnectionError("contact unavailable")
+            with self.assertRaisesRegex(connection.ConnectionError, "contact unavailable"):
+                connection.replace_contact(self.observer, self.store, owner, op)
+            self.assertEqual(len(self.store.values), 2)
+            self.assertEqual(connection.inspect_connection(self.root)["key_id"], op)
+            check.side_effect = None
             self.store.fail_delete = True
             with self.assertRaises(credential_store.StoreError):
                 connection.replace_contact(self.observer, self.store, owner, op)
             self.store.fail_delete = False
             connection.replace_contact(self.observer, self.store, owner, op)
-            self.assertEqual([call.args[2] for call in owner.contact_step.call_args_list], ["stage", "activate", "finish"])
+            self.assertEqual([call.args[2] for call in owner.contact_step.call_args_list], ["stage", "stage", "activate", "finish"])
             active = connection.inspect_connection(self.root)
             self.assertEqual(active["key_id"], op)
             self.assertEqual(list(self.store.values), [active["reference"]])
             self.assertNotIn("replacement", active)
             self.assertNotIn("vmct_", (self.root / connection.CONNECTION_FILE).read_text())
+
+    def test_contact_helper_and_separately_enrolled_worker_keep_distinct_custody(self):
+        owner = Mock()
+        owner.owner_id.return_value = "local:fixture"
+        owner.register_contact.side_effect = lambda key, binding, *_: {
+            "id": key, "binding": binding, "scope": "contact", "owner": "local:fixture"}
+        with self.session(), patch.object(connection, "check_contact"):
+            connection.enroll_contact(self.observer, self.store, owner)
+        record = connection.inspect_connection(self.root)
+        pointer = self.root / ".managed-worker.json"
+        pointer.write_bytes(b"separate worker custody")
+        saved = dict(self.store.values)
+        with patch("distribution_health.Observer") as observer:
+            with self.assertRaisesRegex(connection.ConnectionError, "separate credential custody"):
+                connection.observe(self.root)
+            observer.assert_not_called()
+            # The finite contact helper still has to pass ordinary installation verification.
+            observer.return_value.installation.return_value = False
+            with self.assertRaisesRegex(connection.ConnectionError, "Complete the Full installation"):
+                connection.observe(self.root, expected_contact=record)
+        with self.assertRaisesRegex(connection.ConnectionError, "contact-only"):
+            connection.key_for_observer(self.observer)
+        self.assertEqual(pointer.read_bytes(), b"separate worker custody")
+        self.assertEqual(self.store.values, saved)
+
+    def test_protocol_handler_preserves_another_applications_registration(self):
+        record = {"schema_version": 2, "binding": connection.binding_for_observer(self.observer)}
+        if os.name == "nt":
+            import winreg
+            def info(entry):
+                return next(layout)
+            with patch.object(winreg, "OpenKey", return_value=MagicMock()), patch.object(winreg, "QueryInfoKey", side_effect=info), \
+                    patch.object(winreg, "QueryValueEx", return_value=("independent handler", winreg.REG_SZ)), \
+                    patch.object(winreg, "DeleteKey") as delete, patch.object(winreg, "SetValueEx") as write:
+                layout = iter([(1, 2), (1, 0), (1, 0), (0, 1)] * 2)
+                with self.assertRaisesRegex(connection.ConnectionError, "Another application"):
+                    connection.contact_link(self.root, record)
+                connection.contact_link(self.root, record, remove=True)
+                delete.assert_not_called()
+                write.assert_not_called()
+        elif connection.sys.platform == "linux":
+            directory = self.root / "applications"
+            directory.mkdir()
+            path = directory / ("vardrsec-contact-" + connection._binding_digest(record["binding"]) + ".desktop")
+            path.write_text("independent handler")
+            with patch.dict(os.environ, {"XDG_DATA_HOME": str(self.root)}):
+                with self.assertRaisesRegex(connection.ConnectionError, "Another application"):
+                    connection.contact_link(self.root, record)
+                connection.contact_link(self.root, record, remove=True)
+                self.assertEqual(path.read_text(), "independent handler")
+        else:
+            self.skipTest("Windows and Linux desktop registrations")
 
     def test_uncertain_save_never_deletes_a_different_protected_value(self):
         old = self.saved()
