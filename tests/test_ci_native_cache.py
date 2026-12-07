@@ -30,6 +30,8 @@ class NativeCacheTests(unittest.TestCase):
                 recipe = commit("frontend/openssl/qualified-packages.sha256", "A")
                 self.assertEqual(recipe, commit("frontend/app/page.tsx", "UI"))
                 self.assertNotEqual(recipe, commit("frontend/openssl/qualified-packages.sha256", "B"))
+                before = commit("frontend/util-linux/fix.patch", "A")
+                self.assertNotEqual(before, commit("frontend/util-linux/fix.patch", "B"))
                 changed = commit("frontend/Dockerfile", "FROM scratch\nCOPY app /app")
                 self.assertNotEqual(recipe, changed)
                 self.assertNotEqual(changed, commit("frontend/app/page.tsx", "new input"))

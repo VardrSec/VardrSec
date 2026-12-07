@@ -24,8 +24,8 @@ def map_pin():
     return component["commit"]
 
 
-# In this reviewed Dockerfile the two independent, digest-pinned stages copy
-# only these two directories. A new Dockerfile uses the entire frontend tree
+# In this reviewed Dockerfile the selected digest-pinned stages copy only
+# the Dockerfile and these recipe directories. A new Dockerfile uses the entire frontend tree
 # until its stage dependencies have been reviewed.
 REVIEWED_DOCKERFILE = "b16f1ac44f6c8c9b9862d3697454e69e2be56beb"
 
@@ -38,7 +38,7 @@ def native_inputs(mirror, revision):
     if dockerfile != REVIEWED_DOCKERFILE:
         return git("ls-tree", "-z", revision, "--", "frontend", ".gitattributes")
     return git("ls-tree", "-z", revision, "--", "frontend/Dockerfile", "frontend/.dockerignore",
-               "frontend/Dockerfile.dockerignore", "frontend/openssl", "frontend/glibc",
+               "frontend/Dockerfile.dockerignore", "frontend/openssl", "frontend/glibc", "frontend/util-linux",
                ".gitattributes", "frontend/.gitattributes")
 
 
