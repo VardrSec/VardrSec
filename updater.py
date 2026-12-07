@@ -2,11 +2,14 @@
 
 from contextlib import contextmanager
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import ssl
 import subprocess
+from urllib.parse import urlsplit
 import uuid
 
 import recovery
@@ -267,9 +270,48 @@ def check_rehearsal_networks(root, project):
         raise ValueError("Full update rehearsal requires project-owned isolated internal bridges")
 
 
-def verify_private(root, project, *, snapshot=None, rehearsal=False, protected_connection=None):
-    if protected_connection is not None and (rehearsal or recovery.read_mode(root) == "mapless"):
+# Run on the original private Runner network. Use only the previously bound CA,
+# a fixed service name, and a GET with no redirects or credential-bearing output.
+CONTACT_PROBE = """
+import http.client, json, ssl, sys
+packet = json.load(sys.stdin)
+context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+context.load_verify_locations(cadata=packet["ca"])
+client = http.client.HTTPSConnection("vardrsec.localhost", packet["port"], timeout=10, context=context)
+client.request("GET", "/backend/installation/contact", headers={"Authorization": "Bearer " + packet["key"]})
+response = client.getresponse()
+body = response.read(8193)
+if response.status != 200 or len(body) > 8192 or json.loads(body) != packet["identity"]:
+    sys.exit(1)
+"""
+
+
+def verify_private_contact(root, project, record):
+    import runner_connection as connection
+
+    if connection.inspect_connection(root) != record or record["binding"]["project"] != project:
+        raise ValueError("Installation contact changed during update")
+    pem = connection._read(root / "trust/root.crt", limit=65536).decode("ascii")
+    der = ssl.PEM_cert_to_DER_cert(pem)
+    if hashlib.sha256(der).hexdigest() != record["binding"]["ca_sha256"]:
+        raise ValueError("Original installation certificate authority changed during update")
+    port = urlsplit(record["binding"]["backend"]).port
+    key = connection._stored_key(record, connection.get_store(record["provider"]))
+    packet = {"ca": ssl.DER_cert_to_PEM_cert(der), "port": port, "key": key, "identity": connection._identity(record)}
+    result = private_proxy(
+        root, "-p", project, "run", "--rm", "--no-deps", "-T", "--entrypoint", "python", "runner",
+        "-I", "-B", "-c", CONTACT_PROBE, input=json.dumps(packet), text=True,
+        capture_output=True, check=False,
+    )
+    if result.returncode:
+        raise ValueError("Installation contact verification failed during private update")
+
+
+def verify_private(root, project, *, snapshot=None, rehearsal=False, protected_connection=None, contact=None):
+    if (protected_connection is not None or contact is not None) and (rehearsal or recovery.read_mode(root) == "mapless"):
         raise ValueError("Protected Runner credentials are only used to verify the original Full installation")
+    if contact is not None and protected_connection is not None:
+        raise ValueError("Select a single original installation verification method")
     if recovery.read_mode(root) == "mapless":
         return verify_mapless(root, project, snapshot)
     credential_options, command = {}, ["runner", "doctor"]
@@ -326,7 +368,7 @@ def verify_private(root, project, *, snapshot=None, rehearsal=False, protected_c
         "--rm",
         "--no-deps",
         *command,
-        "--standalone" if rehearsal else "--platform",
+        "--standalone" if rehearsal or contact is not None else "--platform",
         "--offline",
         "--json",
         capture_output=True,
@@ -338,6 +380,8 @@ def verify_private(root, project, *, snapshot=None, rehearsal=False, protected_c
     # Do not copy a credential or raw exception into update records/logs.
     if result.returncode or report.get("healthy") is not True:
         raise ValueError("Runner diagnostics failed during private update verification")
+    if contact is not None:
+        verify_private_contact(root, project, contact)
 
 
 def assert_quiesced(root, metadata, project):
@@ -432,18 +476,22 @@ def update(root, candidate, backup, destination, rehearsal_project):
         if rehearsal_project == project:
             raise ValueError("Rehearsal must use a different project")
         no_runner(project)
-        protected_connection = None
+        verification = {}
         if saved_connection:
             import runner_connection
 
-            selected = runner_connection.for_runner(root)
-            if selected is None or selected[0].project != project:
-                raise ValueError("The saved Runner connection changed before update verification")
-            # Retain only for this explicit operation. The original binding is
-            # verified before pending state exists; no key/reference is copied
-            # into backups, candidate metadata or the isolated rehearsal.
-            _, key, ca_sha256 = selected
-            protected_connection = (key, ca_sha256)
+            record = runner_connection.inspect_connection(root)
+            if record is None:
+                raise ValueError("The saved connection changed before update verification")
+            if record["schema_version"] == 2:
+                runner_connection.verify_update_contact(root, record, project)
+                verification["contact"] = record
+            else:
+                selected = runner_connection.for_runner(root)
+                if selected is None or selected[0].project != project:
+                    raise ValueError("The saved Runner connection changed before update verification")
+                _, key, ca_sha256 = selected
+                verification["protected_connection"] = (key, ca_sha256)
         record = {
             "schema_version": 1,
             "phase": "preparing",
@@ -487,8 +535,8 @@ def update(root, candidate, backup, destination, rehearsal_project):
             record["phase"] = "applying"
             save(root / STATE, record)
             set_images(root, candidate["images"])
-            verification = ({"snapshot": metadata} if mapless else
-                            {"protected_connection": protected_connection} if protected_connection else {})
+            if mapless:
+                verification["snapshot"] = metadata
             verify_private(root, project, **verification)
             if mapless:
                 record.update(phase="complete", status="success", finished_at=datetime.now(timezone.utc).isoformat())
