@@ -117,9 +117,11 @@ def current_context(context):
     require(datetime.now(timezone.utc) < expiry)
 
 
-def review(installation, args, session):
+def review(installation, args, session, *, contact_binding=None):
     value, config, client = setup(args.setup, installation)
     require(session.owner_id() == value["owner_id"])
+    if contact_binding is not None:
+        require(value["api"] == session.client.pin())
     destination = Path(args.output).absolute()
     require(not destination.exists() and destination.parent.is_dir())
     engagement = choose(session.engagements()["engagements"], args.engagement_id, "engagement")
@@ -127,6 +129,12 @@ def review(installation, args, session):
     job = choose(jobs, args.job_id, "job")
     require(job["status"] == "pending" and job["tool_type"] == "vardrgate_api_test"
             and job.get("authorization_contract_required") is True)
+    if contact_binding is not None:
+        bindings = job.get("local_review_installations")
+        require(job["program_id"] == args.engagement_id and type(bindings) is list and contact_binding in bindings)
+        if not (Path(value["private_root"]) / "enrollment.json").is_file():
+            print("The prepared worker has no local enrollment for review.")
+            return {"state": "held_missing_enrollment", "job_authorized": False}
     case = session.test_case(engagement["id"], job["config"]["test_case_id"])
     authorization = choose(session.authorizations(engagement["id"]), args.authorization_id, "authorization")
     require(type(args.expires_in) is int and 1 <= args.expires_in <= 86400
@@ -163,9 +171,16 @@ def review(installation, args, session):
     document = {"schema": "vardr.worker-job-review/1", "setup_sha256": host.digest(value),
                 "job_id": job["id"], "engagement_id": engagement["id"], "case": case["spec"],
                 "execution": execution, "selection": selection, "request": request, "review": result}
+    if contact_binding is not None:
+        print(f"Unsigned review for job {job['id']} in engagement {engagement['id']}. Destination: {destination}")
+        if input("Save the unsigned review? [y/N] ").strip().lower() not in ("y", "yes"):
+            return {"state": "declined", "job_authorized": False}
     destination.mkdir(mode=0o700)
     recovery.private_write(destination / "review.json", host.canonical(document))
-    print(json.dumps(document, indent=2, ensure_ascii=True))
+    if contact_binding is None:
+        print(json.dumps(document, indent=2, ensure_ascii=True))
+    else:
+        print(f"Saved unsigned review to {destination / 'review.json'}.")
     return {"schema": "vardr.worker-cli/1", "state": "job_reviewed", "runtime_id": None,
             "job_id": job["id"], "engagement_id": engagement["id"], "issuer_id": value["issuer_id"],
             "origin": value["origin"], "review": str(destination / "review.json"), "job_authorized": False}

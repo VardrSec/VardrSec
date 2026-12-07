@@ -306,6 +306,43 @@ class ConnectionTests(unittest.TestCase):
                 connection.open_contact_link(self.root, link)
             export.assert_called_once()
 
+    def test_unsigned_link_only_reaches_the_existing_review_for_the_exact_active_owner(self):
+        import uuid
+        import worker_job
+
+        binding = connection.binding_for_observer(self.observer)
+        digest = connection._binding_digest(binding)
+        key_id, engagement, job = [str(uuid.uuid4()) for _ in range(3)]
+        record = {"schema_version": 2, "stage": "active", "binding": binding, "owner": "local:fixture", "key_id": key_id}
+        link = f"vardrsec-contact-{digest}:review/{engagement}/{job}"
+        (self.root / ".managed-worker.json").write_text("{}")
+        client = MagicMock()
+        session = client.owner_session.return_value.__enter__.return_value
+        session.owner_id.return_value = record["owner"]
+        session.owned_contact.return_value = {"id": key_id, "owner": record["owner"], "scope": "contact",
+                                              "binding": digest, "revoked": False}
+        with (self.session(), patch.object(connection, "inspect_connection", return_value=record),
+              patch.object(connection, "contact_client", return_value=client), patch("builtins.input", return_value="user"),
+              patch("worker_cli.setup_path", return_value=self.root / "prepared.json"),
+              patch.object(worker_job, "review", return_value={"state": "declined"}) as review,
+              patch.object(connection, "get_store", side_effect=AssertionError("unexpected keyring access")),
+              patch("worker_cli.dispatch", side_effect=AssertionError("unexpected worker operation"))):
+            connection.open_contact_link(self.root, link)
+            args = review.call_args.args[1]
+            self.assertEqual((args.action, args.job_id, args.engagement_id, args.allow_private_targets),
+                             ("job-review", job, engagement, False))
+            self.assertEqual(review.call_args.kwargs, {"contact_binding": digest})
+            session.owned_contact.return_value["revoked"] = True
+            with self.assertRaises(connection.ConnectionError):
+                connection.open_contact_link(self.root, link)
+            session.owner_id.return_value = "local:other"
+            with self.assertRaises(connection.ConnectionError):
+                connection.open_contact_link(self.root, link)
+            for action in ("approve", "register", "start", "run"):
+                with self.assertRaises(connection.ConnectionError):
+                    connection.open_contact_link(self.root, link.replace(":review/", ":" + action + "/"))
+            review.assert_called_once()
+
     def test_protocol_handler_preserves_another_applications_registration(self):
         record = {"schema_version": 2, "binding": connection.binding_for_observer(self.observer)}
         if os.name == "nt":

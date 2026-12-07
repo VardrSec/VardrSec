@@ -54,8 +54,12 @@ is held for inspection rather than silently renewed.
 ## Review one job and explicitly start
 
 In Map, create the engagement scope, written authorization and reviewed Gate
-case. Select the Gate-only managed authorization option when queueing the case;
-copy the displayed job ID. Ordinary queueing keeps its existing behavior.
+case. Select the Gate-only managed authorization option when queueing the case.
+In Full Jobs, select the pending job and choose **Open unsigned review** on your
+installation. Sign in locally, select the written authorization and confirm the
+private review destination. Use the resulting review file for the separate
+local approval step. For a terminal-only review, copy the job ID and use the
+first command below.
 
 ```powershell
 python vardrsec.py worker job-review JOB_ID --output review-one
