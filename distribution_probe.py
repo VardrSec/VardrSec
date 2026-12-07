@@ -128,6 +128,18 @@ def directory_status(path, *, missing_normal=False):
         return result("fail", "Runner state directory has unsupported ownership, permissions, or file type.")
 
 
+def journal_snapshot(path):
+    files = []
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        try:
+            info = regular(Path(str(path) + suffix), 1024 * 1024 * 1024)
+        except FileNotFoundError:
+            files.append(None)
+        else:
+            files.append((info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
+    return tuple(files)
+
+
 def journal_status(path, *, workspace=False):
     try:
         regular(path, 1024 * 1024 * 1024)
@@ -136,13 +148,20 @@ def journal_status(path, *, workspace=False):
     except (OSError, ValueError):
         return result("fail", "Existing journal is unreadable or has an unsupported file type or size.")
     try:
-        # The host must mount state read-only. SQLite mode=ro also refuses
-        # database creation, but a writable mount could still allow WAL sidecars.
-        connection = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)
+        # A checkpointed WAL database may have no sidecars. Ordinary mode=ro can
+        # need a writable directory to recreate them. Immutable reads are valid
+        # only when the database and absence of sidecars stay stable.
+        before = journal_snapshot(path)
+        database, wal, shm, rollback = before
+        if database is None or rollback is not None or (wal is None) != (shm is None):
+            return result("unknown", "Journal sidecars are incomplete or awaiting recovery.")
+        mode = "?mode=ro&immutable=1" if wal is None else "?mode=ro"
+        connection = sqlite3.connect(path.absolute().as_uri() + mode, uri=True, timeout=2)
         try:
             deadline = time.monotonic() + 2
             connection.set_progress_handler(lambda: int(time.monotonic() > deadline), 1000)
             connection.execute("PRAGMA query_only=ON")
+            connection.execute("BEGIN")
             if connection.execute("PRAGMA user_version").fetchone()[0] != 1:
                 return result("fail", "Existing journal schema is incompatible with the bundled Runner.")
             connection.execute("SELECT 1 FROM runs WHERE 0 AND run_id IS NOT NULL AND phase IS NOT NULL").fetchall()
@@ -163,6 +182,8 @@ def journal_status(path, *, workspace=False):
                 return result("ok", "Existing workspace metadata is readable in the Runner journal; no workspace was created or selected.")
         finally:
             connection.close()
+            if journal_snapshot(path) != before:
+                raise ValueError("journal changed during observation")
         return result("ok", "Existing journal schema and run table are readable; no journal repair or migration was attempted.")
     except (OSError, ValueError, sqlite3.Error):
         return result("unknown", "Existing journal could not be read through the read-only observation mount.")
