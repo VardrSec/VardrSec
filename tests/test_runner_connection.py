@@ -180,6 +180,51 @@ class ConnectionTests(unittest.TestCase):
             connection.disconnect(self.root, quiet=True)
             self.assertEqual(self.store.values, {})
 
+    def test_rotation_reuses_the_activated_slot_after_lost_reply_and_failed_cleanup(self):
+        import uuid
+        from worker_host import HostRefused
+
+        owner = Mock()
+        owner.owner_id.return_value = "local:fixture"
+        owner.register_contact.side_effect = lambda key, binding, *_: {
+            "id": key, "binding": binding, "scope": "contact", "owner": "local:fixture"}
+        op = str(uuid.uuid4())
+        with self.session(), patch.object(connection, "check_contact"), patch("builtins.input", return_value="yes"):
+            connection.enroll_contact(self.observer, self.store, owner)
+            old = connection.inspect_connection(self.root)
+            status = {"id": op, "key_id": old["key_id"], "owner": old["owner"], "action": "rotate",
+                      "binding": connection._binding_digest(old["binding"]), "stage": "requested",
+                      "expires_at": "2099-01-01T00:00:00+00:00"}
+            owner.contact_operation.side_effect = lambda _: dict(status)
+
+            def advance(operation, binding, step, *_):
+                if step == "stage":
+                    self.assertEqual(connection.inspect_connection(self.root)["key_id"], old["key_id"])
+                    status["stage"] = "staged"
+                elif step == "activate":
+                    self.assertEqual(connection.inspect_connection(self.root)["key_id"], op)
+                    status.update(stage="activated", key_id=op)
+                    raise HostRefused()  # Map committed before the helper received the reply
+                else:
+                    return {"id": operation, "finished": True}
+                return dict(status)
+
+            owner.contact_step.side_effect = advance
+            with self.assertRaises(HostRefused):
+                connection.replace_contact(self.observer, self.store, owner, op)
+            self.assertEqual(len(self.store.values), 2)
+            self.store.fail_delete = True
+            with self.assertRaises(credential_store.StoreError):
+                connection.replace_contact(self.observer, self.store, owner, op)
+            self.store.fail_delete = False
+            connection.replace_contact(self.observer, self.store, owner, op)
+            self.assertEqual([call.args[2] for call in owner.contact_step.call_args_list], ["stage", "activate", "finish"])
+            active = connection.inspect_connection(self.root)
+            self.assertEqual(active["key_id"], op)
+            self.assertEqual(list(self.store.values), [active["reference"]])
+            self.assertNotIn("replacement", active)
+            self.assertNotIn("vmct_", (self.root / connection.CONNECTION_FILE).read_text())
+
     def test_uncertain_save_never_deletes_a_different_protected_value(self):
         old = self.saved()
         def conflict(reference, value):

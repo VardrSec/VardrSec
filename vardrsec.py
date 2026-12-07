@@ -1705,6 +1705,15 @@ def bootstrap_account(username, *, generated=False):
             "init", "--username", username, *(["--generate-password"] if generated else []))
 
 
+def register_contact_link():
+    import runner_connection as connection
+
+    try:
+        connection.contact_link(ROOT, connection.inspect_connection(ROOT))
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"Settings host link unavailable: {error}", file=sys.stderr)
+
+
 def finish_full_setup(offer_trust, browser_address, username, *, reconnect=False):
     import webbrowser
     import getpass
@@ -1762,6 +1771,7 @@ def finish_full_setup(offer_trust, browser_address, username, *, reconnect=False
                 connection.enroll_contact(observer, store, session, reconnect=reconnect)
         finally:
             password = None
+    register_contact_link()
     print("Installation contact verified. Execution requires separate authorization.")
     print(f"Sign in at {browser_address}", flush=True)
     if sys.platform == "win32" or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
@@ -1911,6 +1921,7 @@ def dispatch(args, parser):
             check_build_sources(os.environ.copy())
         image_flags = ("--no-build", "--pull", "never") if frozen else ()
         compose("up", "-d", *image_flags, "--wait", "--wait-timeout", "180", "db", "api", "web", "proxy")
+        register_contact_link()
         print(
             "Services started. Export/enroll the CA before signing in. No scans were started."
         )

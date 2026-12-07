@@ -675,6 +675,23 @@ class OwnerSession:
             "key_id": _uuid(key_id), "binding": _hash(binding), "verifier": _hash(verifier),
             "predecessor": _uuid(predecessor) if predecessor else None})
 
+    def contact_operation(self, operation):
+        return self._owner_call("GET", "/auth/apikeys/contact-operations/" + _uuid(operation))
+
+    def contact_removed(self, operation, binding, key_id):
+        return self._owner_call("POST", f"/auth/apikeys/contact-operations/{_uuid(operation)}/removed",
+                                {"binding": _hash(binding), "key_id": _uuid(key_id)})
+
+    def contact_step(self, operation, binding, step, credential, candidate):
+        import hmac
+
+        require(step in {"stage", "activate", "finish"})
+        verifier = hashlib.sha256(candidate.encode("ascii")).hexdigest()
+        message = f"{_uuid(operation)}:{_hash(binding)}:{step}:{verifier}".encode("ascii")
+        proof = hmac.digest(hashlib.sha256(credential.encode("ascii")).digest(), message, "sha256").hex()
+        return self._owner_call("POST", f"/auth/apikeys/contact-operations/{operation}/{step}",
+                                {"verifier": verifier, "proof": proof})
+
     def owned_contact(self, binding):
         return self._owner_call("GET", "/auth/apikeys/contact/" + _hash(binding))
 

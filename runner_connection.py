@@ -6,6 +6,7 @@ Docker identities have been verified; it is never written into Runner state.
 """
 
 import getpass
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -64,6 +65,16 @@ def inspect_connection(root):
         fields = {"schema_version", "provider", "reference", "binding"}
         if type(value) is dict and value.get("schema_version") == 2:
             fields.update({"owner", "key_id", "stage"})
+            if "replacement" in value:
+                fields.add("replacement")
+                slot = value["replacement"]
+                if (type(slot) is not dict or set(slot) != {"operation", "key_id", "reference"}
+                        or any(str(uuid.UUID(slot[name])) != slot[name] for name in ("operation", "key_id"))
+                        or not re.fullmatch(r"[0-9a-f]{32}", slot["reference"])
+                        or slot["key_id"] == value["key_id"] or slot["reference"] == value["reference"]
+                        or slot["operation"] not in (slot["key_id"], value["key_id"])
+                        or value["stage"] != "active"):
+                    raise ValueError
             if "predecessor" in value:
                 fields.add("predecessor")
                 if str(uuid.UUID(value["predecessor"])) != value["predecessor"]:
@@ -315,6 +326,10 @@ def check_contact(observer, record, *, report=False):
         raise ConnectionError(str(error), reason="storage") from None
     except HostRefused as error:
         if (error.registration_failure or {}).get("http_status") in (401, 403):
+            if record.get("replacement", {}).get("operation") == record["key_id"]:
+                previous = _other(record)
+                previous.pop("replacement")
+                return check_contact(observer, previous, report=report)
             raise ConnectionError("Installation contact was rejected or revoked. Owner reconnection is required.", reason="rejected") from None
         raise ConnectionError("Installation contact could not be verified over local HTTPS.", "unknown") from None
     if reply != _identity(record):
@@ -332,6 +347,8 @@ def enroll_contact(observer, store, session, *, reconnect=False):
     record = inspect_connection(root)
     if record and (record["schema_version"] != 2 or record["binding"] != binding or record["owner"] != owner):
         raise ConnectionError("Existing connection belongs to a different owner, binding or enrollment type.")
+    if record and record.get("replacement") and not reconnect:
+        raise ConnectionError("Resume the contact operation in Settings before changing this credential.")
     predecessor = None
     if reconnect and not (record and record["stage"] == "pending" and record.get("predecessor")):
         digest = _binding_digest(binding)
@@ -339,7 +356,7 @@ def enroll_contact(observer, store, session, *, reconnect=False):
         if (previous.get("owner") != owner or previous.get("scope") != "contact"
                 or previous.get("binding") != digest or previous.get("revoked") is not True
                 or str(uuid.UUID(previous["id"])) != previous["id"]
-                or (record and record["key_id"] != previous["id"])):
+                or (record and previous["id"] not in (record["key_id"], record.get("replacement", {}).get("key_id")))):
             raise ConnectionError("Reconnection requires the exact revoked contact key. Review this installation in Settings.")
         predecessor = previous["id"]
         if record:
@@ -383,6 +400,8 @@ def connect(root, *, replace=False):
     root = Path(root).resolve()
     observer = observe(root)
     old = inspect_connection(root)
+    if old and old.get("replacement") and replace:
+        raise ConnectionError("Finish or revoke the contact operation in Settings before manual replacement.")
     if old and old["schema_version"] == 2 and not replace:
         if old["stage"] != "active":
             raise ConnectionError("Installation contact setup is pending. Resume finish-setup.")
@@ -455,6 +474,8 @@ def connect(root, *, replace=False):
                     print("Could not confirm cleanup of the unpublished protected record.", file=sys.stderr)
     if old:
         try:
+            if old["schema_version"] == 2:
+                contact_link(root, old, remove=True)
             store.delete(old["reference"])
         except StoreError:
             print("The new connection is active. The previous protected record could not be removed; revoke the old API key in Map after verifying the new connection.", file=sys.stderr)
@@ -478,6 +499,10 @@ def disconnect(root, *, quiet=False):
             _stored_key(record, store)
         if inspect_connection(root) != record:
             raise ConnectionError("The saved connection changed during removal. Retry from its owning installation.")
+        if record.get("replacement"):
+            _remove_slot(record, store)
+        if record["schema_version"] == 2:
+            contact_link(root, record, remove=True)
         store.delete(record["reference"])
         (root / CONNECTION_FILE).unlink()
     except StoreError as error:
@@ -496,3 +521,221 @@ def for_runner(root):
     observer = observe(root)
     key = key_for_observer(observer)
     return observer, key, hashlib.sha256(observer.ca).hexdigest()
+
+def _other(record):
+    slot = record["replacement"]
+    return {**record, "key_id": slot["key_id"], "reference": slot["reference"],
+            "replacement": {"operation": slot["operation"], "key_id": record["key_id"], "reference": record["reference"]}}
+
+
+def _remove_slot(record, store):
+    other = _other(record)
+    if store.read(other["reference"]) is not None:
+        _stored_key(other, store)
+        store.delete(other["reference"])
+        if store.read(other["reference"]) is not None:
+            raise ConnectionError("Protected credential cleanup is unconfirmed. Resume the operation in Settings.")
+
+
+def replace_contact(observer, store, session, operation):
+    root = observer.root
+    record = inspect_connection(root)
+    binding = binding_for_observer(observer)
+    digest = _binding_digest(binding)
+    owner = session.owner_id()
+    if (not record or record["schema_version"] != 2 or record["stage"] != "active"
+            or record["binding"] != binding or record["owner"] != owner or store.name != record["provider"]):
+        raise ConnectionError("Sign in as the local owner of this enrolled installation.")
+    status = session.contact_operation(operation)
+    if (status.get("binding") != digest or status.get("owner") != owner or status.get("id") != operation
+            or status.get("action") not in ("rotate", "reconnect", "cleanup")
+            or status.get("stage") not in ("requested", "staged", "activated")):
+        raise ConnectionError("This request belongs to a different installation or owner.")
+    if not (status["stage"] == "activated" or status["key_id"] != operation):
+        raise ConnectionError("Map returned an inconsistent contact operation.")
+    if input(f"{status['action'].capitalize()} contact for installation {digest[:12]} ({owner})? [y/N] ").strip().lower() not in ("y", "yes"):
+        return
+    if session.contact_operation(operation) != status or (status["stage"] != "activated" and
+            datetime.fromisoformat(status["expires_at"]) <= datetime.now(timezone.utc)):
+        raise ConnectionError("Contact request changed or expired. Refresh Settings.")
+    other = record.get("replacement")
+    if other and other["operation"] != operation:
+        # A cancelled or expired request may have switched the local pointer.
+        # Retain exactly the credential the new operation identifies on Map.
+        if status["key_id"] == other["key_id"]:
+            previous, record = record, _other(record)
+            _publish(root, record, previous)
+        if status["key_id"] != record["key_id"]:
+            raise ConnectionError("The retained credentials do not match Map. Review the installation in Settings.")
+        _remove_slot(record, store)
+        previous, record = record, {k: v for k, v in record.items() if k != "replacement"}
+        _publish(root, record, previous)
+    if status["action"] == "cleanup":
+        expected = {**_identity(record), "revoked": True}
+        if (record["key_id"] != status["key_id"] or status["stage"] != "requested" or
+                session.owned_contact(digest) != expected):
+            raise ConnectionError("Map did not confirm revocation of this exact credential.")
+        if store.read(record["reference"]) is not None:
+            _stored_key(record, store)
+            store.delete(record["reference"])
+        if store.read(record["reference"]) is not None:
+            raise ConnectionError("The protected credential is still present.")
+        if session.contact_removed(operation, digest, record["key_id"]) != {"id": operation, "removed": True}:
+            raise ConnectionError("Host removal is unconfirmed in Map. Resume the request in Settings.")
+        print("Revoked credential removed. Refresh Settings.")
+        return
+    if status["stage"] != "activated":
+        if not record.get("replacement"):
+            if record["key_id"] != status["key_id"]:
+                raise ConnectionError("The recorded predecessor differs from Map.")
+            slot = {"operation": operation, "key_id": operation, "reference": uuid.uuid4().hex}
+            if store.read(slot["reference"]) is not None:
+                raise ConnectionError("The proposed protected entry is occupied.")
+            previous, record = record, {**record, "replacement": slot}
+            _publish(root, record, previous)
+        predecessor, candidate = (record, _other(record)) if record["key_id"] != operation else (_other(record), record)
+        if predecessor["key_id"] != status["key_id"] or candidate["key_id"] != operation:
+            raise ConnectionError("The pending replacement differs from Map.")
+        if store.read(candidate["reference"]) is None:
+            if status["stage"] != "requested":
+                raise ConnectionError("The staged protected credential is missing. Revoke the installation in Settings.")
+            payload = {"binding": binding, "key_id": operation, "owner": owner, "key": "vmct_" + secrets.token_urlsafe(32)}
+            _save_and_read_back(store, candidate["reference"], json.dumps(payload, separators=(",", ":")))
+        new_key = _stored_key(candidate, store)
+        proof_key = _stored_key(predecessor, store) if status["action"] == "rotate" else new_key
+        staged = session.contact_step(operation, digest, "stage", proof_key, new_key)
+        if staged != {**status, "stage": "staged"}:
+            raise ConnectionError("Map did not confirm this exact staged credential.")
+        if record != candidate:
+            _publish(root, candidate, record)
+        record = inspect_connection(root)
+        if record != candidate:
+            raise ConnectionError("The replacement was not activated on this host.")
+        active = session.contact_step(operation, digest, "activate", _stored_key(record, store), new_key)
+        if active != {**staged, "stage": "activated", "key_id": operation}:
+            raise ConnectionError("Activation is unconfirmed. Resume this operation in Settings.")
+    if record["key_id"] != operation:
+        raise ConnectionError("The active local credential differs from Map.")
+    check_contact(observer, {k: v for k, v in record.items() if k != "replacement"}, report=True)
+    if record.get("replacement"):
+        _remove_slot(record, store)
+        previous, record = record, {k: v for k, v in record.items() if k != "replacement"}
+        _publish(root, record, previous)
+    key = _stored_key(record, store)
+    if session.contact_step(operation, digest, "finish", key, key) != {"id": operation, "finished": True}:
+        raise ConnectionError("Map has not confirmed cleanup. Resume in Settings.")
+    print("Installation contact confirmed. Refresh Settings.")
+
+
+def open_contact_link(root, link):
+    from updater import installation_lock
+
+    match = re.fullmatch(r"vardrsec-contact-([0-9a-f]{64}):([0-9a-f-]{36})", link)
+    if not match or str(uuid.UUID(match[2])) != match[2] or not sys.stdin.isatty() or not sys.stdout.isatty():
+        raise ConnectionError("Open the installation link in a private terminal on its owning computer.")
+    with installation_lock(root):
+        observer = observe(root)
+        record = inspect_connection(root)
+        if (not record or record["schema_version"] != 2 or record["binding"] != binding_for_observer(observer)
+                or _binding_digest(record["binding"]) != match[1]):
+            raise ConnectionError("The link does not match this enrolled installation.")
+        client = contact_client(observer)
+        store = get_store(record["provider"], for_enrollment=True)
+        print(f"Map contact management at {client.origin} for installation {match[1][:12]}.")
+        username = input("Local Map username: ").strip()
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            password = getpass.getpass("Local Map password: ")
+        try:
+            with client.owner_session(username, password) as session:
+                replace_contact(observer, store, session, match[2])
+        finally:
+            password = None
+
+
+def contact_link(root, record, *, remove=False):
+    """Register only this checkout's contact helper for the current desktop user."""
+    if not record or record["schema_version"] != 2:
+        return
+    scheme = "vardrsec-contact-" + _binding_digest(record["binding"])
+    helper = str(Path(root).resolve() / "runner_connection.py")
+    python = str(Path(sys.executable).absolute())
+    if any(ord(c) < 32 or c in '"%' for c in python + helper):
+        raise ConnectionError("The installation path cannot be used in a desktop link.")
+    if sys.platform == "win32":
+        import winreg
+
+        base = "Software\\Classes\\" + scheme
+        command = f'"{python}" -E -s "{helper}" "%1"'
+        fields = (("", "", "URL:VardrSec installation contact"), ("", "URL Protocol", ""),
+                  (r"shell\open\command", "", command))
+        try:
+            key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, base)
+        except FileNotFoundError:
+            if remove:
+                return
+            for suffix, name, value in fields:
+                path = base + ("\\" + suffix if suffix else "")
+                with winreg.CreateKey(winreg.HKEY_CURRENT_USER, path) as entry:
+                    winreg.SetValueEx(entry, name, 0, winreg.REG_SZ, value)
+            return
+        key.Close()
+        layout = (("", 1, 2), (r"shell", 1, 0), (r"shell\open", 1, 0), (r"shell\open\command", 0, 1))
+        try:
+            for suffix, children, values in layout:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, base + ("\\" + suffix if suffix else "")) as entry:
+                    if winreg.QueryInfoKey(entry)[:2] != (children, values):
+                        raise ValueError
+            for suffix, name, expected in fields:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, base + ("\\" + suffix if suffix else "")) as entry:
+                    if winreg.QueryValueEx(entry, name) != (expected, winreg.REG_SZ):
+                        raise ValueError
+        except (FileNotFoundError, ValueError):
+            if remove:
+                return
+            raise ConnectionError("Another application owns this installation link.") from None
+        if remove:
+            for suffix in (r"\shell\open\command", r"\shell\open", r"\shell", ""):
+                winreg.DeleteKey(winreg.HKEY_CURRENT_USER, base + suffix)
+        return
+    if sys.platform != "linux":
+        raise ConnectionError("Installation links require a Windows or Linux desktop.")
+    directory = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "applications"
+    if not directory.is_absolute():
+        raise ConnectionError("Desktop application registration requires an absolute data directory.")
+    path = directory / (scheme + ".desktop")
+    # Desktop Entry Exec uses field codes and two escaping layers. Refuse unusual
+    # reserved path characters and pass the URI as its own argument, without a shell.
+    if any(c in python + helper for c in "\\\x60$"):
+        raise ConnectionError("The installation path cannot be used in a desktop shortcut.")
+    contents = ("[Desktop Entry]\nType=Application\nName=VardrSec installation contact\n"
+                f'Exec="{python}" -E -s "{helper}" %u\nTerminal=true\nNoDisplay=true\n'
+                f"MimeType=x-scheme-handler/{scheme};\n").encode()
+    if os.path.lexists(path):
+        if path.is_symlink() or _read(path, limit=16384) != contents:
+            if remove:
+                return
+            raise ConnectionError("Another application owns this installation link.")
+        if remove:
+            path.unlink()
+    elif remove:
+        return
+    else:
+        directory.mkdir(parents=True, exist_ok=True)
+        with path.open("xb") as stream:
+            stream.write(contents)
+    updater = Path("/usr/bin/update-desktop-database")
+    if updater.is_file():
+        subprocess.run([str(updater), str(directory)], check=True, timeout=15)
+    elif not remove:
+        raise ConnectionError("Install desktop-file-utils to open installation links on this desktop.")
+
+
+if __name__ == "__main__":
+    try:
+        if len(sys.argv) != 2:
+            raise ConnectionError("Open a contact request from Map Settings.")
+        open_contact_link(Path(__file__).resolve().parent, sys.argv[1])
+    except (EOFError, OSError, ValueError, getpass.GetPassWarning, KeyboardInterrupt):
+        print("Contact operation incomplete. Refresh Settings and resume on the original installation.", file=sys.stderr)
+        sys.exit(1)
