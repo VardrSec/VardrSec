@@ -306,6 +306,87 @@ class ConnectionTests(unittest.TestCase):
                 connection.open_contact_link(self.root, link)
             export.assert_called_once()
 
+    def test_unsigned_link_only_reaches_the_existing_review_for_the_exact_active_owner(self):
+        import uuid
+        import worker_job
+
+        binding = connection.binding_for_observer(self.observer)
+        digest = connection._binding_digest(binding)
+        key_id, engagement, job = [str(uuid.uuid4()) for _ in range(3)]
+        record = {"schema_version": 2, "stage": "active", "binding": binding, "owner": "local:fixture", "key_id": key_id}
+        link = f"vardrsec-contact-{digest}:review/{engagement}/{job}"
+        (self.root / ".managed-worker.json").write_text("{}")
+        client = MagicMock()
+        session = client.owner_session.return_value.__enter__.return_value
+        session.owner_id.return_value = record["owner"]
+        session.owned_contact.return_value = {"id": key_id, "owner": record["owner"], "scope": "contact",
+                                              "binding": digest, "revoked": False}
+        with (self.session(), patch.object(connection, "inspect_connection", return_value=record),
+              patch.object(connection, "contact_client", return_value=client), patch("builtins.input", return_value="user"),
+              patch("worker_cli.setup_path", return_value=self.root / "prepared.json"),
+              patch.object(worker_job, "review", return_value={"state": "declined"}) as review,
+              patch.object(connection, "get_store", side_effect=AssertionError("unexpected keyring access")),
+              patch("worker_cli.dispatch", side_effect=AssertionError("unexpected worker operation"))):
+            connection.open_contact_link(self.root, link)
+            args = review.call_args.args[1]
+            self.assertEqual((args.action, args.job_id, args.engagement_id, args.allow_private_targets),
+                             ("job-review", job, engagement, False))
+            self.assertEqual(review.call_args.kwargs, {"contact_binding": digest})
+            session.owned_contact.return_value["revoked"] = True
+            with self.assertRaises(connection.ConnectionError):
+                connection.open_contact_link(self.root, link)
+            session.owner_id.return_value = "local:other"
+            with self.assertRaises(connection.ConnectionError):
+                connection.open_contact_link(self.root, link)
+            for action in ("approve", "register", "start", "run"):
+                with self.assertRaises(connection.ConnectionError):
+                    connection.open_contact_link(self.root, link.replace(":review/", ":" + action + "/"))
+            review.assert_called_once()
+
+    def test_managed_setup_preserves_contact_and_legacy_execution_custody(self):
+        import worker_cli
+
+        legacy = self.saved()
+        binding = legacy["binding"]
+        api, owner, client = Mock(), Mock(), Mock()
+        model = {**deepcopy(self.observer.model), "name": "fixture"}
+        selected = {"origin": binding["backend"]}
+        key = "11111111-1111-4111-8111-111111111111"
+        contact = {**legacy, "schema_version": 2, "owner": "local:operator", "key_id": key, "stage": "active"}
+        with self.assertRaisesRegex(ValueError, "legacy"):
+            worker_cli.setup_contact(self.root, api, client, model=model, preparation=selected)
+        self.assertEqual(connection.inspect_connection(self.root), legacy)
+        connection._publish(self.root, contact, legacy)
+        before = (self.root / connection.CONNECTION_FILE).read_bytes()
+        with patch.object(connection, "observe", return_value=self.observer), \
+                patch.object(connection, "contact_client", return_value=api), \
+                patch.object(connection, "get_store", side_effect=AssertionError("contact secret access")):
+            self.assertEqual(worker_cli.setup_contact(self.root, api, client, model=model, preparation=selected), contact)
+            for candidate, project, preparation in [(Mock(), "fixture", selected), (api, "elsewhere", selected),
+                                                     (api, "fixture", {"origin": None})]:
+                with self.subTest(project=project), self.assertRaisesRegex(ValueError, "verified installation"):
+                    worker_cli.setup_contact(self.root, candidate, client, model={**model, "name": project}, preparation=preparation)
+            for effective in (self.observer.model, model):
+                env = effective["services"]["runner"]["environment"]
+                with patch.dict(env, VARDRMAP_API_KEY="fixture-only"), \
+                        patch("worker_prepare._compose", return_value=json.dumps(model).encode()):
+                    with self.assertRaisesRegex(ValueError, "legacy Runner execution credential"):
+                        worker_cli.setup_contact(self.root, api, client, preparation=selected)
+            expected = {**connection._identity(contact), "revoked": False}
+            owner.owner_id.return_value = contact["owner"]
+            owner.owned_contact.return_value = expected
+            connection.require_active_owned_contact(owner, contact)
+            for field, value in (("revoked", True), ("scope", "runner"), ("id", "other"), ("binding", "other")):
+                owner.owned_contact.return_value = {**expected, field: value}
+                with self.subTest(field=field), self.assertRaises(connection.ConnectionError):
+                    connection.require_active_owned_contact(owner, contact)
+            owner.owner_id.return_value = "local:other"
+            owner.owned_contact.reset_mock()
+            with self.assertRaisesRegex(connection.ConnectionError, "owner"):
+                connection.require_active_owned_contact(owner, contact)
+            owner.owned_contact.assert_not_called()
+        self.assertEqual((self.root / connection.CONNECTION_FILE).read_bytes(), before)
+
     def test_protocol_handler_preserves_another_applications_registration(self):
         record = {"schema_version": 2, "binding": connection.binding_for_observer(self.observer)}
         if os.name == "nt":

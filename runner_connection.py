@@ -315,6 +315,14 @@ def _binding_digest(binding):
     return hashlib.sha256(json.dumps(binding, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+def require_active_owned_contact(session, record):
+    if session.owner_id() != record["owner"]:
+        raise ConnectionError("Sign in as the owner of this installation.")
+    expected = {**_identity(record), "revoked": False}
+    if record["stage"] != "active" or session.owned_contact(expected["binding"]) != expected:
+        raise ConnectionError("The installation contact must be active. Check Settings.")
+
+
 def check_contact(observer, record, *, report=False):
     from worker_host import HostRefused
 
@@ -634,34 +642,52 @@ def replace_contact(observer, store, session, operation):
 
 
 def open_contact_link(root, link):
-    from updater import installation_lock
+    from updater import installation_lock, operation_guard
 
-    match = re.fullmatch(r"vardrsec-contact-([0-9a-f]{64}):(?:recover/([0-9a-f-]{36})/)?([0-9a-f-]{36})", link)
-    if (not match or any(str(uuid.UUID(value)) != value for value in match.groups()[1:] if value)
+    match = re.fullmatch(r"vardrsec-contact-([0-9a-f]{64}):(?:(review|recover)/([0-9a-f-]{36})/)?([0-9a-f-]{36})", link)
+    if (not match or any(str(uuid.UUID(value)) != value for value in match.groups()[2:] if value)
             or not sys.stdin.isatty() or not sys.stdout.isatty()):
         raise ConnectionError("Open the installation link in a private terminal on its owning computer.")
-    with installation_lock(root):
+    binding, action, subject, selection = match.groups()
+    with operation_guard(root, "start") if action == "review" else installation_lock(root):
         record = inspect_connection(root)
-        if not record or record["schema_version"] != 2 or _binding_digest(record["binding"]) != match[1]:
+        if not record or record["schema_version"] != 2 or _binding_digest(record["binding"]) != binding:
             raise ConnectionError("The link does not match this enrolled installation.")
         observer = observe(root, expected_contact=record)
         if record["binding"] != binding_for_observer(observer):
             raise ConnectionError("The link does not match this enrolled installation.")
         client = contact_client(observer)
-        job, selection = match[2], match[3]
-        action = "Local evidence recovery" if job else "Map contact management"
-        print(f"{action} at {client.origin} for installation {match[1][:12]}.")
+        label = {None: "Map contact management", "recover": "Local evidence recovery", "review": "Unsigned local job review"}[action]
+        print(f"{label} at {client.origin} for installation {binding[:12]}.")
         username = input("Local Map username: ").strip()
         with warnings.catch_warnings():
             warnings.simplefilter("error", getpass.GetPassWarning)
             password = getpass.getpass("Local Map password: ")
         try:
-            with client.owner_session(username, password) as session:
-                if not job:
+            options = {"expected_transport": client._owner_transport()} if action == "review" else {}
+            with client.owner_session(username, password, **options) as session:
+                if action is None:
                     replace_contact(observer, get_store(record["provider"], for_enrollment=True), session, selection)
+                    return
+                if action == "review":
+                    require_active_owned_contact(session, record)
+                    if not (root / ".managed-worker.json").is_file():
+                        print("Local review is unavailable until this installation has a prepared managed worker.")
+                        return
+                    import worker_cli
+                    import worker_job
+
+                    output = Path.home() / f"vardr-review-{selection}-{uuid.uuid4().hex[:12]}"
+                    args = worker_cli.parser().parse_args(["job-review", selection, "--engagement-id", subject,
+                                                           "--output", str(output)])
+                    args.setup = worker_cli.setup_path(root, args)
+                    result = worker_job.review(root, args, session, contact_binding=binding)
+                    if result["state"] == "held_missing_credential_references":
+                        print("Missing prepared credential references:", json.dumps(result["credential_names"]))
                     return
                 if session.owner_id() != record["owner"]:
                     raise ConnectionError("Sign in as the owner of this installation.")
+                job = subject
                 receipt = session.execution_receipt(job)
                 recovery = receipt.get("journal_recovery")
                 if (not isinstance(recovery, dict) or not isinstance(recovery.get("installations"), list)
@@ -670,7 +696,7 @@ def open_contact_link(root, link):
                 engagement = recovery.get("engagement_id")
                 if (receipt.get("job_id") != job or receipt.get("managed_attempt_id") != selection
                         or receipt.get("origin") != record["binding"]["backend"]
-                        or match[1] not in recovery.get("installations", [])
+                        or binding not in recovery.get("installations", [])
                         or not isinstance(engagement, str) or str(uuid.UUID(engagement)) != engagement
                         or not re.fullmatch(r"[0-9a-f]{64}", recovery.get("association_sha256", ""))):
                     raise ConnectionError("The selected receipt does not match this installation and owner.")
