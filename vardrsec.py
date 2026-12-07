@@ -1872,7 +1872,7 @@ def finish_full_setup(offer_trust, browser_address, username, *, reconnect=False
                     if not create:
                         break
                     if not (15 <= len(password) <= 128 and password.strip()):
-                        print("Choose a passphrase of 15Ã¢â‚¬â€œ128 characters.")
+                        print("Choose a passphrase of 15–128 characters.")
                     elif password == getpass.getpass("Confirm password: "):
                         break
                     else:
@@ -1885,7 +1885,7 @@ def finish_full_setup(offer_trust, browser_address, username, *, reconnect=False
                                  "--username", username, "--password-stdin", input=json.dumps(password).encode(),
                                  capture_output=True, check=False, timeout=60)
                 if result.returncode:
-                    raise ValueError("Account creation was not confirmed. Use a valid 15Ã¢â‚¬â€œ128 character password or sign in as the existing owner.")
+                    raise ValueError("Account creation was not confirmed. Use a valid 15–128 character password or sign in as the existing owner.")
             with client.owner_session(username, password) as session:
                 connection.enroll_contact(observer, store, session, reconnect=reconnect)
         finally:
