@@ -291,6 +291,9 @@ class Observer:
                     self.add(service + " service", "ok", "The selected container is running with a fresh successful health check.")
                 else:
                     self.add(service + " service", "unknown", "A fresh successful service health check is not available.")
+        self.runner_state_volume()
+
+    def runner_state_volume(self):
         volume = self.project + "_runner-state"
         result = self.call(*self.docker, "volume", "inspect", volume, check=False)
         try:
