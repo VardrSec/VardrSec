@@ -834,8 +834,6 @@ def main():
     if sys.argv[1:2] == ["worker"]:
         if read_mode(ROOT) == "mapless":
             raise ValueError("Mapless has no Map queue worker; use runner --controlled for an explicitly authorized local job")
-        if sys.argv[2:3] == ["configure"] and os.path.lexists(ROOT / ".runner-connection.json"):
-            raise ValueError("Run vardrsec disconnect before managed-worker enrollment; its separate credential custody does not replace the ordinary host connection")
         # Host primitives own the installation lock. The ordinary outer guard
         # must not acquire it again, and no normal startup enters this branch.
         import worker_cli

@@ -14,10 +14,11 @@ baseline, including Compose 5.6.1; these commands never install or downgrade Doc
 
 ## Prepare and connect
 
-If you connected the ordinary bundled Runner with `vardrsec connect`, run
-`vardrsec disconnect` first. This removes only the host connection; it keeps the
-Runner identity and evidence. Managed enrollment uses the separate custody flow
-below, and ordinary `connect` refuses to replace an enrolled worker's credential.
+Keep the protected contact created during Full setup. Sign in as its owner for
+managed preparation and configuration. Both steps verify the same installation
+and its active contact. The managed Runner receives its own execution credential.
+If you previously saved a legacy execution credential with `vardrsec connect`,
+disconnect that legacy connection before managed enrollment.
 
 From the Full checkout, authenticate interactively:
 

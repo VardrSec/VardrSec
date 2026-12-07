@@ -315,6 +315,14 @@ def _binding_digest(binding):
     return hashlib.sha256(json.dumps(binding, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+def require_active_owned_contact(session, record):
+    if session.owner_id() != record["owner"]:
+        raise ConnectionError("Sign in as the owner of this installation.")
+    expected = {**_identity(record), "revoked": False}
+    if record["stage"] != "active" or session.owned_contact(expected["binding"]) != expected:
+        raise ConnectionError("The installation contact must be active. Check Settings.")
+
+
 def check_contact(observer, record, *, report=False):
     from worker_host import HostRefused
 
@@ -661,13 +669,8 @@ def open_contact_link(root, link):
                 if action is None:
                     replace_contact(observer, get_store(record["provider"], for_enrollment=True), session, selection)
                     return
-                if session.owner_id() != record["owner"]:
-                    raise ConnectionError("Sign in as the owner of this installation.")
                 if action == "review":
-                    expected = {"id": record["key_id"], "owner": record["owner"], "scope": "contact",
-                                "binding": binding, "revoked": False}
-                    if record["stage"] != "active" or session.owned_contact(binding) != expected:
-                        raise ConnectionError("The installation contact must be active. Check Settings.")
+                    require_active_owned_contact(session, record)
                     if not (root / ".managed-worker.json").is_file():
                         print("Local review is unavailable until this installation has a prepared managed worker.")
                         return
@@ -682,6 +685,8 @@ def open_contact_link(root, link):
                     if result["state"] == "held_missing_credential_references":
                         print("Missing prepared credential references:", json.dumps(result["credential_names"]))
                     return
+                if session.owner_id() != record["owner"]:
+                    raise ConnectionError("Sign in as the owner of this installation.")
                 job = subject
                 receipt = session.execution_receipt(job)
                 recovery = receipt.get("journal_recovery")

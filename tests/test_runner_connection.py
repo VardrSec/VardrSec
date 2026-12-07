@@ -343,6 +343,43 @@ class ConnectionTests(unittest.TestCase):
                     connection.open_contact_link(self.root, link.replace(":review/", ":" + action + "/"))
             review.assert_called_once()
 
+    def test_managed_setup_preserves_contact_and_legacy_execution_custody(self):
+        import worker_cli
+
+        legacy = self.saved()
+        binding = legacy["binding"]
+        api, owner = Mock(), Mock()
+        selected = {"origin": binding["backend"]}
+        key = "11111111-1111-4111-8111-111111111111"
+        contact = {**legacy, "schema_version": 2, "owner": "local:operator", "key_id": key, "stage": "active"}
+        with self.assertRaisesRegex(ValueError, "legacy"):
+            worker_cli.setup_contact(self.root, api, "fixture", preparation=selected)
+        self.assertEqual(connection.inspect_connection(self.root), legacy)
+        connection._publish(self.root, contact, legacy)
+        before = (self.root / connection.CONNECTION_FILE).read_bytes()
+        with patch.object(connection, "observe", return_value=self.observer), \
+                patch.object(connection, "contact_client", return_value=api), \
+                patch.object(connection, "get_store", side_effect=AssertionError("contact secret access")):
+            self.assertEqual(worker_cli.setup_contact(self.root, api, "fixture", preparation=selected), contact)
+            for candidate, project, preparation in [(Mock(), "fixture", selected), (api, "elsewhere", selected),
+                                                     (api, "fixture", {"origin": None})]:
+                with self.subTest(project=project), self.assertRaisesRegex(ValueError, "verified installation"):
+                    worker_cli.setup_contact(self.root, candidate, project, preparation=preparation)
+            expected = {**connection._identity(contact), "revoked": False}
+            owner.owner_id.return_value = contact["owner"]
+            owner.owned_contact.return_value = expected
+            connection.require_active_owned_contact(owner, contact)
+            for field, value in (("revoked", True), ("scope", "runner"), ("id", "other"), ("binding", "other")):
+                owner.owned_contact.return_value = {**expected, field: value}
+                with self.subTest(field=field), self.assertRaises(connection.ConnectionError):
+                    connection.require_active_owned_contact(owner, contact)
+            owner.owner_id.return_value = "local:other"
+            owner.owned_contact.reset_mock()
+            with self.assertRaisesRegex(connection.ConnectionError, "owner"):
+                connection.require_active_owned_contact(owner, contact)
+            owner.owned_contact.assert_not_called()
+        self.assertEqual((self.root / connection.CONNECTION_FILE).read_bytes(), before)
+
     def test_protocol_handler_preserves_another_applications_registration(self):
         record = {"schema_version": 2, "binding": connection.binding_for_observer(self.observer)}
         if os.name == "nt":

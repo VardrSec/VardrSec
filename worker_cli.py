@@ -753,8 +753,28 @@ def setup_path(installation, args):
     return Path(pointer["preparation"]).resolve(strict=True)
 
 
+def setup_contact(root, api, project, *, preparation=None):
+    import runner_connection as connection
+
+    record = connection.inspect_connection(root)
+    if record is None:
+        return None
+    if record["schema_version"] == 1:
+        if preparation is not None:
+            raise ValueError("Disconnect the legacy saved Runner execution credential before managed enrollment.")
+        return None
+    observer = connection.observe(root, expected_contact=record)
+    binding = connection.binding_for_observer(observer)
+    if (record["binding"] != binding or project != binding["project"]
+            or (preparation is not None and preparation["origin"] != binding["backend"])
+            or api.pin() != connection.contact_client(observer).pin()):
+        raise ValueError("The managed setup does not match the verified installation contact.")
+    return record
+
+
 def onboarding(installation, args):
     args._failure_phase = "onboarding"
+    import runner_connection
     import recovery
     import worker_prepare
     import worker_job
@@ -800,7 +820,10 @@ def onboarding(installation, args):
             paths = (root.resolve(), private.resolve(), public.resolve())
             require(all(left != right and left not in right.parents and right not in left.parents
                         for index, left in enumerate(paths) for right in paths[index + 1:]))
+            contact = setup_contact(root, api, model["name"])
             with owner(api, args, expected_transport=api._owner_transport()) as session:
+                if contact is not None:
+                    runner_connection.require_active_owned_contact(session, contact)
                 owner_id = session.owner_id()
                 import worker_build
                 worker_image = args.worker_image or worker_build.build(root, client=client)
@@ -832,8 +855,13 @@ def onboarding(installation, args):
         if args.action == "job-approve":
             return worker_job.approve(root, args)
         api = host.HostClient(selected["api"]["base_url"], selected["api"]["ca_file"])
+        contact = None
+        if args.action == "configure":
+            contact = setup_contact(root, api, selected["project"], preparation=selected)
         with owner(api, args, expected_transport=api._owner_transport()) as session:
             if args.action == "configure":
+                if contact is not None:
+                    runner_connection.require_active_owned_contact(session, contact)
                 receipt = worker_prepare.configure(root, selected, client=client, session=session,
                                                     allow_plaintext_key=args.allow_plaintext_key)
                 return {"schema": "vardr.worker-cli/1", "state": "configured", "runtime_id": None,
