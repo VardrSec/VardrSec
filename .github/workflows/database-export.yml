@@ -47,7 +47,7 @@ jobs:
       - name: Require the exact database cache identity
         shell: bash
         run: '[[ "$CACHE_KEY" =~ ^qualified-db-v1-[0-9a-f]{64}$ ]] || { echo "A configured private database cache is required" >&2; exit 1; }'
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ runner.temp }}/vardrsec-database.gpg
           key: ${{ needs.database.outputs.cache_key }}
