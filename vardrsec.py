@@ -1449,6 +1449,12 @@ from vardrrunner.cli import audit_app
 from vardrrunner.journal import SCHEMA_VERSION
 
 verb, *args = sys.argv[1:]
+receipt_match = None
+if verb == "--match-receipt":
+    job, engagement, origin, association, verb, *args = args
+    if verb != "export-run":
+        sys.exit("A managed receipt selects only a single-run export.")
+    receipt_match = (job, engagement, origin, association)
 if verb not in ("list", "show", "export-run"):
     sys.exit("Unsupported local audit operation.")
 cmd = get_command(audit_app).commands[verb]
@@ -1484,6 +1490,28 @@ def recover(**params):
         if (view.execute("PRAGMA retained.user_version").fetchone()[0] != SCHEMA_VERSION or
                 view.execute("SELECT type FROM retained.sqlite_schema WHERE name='runs'").fetchone() != ("table",)):
             sys.exit("Unsupported retained journal schema.")
+        if receipt_match:
+            for table in ("managed_claim_intents", "authorization_contracts"):
+                if view.execute("SELECT type FROM retained.sqlite_schema WHERE name=?", (table,)).fetchone() != ("table",):
+                    sys.exit("Retained managed claim unavailable.")
+            matches = view.execute("""
+                SELECT r.run_id FROM retained.runs r
+                JOIN retained.managed_claim_intents c
+                  ON c.run_id=r.run_id AND c.job=r.job_id AND c.backend=r.backend_url
+                JOIN retained.authorization_contracts a
+                  ON (a.issuer,a.contract,a.job,a.attempt,a.fence)=(c.issuer,c.contract,c.job,c.attempt,c.fence)
+                WHERE r.job_id=? AND r.engagement_id=? AND r.backend_url=? AND c.association_sha256=?
+                  AND c.attempt=? AND c.consumption_acknowledged=1 AND a.consumed=1
+                LIMIT 2""", (*receipt_match, params["run_id"])).fetchall()
+            if len(matches) != 1:
+                print("No unique retained run matches this execution receipt.", file=sys.stderr)
+                sys.exit(43)
+            params["run_id"] = matches[0][0]
+            from vardrrunner.journal import TERMINAL_PHASES
+            phase, pid = view.execute("SELECT phase,pid FROM retained.runs WHERE run_id=?", matches[0]).fetchone()
+            if phase not in {p.value for p in TERMINAL_PHASES} or pid is not None:
+                print("Evidence is held until Runner records a terminal outcome.", file=sys.stderr)
+                sys.exit(42)
         query = "CREATE TABLE runs AS SELECT * FROM retained.runs"
         if verb == "list":
             engagement = params["engagement_id"]
@@ -1513,7 +1541,7 @@ with TemporaryDirectory() as scratch:
 '''
 
 
-def invoke_runner(args):
+def invoke_runner(args, *, receipt_match=None):
     """Transfer selected files without exposing a host home or private issuer to tools."""
     flags, command = runner_invocation(args.runner_args)
     component_cli = getattr(args, "component_cli", False)
@@ -1543,6 +1571,8 @@ def invoke_runner(args):
         if os.path.lexists(output) or not output.parent.is_dir():
             raise ValueError("Export destination must be new with an existing parent; execution was not started")
     offline = local_journal_command(read_mode(ROOT), command)
+    if receipt_match is not None and not (offline and command[:2] == ["audit", "export-run"] and output):
+        raise ValueError("A managed receipt requires a local single-run export.")
     docker = ("docker",)
     if offline:
         if flags or inputs or authority or controlled or grant or target_network:
@@ -1621,7 +1651,9 @@ def invoke_runner(args):
                          "--env", "HOME=/tmp", "--mount",
                          f"type=volume,src={installation.state_volume},dst=/home/runner/.vardrmap,readonly,volume-nocopy",
                          *flags, "--entrypoint", "/usr/local/bin/python", installation.images["runner"],
-                         "-I", "-B", "-c", JOURNAL_READ_SOURCE, *command[1:], check=False)
+                         "-I", "-B", "-c", JOURNAL_READ_SOURCE,
+                         *(("--match-receipt", *receipt_match) if receipt_match is not None else ()),
+                         *command[1:], check=False)
         elif queue:
             result = guarded_queue_run(private, retention, flags, command, environment_names,
                                        export_volume=export_volume, target_network=target_network,
@@ -1652,6 +1684,11 @@ def invoke_runner(args):
                     *flags, "runner", *runner_command,
                     **({"controlled": True} if controlled else {}), check=False,
                 )
+        if receipt_match is not None and result.returncode in (42, 43):
+            # These refusals occur before the exporter creates any evidence.
+            run(*docker, "rm", name)
+            run(*docker, "volume", "rm", export_volume)
+            raise ValueError("Local evidence was not exported.")
         if result.returncode:
             if name:
                 print(f"Invocation stopped with retained container {name} and export volume {export_volume}; inspect audit evidence before recovery. No automatic replay.", file=sys.stderr)

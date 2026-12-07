@@ -274,6 +274,38 @@ class ConnectionTests(unittest.TestCase):
         self.assertEqual(pointer.read_bytes(), b"separate worker custody")
         self.assertEqual(self.store.values, saved)
 
+    def test_recovery_link_checks_owner_and_closes_session_before_export(self):
+        job, attempt, engagement = (str(connection.uuid.uuid4()) for _ in range(3))
+        binding = connection.binding_for_observer(self.observer)
+        record = {"schema_version": 2, "binding": binding, "owner": "local:fixture"}
+        digest = connection._binding_digest(binding)
+        link = f"vardrsec-contact-{digest}:recover/{job}/{attempt}"
+        recovery = {"installations": [digest], "engagement_id": engagement, "association_sha256": "a"*64}
+        owner = Mock()
+        owner.owner_id.return_value = record["owner"]
+        owner.execution_receipt.return_value = {"job_id": job, "managed_attempt_id": attempt,
+                                               "origin": binding["backend"], "journal_recovery": recovery}
+        client = MagicMock()
+        client.owner_session.return_value.__enter__.return_value = owner
+        def offline(args, *, receipt_match):
+            client.owner_session.return_value.__exit__.assert_called()
+            self.assertEqual(receipt_match, (job, engagement, binding["backend"], "a"*64))
+            self.assertEqual(args.runner_args, ["audit", "export-run", attempt, "--output", "/exports/evidence"])
+        with self.session(), patch.object(connection, "inspect_connection", return_value=record), \
+                patch.object(connection, "contact_client", return_value=client), \
+                patch.object(connection, "get_store", side_effect=AssertionError("keyring accessed")), \
+                patch.object(vardrsec, "invoke_runner", side_effect=offline) as export, \
+                patch("builtins.input", side_effect=["user", "yes", "user", "no", "user", "user"]):
+            connection.open_contact_link(self.root, link)
+            connection.open_contact_link(self.root, link)
+            owner.execution_receipt.return_value["managed_attempt_id"] = job
+            with self.assertRaises(connection.ConnectionError):
+                connection.open_contact_link(self.root, link)
+            owner.owner_id.return_value = "local:other"
+            with self.assertRaises(connection.ConnectionError):
+                connection.open_contact_link(self.root, link)
+            export.assert_called_once()
+
     def test_protocol_handler_preserves_another_applications_registration(self):
         record = {"schema_version": 2, "binding": connection.binding_for_observer(self.observer)}
         if os.name == "nt":

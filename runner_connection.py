@@ -636,8 +636,9 @@ def replace_contact(observer, store, session, operation):
 def open_contact_link(root, link):
     from updater import installation_lock
 
-    match = re.fullmatch(r"vardrsec-contact-([0-9a-f]{64}):([0-9a-f-]{36})", link)
-    if not match or str(uuid.UUID(match[2])) != match[2] or not sys.stdin.isatty() or not sys.stdout.isatty():
+    match = re.fullmatch(r"vardrsec-contact-([0-9a-f]{64}):(?:recover/([0-9a-f-]{36})/)?([0-9a-f-]{36})", link)
+    if (not match or any(str(uuid.UUID(value)) != value for value in match.groups()[1:] if value)
+            or not sys.stdin.isatty() or not sys.stdout.isatty()):
         raise ConnectionError("Open the installation link in a private terminal on its owning computer.")
     with installation_lock(root):
         record = inspect_connection(root)
@@ -647,17 +648,48 @@ def open_contact_link(root, link):
         if record["binding"] != binding_for_observer(observer):
             raise ConnectionError("The link does not match this enrolled installation.")
         client = contact_client(observer)
-        store = get_store(record["provider"], for_enrollment=True)
-        print(f"Map contact management at {client.origin} for installation {match[1][:12]}.")
+        job, selection = match[2], match[3]
+        action = "Local evidence recovery" if job else "Map contact management"
+        print(f"{action} at {client.origin} for installation {match[1][:12]}.")
         username = input("Local Map username: ").strip()
         with warnings.catch_warnings():
             warnings.simplefilter("error", getpass.GetPassWarning)
             password = getpass.getpass("Local Map password: ")
         try:
             with client.owner_session(username, password) as session:
-                replace_contact(observer, store, session, match[2])
+                if not job:
+                    replace_contact(observer, get_store(record["provider"], for_enrollment=True), session, selection)
+                    return
+                if session.owner_id() != record["owner"]:
+                    raise ConnectionError("Sign in as the owner of this installation.")
+                receipt = session.execution_receipt(job)
+                recovery = receipt.get("journal_recovery")
+                if (not isinstance(recovery, dict) or not isinstance(recovery.get("installations"), list)
+                        or not isinstance(recovery.get("association_sha256"), str)):
+                    raise ConnectionError("Local recovery is unavailable for this receipt.")
+                engagement = recovery.get("engagement_id")
+                if (receipt.get("job_id") != job or receipt.get("managed_attempt_id") != selection
+                        or receipt.get("origin") != record["binding"]["backend"]
+                        or match[1] not in recovery.get("installations", [])
+                        or not isinstance(engagement, str) or str(uuid.UUID(engagement)) != engagement
+                        or not re.fullmatch(r"[0-9a-f]{64}", recovery.get("association_sha256", ""))):
+                    raise ConnectionError("The selected receipt does not match this installation and owner.")
         finally:
             password = None
+
+        # Only public receipt fields cross into the offline launcher.
+        from argparse import Namespace
+        import vardrsec
+
+        output = Path.home() / ("vardr-evidence-" + selection)
+        print(f"Job {job}, managed attempt {selection}. Export destination: {output}")
+        if input("Export this terminal run's evidence? [y/N] ").strip().lower() not in ("y", "yes"):
+            return
+        vardrsec.invoke_runner(
+            Namespace(runner_args=["audit", "export-run", selection, "--output", "/exports/evidence"],
+                      output_directory=output),
+            receipt_match=(job, engagement, receipt["origin"], recovery["association_sha256"]),
+        )
 
 
 def contact_link(root, record, *, remove=False):
@@ -743,6 +775,6 @@ if __name__ == "__main__":
         if len(sys.argv) != 2:
             raise ConnectionError("Open a contact request from Map Settings.")
         open_contact_link(Path(__file__).resolve().parent, sys.argv[1])
-    except (EOFError, OSError, ValueError, getpass.GetPassWarning, KeyboardInterrupt):
-        print("Contact operation incomplete. Refresh Settings and resume on the original installation.", file=sys.stderr)
+    except (EOFError, OSError, ValueError, subprocess.CalledProcessError, getpass.GetPassWarning, KeyboardInterrupt):
+        print("Host operation incomplete. Check the selected operation on the original installation.", file=sys.stderr)
         sys.exit(1)

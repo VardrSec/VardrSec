@@ -678,6 +678,9 @@ class OwnerSession:
             "key_id": _uuid(key_id), "binding": _hash(binding), "verifier": _hash(verifier),
             "predecessor": _uuid(predecessor) if predecessor else None})
 
+    def execution_receipt(self, job):
+        return self._owner_call("GET", "/jobs/" + _uuid(job) + "/execution")
+
     def contact_operation(self, operation):
         return self._owner_call("GET", "/auth/apikeys/contact-operations/" + _uuid(operation))
 
