@@ -1,6 +1,7 @@
 import io
 import os
 from pathlib import Path
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -10,21 +11,47 @@ from scripts.ci import native_cache
 
 
 class NativeCacheTests(unittest.TestCase):
-    def test_key_rotates_with_app_source_secret_and_runner(self):
+    def test_native_inputs_follow_recipes_and_fall_back_for_an_unreviewed_dockerfile(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            def git(*args):
+                return subprocess.check_output(["git", "-C", tmp, *args]).decode().strip()
+            git("init", "-q")
+            def commit(path, value):
+                file = root / path
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(value)
+                git("add", ".")
+                git("-c", "user.name=CI", "-c", "user.email=ci@example.invalid",
+                    "-c", "commit.gpgsign=false", "commit", "-qm", "input")
+                return native_cache.native_inputs(root, git("rev-parse", "HEAD"))
+            commit("frontend/Dockerfile", "FROM scratch")
+            with patch.object(native_cache, "REVIEWED_DOCKERFILE", git("rev-parse", "HEAD:frontend/Dockerfile")):
+                recipe = commit("frontend/openssl/qualified-packages.sha256", "A")
+                self.assertEqual(recipe, commit("frontend/app/page.tsx", "UI"))
+                self.assertNotEqual(recipe, commit("frontend/openssl/qualified-packages.sha256", "B"))
+                changed = commit("frontend/Dockerfile", "FROM scratch\nCOPY app /app")
+                self.assertNotEqual(recipe, changed)
+                self.assertNotEqual(changed, commit("frontend/app/page.tsx", "new input"))
+
+    def test_key_rotates_with_native_inputs_secret_and_runner(self):
         env = {"GITHUB_REPOSITORY": "VardrSec/VardrSec", "RUNNER_ARCH": "X64",
-               "ImageOS": "ubuntu24", "PASSPHRASE": "fixture"}
-        with patch.dict(os.environ, env), patch.object(native_cache, "map_pin", return_value="a" * 40) as pin:
+               "ImageOS": "ubuntu24", "RUNNER_TEMP": ".", "PASSPHRASE": "fixture"}
+        with patch.object(os, "environ", env), patch.object(native_cache, "native_inputs", return_value=b"A") as inputs:
             key = native_cache.cache_key()
             self.assertEqual(key, native_cache.cache_key())
-            pin.return_value = "b" * 40
+            inputs.return_value = b"B"
             self.assertNotEqual(key, native_cache.cache_key())
-            pin.return_value = "a" * 40
+            inputs.return_value = b"A"
             for field in ("PASSPHRASE", "ImageOS", "RUNNER_ARCH"):
-                with self.subTest(field=field), patch.dict(os.environ, {field: "different"}):
+                with self.subTest(field=field), patch.dict(env, {field: "different"}):
                     self.assertNotEqual(key, native_cache.cache_key())
 
     def test_only_the_expected_oci_store_is_extracted(self):
-        key = "full-native-v1-" + "a" * 64
+        self.check_oci_store("full-native-v1-" + "a" * 64)
+        self.check_oci_store("mapless-build-cache")
+
+    def check_oci_store(self, key):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             archive = root / "native.tar"

@@ -14,8 +14,10 @@ jobs:
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
-      - name: Require a same-repository pull request
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+      - name: Require a trusted repository event
+        if: >-
+          !contains(fromJSON('["push","pull_request","workflow_dispatch"]'), github.event_name) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)
         run: exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -27,8 +29,6 @@ jobs:
       - id: fetch
         name: Fetch exact commits from public repositories
         shell: bash
-        env:
-          GIT_TERMINAL_PROMPT: "0"
         run: |
           set -euo pipefail
           umask 077
@@ -39,7 +39,8 @@ jobs:
               '.components[$name] | select(.repository == $repo) | .commit | select(test("^[0-9a-f]{40}$"))' versions.json)
             mirror="$sources/$name.git"
             git init --quiet --bare "$mirror"
-            git -c credential.helper= --git-dir="$mirror" fetch --quiet --no-tags --depth=1 \
+            env -i PATH="$PATH" HOME="$sources" GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https \
+              git -c credential.helper= -c http.followRedirects=false --git-dir="$mirror" fetch --quiet --no-tags --depth=1 \
               "https://github.com/VardrSec/$repo.git" "$sha:refs/heads/pinned"
             test "$(git --git-dir="$mirror" rev-parse 'refs/heads/pinned^{commit}')" = "$sha"
           }

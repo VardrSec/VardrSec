@@ -52,6 +52,7 @@ esac
 
 for stage in "${stages[@]}"; do
     if [[ $1 == warm ]]; then
+        echo "Importing $stage from the authenticated $encoded-byte archive; BuildKit reports CACHED or DONE below."
         digest=$(manifest_digest "$stage")
         # A cache-only solve can leave lazily imported layers attached to this
         # client session. Mount the complete stage once on the persistent builder
@@ -59,7 +60,12 @@ for stage in "${stages[@]}"; do
         { cat "$map/frontend/Dockerfile"; printf '\nFROM %s AS native-cache-ready\nRUN --network=none ["/bin/true"]\n' "$stage"; } |
             docker buildx build --builder full-native-ci --platform linux/amd64 --progress plain --file - \
                 --target native-cache-ready --cache-from "type=local,src=$store,digest=$digest" \
-                --output type=cacheonly "$map/frontend"
+                --output type=cacheonly "$map/frontend" 2>&1 | tee "$work/warm.log"
+        awk -v stage="$stage" '
+            /^#[0-9]+ .*RUN .*dpkg-buildpackage/ { compile=$1 }
+            compile && $1 == compile && ($2 == "CACHED" || $2 == "DONE") { result=$2 }
+            END { print stage " package compilation during warm: " (result ? result : "not reported") }
+        ' "$work/warm.log" >> "$GITHUB_STEP_SUMMARY"
     else
         # Sequential named exports share base blobs without racing index.json.
         docker buildx build --builder full-native-ci --platform linux/amd64 --progress plain --target "$stage" \
@@ -76,6 +82,7 @@ if [[ $1 == save ]]; then
     for stage in "${stages[@]}"; do manifest_digest "$stage" > /dev/null; done
     tar -C "$work" -cf - "$NATIVE_KEY/oci-layout" "$NATIVE_KEY/index.json" "$NATIVE_KEY/blobs/sha256" |
         PASSPHRASE="$password" bash scripts/ci/database_bundle.sh encrypt-native
+    echo "Encrypted native cache: $(stat -c %s "$RUNNER_TEMP/vardrsec-native.gpg") bytes in ${SECONDS}s."
     echo 'ready=true' >> "$GITHUB_OUTPUT"
 else
     echo "Prepared the pinned OpenSSL and glibc stages for the retry in ${SECONDS}s." >> "$GITHUB_STEP_SUMMARY"

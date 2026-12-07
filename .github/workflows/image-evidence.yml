@@ -49,7 +49,24 @@ jobs:
       - name: Select the published database when the private cache is unavailable
         if: needs.database.outputs.cache_key == ''
         run: python3 scripts/ci/database_bundle.py select-release
+      - name: Prepare verified native layers
+        id: native
+        if: >-
+          (vars.VARDRSEC_NATIVE_CACHE_ENABLED || vars.VARDRSEC_DB_CACHE_ENABLED) == 'true' && !endsWith(github.actor, '[bot]') &&
+          ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+          (github.event_name == 'pull_request' && github.base_ref == 'main' &&
+          github.head_ref != 'codex/community-alpha-candidate' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          !endsWith(github.event.pull_request.user.login, '[bot]')))
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: ./.github/actions/native-cache
+        with:
+          passphrase: ${{ secrets.VARDRSEC_DB_CACHE_KEY }}
       - name: Build declared development images without starting services
+        env:
+          BUILDX_BUILDER: ${{ steps.native.outputs.builder }}
+          BUILDKIT_PROGRESS: plain
         run: |
           python vardrsec.py configure
           python vardrsec.py sources

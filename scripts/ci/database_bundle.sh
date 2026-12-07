@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 077
 case "${1:-}" in
-    save|load|encrypt-native) stage=${RUNNER_TEMP:?} ;;
+    save|load|encrypt-native|save-mapless|load-mapless) stage=${RUNNER_TEMP:?} ;;
     authenticate|import-verified) stage=$(dirname -- "${3:?private output path required}") ;;
     *) exit 2 ;;
 esac
@@ -48,6 +48,33 @@ case "$1" in
         printf '%s\n' "$CACHE_KEY" > "$work/cache-key"
         tar -C "$work" -cf - cache-key receipt.json image.tar.zst |
             encrypt "$RUNNER_TEMP/vardrsec-database.gpg"
+        ;;
+    save-mapless|load-mapless)
+        store=mapless-build-cache
+        archive="$stage/$store.gpg"
+        reserve=$((2 * 1024**3))
+        available=$(df -B1 --output=avail "$stage" | tail -1)
+        if [[ $1 == save-mapless ]]; then
+            bytes=$(du -sb "$stage/$store" | cut -f1)
+            if (( bytes > 4*1024**3 || available < bytes + reserve + 4*1024**2 )); then
+                echo "Mapless cache ($bytes bytes) exceeds the export or free-space budget." >&2
+                exit 1
+            fi
+            tar -C "$stage" -cf - "$store/index.json" "$store/oci-layout" "$store/blobs/sha256" |
+                encrypt "$work/layers.gpg"
+            mv -- "$work/layers.gpg" "$archive"
+            echo "Encrypted $(stat -c %s "$archive") bytes in ${SECONDS}s."
+        else
+            bytes=$(stat -c %s "$archive")
+            if (( bytes > 4*1024**3 + 4*1024**2 || available < 2*bytes + reserve )); then
+                echo "Mapless cache ($bytes bytes) exceeds the restore or free-space budget." >&2
+                exit 1
+            fi
+            authenticate "$archive"
+            python3 scripts/ci/native_cache.py unpack "$work/bundle.tar" "$work" "$store"
+            mv -T -- "$work/$store" "$stage/$store"
+            echo "Restored $bytes authenticated bytes in ${SECONDS}s."
+        fi
         ;;
     encrypt-native) encrypt "$RUNNER_TEMP/vardrsec-native.gpg" ;;
     load)

@@ -85,17 +85,21 @@ jobs:
       - name: Verify image selection, resume and rejection on the shipped Compose model
         run: python3 tests/installation_result_fixtures.py InstallationResults.test_${{ matrix.mode }} -v
   mapless-installation:
-    needs: guides
+    needs: [guides, component-inputs]
     if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.guides.outputs.run_compose != 'false' && (github.event_name != 'workflow_dispatch' || inputs.unit_only != true) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
       # Routine main acceptance reuses trusted layers; manual qualification stays clean.
-      ROUTINE_CACHE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      ROUTINE_CACHE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && (vars.VARDRSEC_NATIVE_CACHE_ENABLED || vars.VARDRSEC_DB_CACHE_ENABLED) == 'true' && !endsWith(github.actor, '[bot]') && secrets.VARDRSEC_DB_CACHE_KEY != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Load the verified component pins
+        uses: ./.github/actions/component-sources
+        with:
+          artifact-id: ${{ needs.component-inputs.outputs.artifact-id }}
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.12'
@@ -126,9 +130,9 @@ jobs:
         timeout-minutes: 3
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
-          path: ${{ runner.temp }}/mapless-build-cache
-          key: mapless-layers-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.inputs.outputs.week }}-${{ steps.inputs.outputs.pins }}-${{ hashFiles('compose.mapless.json', 'scripts/ci/export_mapless_cache.sh') }}
-          restore-keys: mapless-layers-v2-${{ runner.os }}-${{ runner.arch }}-
+          path: ${{ runner.temp }}/mapless-build-cache.gpg
+          key: mapless-encrypted-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.inputs.outputs.week }}-${{ steps.inputs.outputs.pins }}-${{ hashFiles('compose.mapless.json', 'scripts/ci/export_mapless_cache.sh', 'scripts/ci/database_bundle.sh', 'scripts/ci/native_cache.py') }}
+          restore-keys: mapless-encrypted-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.inputs.outputs.week }}-
       - name: Resolve the pinned Runner build for cache transfer
         if: steps.builder.outcome == 'success'
         id: cache-plan
@@ -139,8 +143,16 @@ jobs:
         run: |
           python vardrsec.py sources --mapless
           docker compose --profile tools -f compose.mapless.json build --print runner > "$RUNNER_TEMP/mapless-bake.json"
+      - name: Authenticate and unpack the private Mapless layers
+        id: unpack
+        if: steps.layers.outcome == 'success' && steps.layers.outputs.cache-matched-key != ''
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          PASSPHRASE: ${{ secrets.VARDRSEC_DB_CACHE_KEY }}
+        run: bash scripts/ci/database_bundle.sh load-mapless
       - name: Import layers into the installer's builder
-        if: steps.cache-plan.outcome == 'success' && steps.layers.outcome == 'success' && steps.layers.outputs.cache-matched-key != ''
+        if: steps.cache-plan.outcome == 'success' && steps.unpack.outcome == 'success'
         id: warm
         continue-on-error: true
         timeout-minutes: 5
@@ -193,16 +205,24 @@ jobs:
         continue-on-error: true
         timeout-minutes: 5
         run: bash scripts/ci/export_mapless_cache.sh
+      - name: Encrypt the bounded Mapless cache
+        id: seal
+        if: steps.layer-export.outcome == 'success' && steps.layer-export.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          PASSPHRASE: ${{ secrets.VARDRSEC_DB_CACHE_KEY }}
+        run: bash scripts/ci/database_bundle.sh save-mapless
       - name: Save trusted Mapless build layers
-        if: env.ROUTINE_CACHE == 'true' && steps.layer-export.outcome == 'success' && steps.layer-export.outputs.ready == 'true'
+        if: env.ROUTINE_CACHE == 'true' && steps.seal.outcome == 'success'
         continue-on-error: true
         timeout-minutes: 5
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
-          path: ${{ runner.temp }}/mapless-build-cache
+          path: ${{ runner.temp }}/mapless-build-cache.gpg
           key: ${{ steps.layers.outputs.cache-primary-key }}
   installation:
-    needs: [guides, database]
+    needs: [guides, database, component-inputs]
     if: >-
       ${{ !cancelled() && github.event_name != 'pull_request' && needs.guides.outputs.run_compose != 'false' &&
       (needs.database.result == 'success' || needs.database.result == 'skipped') &&
@@ -214,6 +234,10 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
+      - name: Load the verified component pins
+        uses: ./.github/actions/component-sources
+        with:
+          artifact-id: ${{ needs.component-inputs.outputs.artifact-id }}
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.12'
@@ -289,8 +313,18 @@ jobs:
           fi
           python database_image.py prepare --receipt "$RUNNER_TEMP/local-db.json"
           echo "VARDRSEC_DATABASE_RECEIPT=$RUNNER_TEMP/local-db.json" >> "$GITHUB_ENV"
+      - name: Prepare native layers after the clean-host check
+        id: native
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && (vars.VARDRSEC_NATIVE_CACHE_ENABLED || vars.VARDRSEC_DB_CACHE_ENABLED) == 'true' && !endsWith(github.actor, '[bot]')
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: ./.github/actions/native-cache
+        with:
+          passphrase: ${{ secrets.VARDRSEC_DB_CACHE_KEY }}
       - name: Install with the documented one-command path
         env:
+          BUILDX_BUILDER: ${{ steps.native.outputs.builder }}
+          BUILDKIT_PROGRESS: plain
           COMPOSE_PROJECT_NAME: vardrsec-compose-review
         run: |
           /usr/bin/time -f '%e' -o "$RUNNER_TEMP/full-install-seconds" ./install.sh --full
@@ -396,52 +430,21 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.12'
-      - name: Identify the private native package cache
-        id: native-key
+      - name: Prepare verified native layers
+        id: native
         if: >-
-          needs.database.outputs.cache_key != '' &&
-          (github.event_name == 'push' || (github.event_name == 'pull_request' && github.base_ref == 'main' &&
-          github.head_ref != 'codex/community-alpha-candidate'))
+          (vars.VARDRSEC_NATIVE_CACHE_ENABLED || vars.VARDRSEC_DB_CACHE_ENABLED) == 'true' && !endsWith(github.actor, '[bot]') &&
+          ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+          (github.event_name == 'pull_request' && github.base_ref == 'main' &&
+          github.head_ref != 'codex/community-alpha-candidate' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          !endsWith(github.event.pull_request.user.login, '[bot]')))
+        timeout-minutes: 10
         continue-on-error: true
-        env:
-          PASSPHRASE: ${{ secrets.VARDRSEC_DB_CACHE_KEY }}
-        run: python3 scripts/ci/native_cache.py key >> "$GITHUB_OUTPUT"
-      - name: Find native layers from a successful main retry
-        id: native-cache
-        if: steps.native-key.outputs.key != ''
-        continue-on-error: true
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        uses: ./.github/actions/native-cache
         with:
-          key: ${{ steps.native-key.outputs.key }}
-          path: ${{ runner.temp }}/vardrsec-native.gpg
-          lookup-only: ${{ github.event_name == 'push' }}
-      - name: Select the native package builder
-        id: native-builder
-        if: >-
-          steps.native-cache.outcome == 'success' &&
-          ((github.event_name == 'push' && steps.native-cache.outputs.cache-hit != 'true') ||
-          (github.event_name == 'pull_request' && steps.native-cache.outputs.cache-hit == 'true'))
-        continue-on-error: true
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
-        with:
-          name: full-native-ci
-          driver: docker-container
-          driver-opts: default-load=true
-          use: false
-      - name: Warm only OpenSSL and glibc for the interrupted install
-        id: native-warm
-        if: github.event_name == 'pull_request' && steps.native-builder.outcome == 'success'
-        continue-on-error: true
-        env:
-          PASSPHRASE: ${{ secrets.VARDRSEC_DB_CACHE_KEY }}
-          NATIVE_KEY: ${{ steps.native-key.outputs.key }}
-          MAP_PIN: ${{ steps.native-key.outputs.pin }}
-        run: |
-          if ! timeout 300 bash scripts/ci/native_cache.sh warm; then
-            # Release any partially imported layers before the ordinary retry.
-            docker buildx rm full-native-ci || true
-            exit 1
-          fi
+          passphrase: ${{ secrets.VARDRSEC_DB_CACHE_KEY }}
+          publish-on-miss: 'true'
       - name: Load the verified database if available
         if: needs.database.outputs.cache_key != ''
         uses: ./.github/actions/load-database
@@ -454,7 +457,8 @@ jobs:
       - name: Interrupt the install part-way, then resume it
         env:
           COMPOSE_PROJECT_NAME: vardrsec-compose-review
-          BUILDX_BUILDER: ${{ (steps.native-warm.outcome == 'success' || (github.event_name == 'push' && steps.native-builder.outcome == 'success')) && 'full-native-ci' || '' }}
+          BUILDX_BUILDER: ${{ steps.native.outputs.builder }}
+          BUILDKIT_PROGRESS: plain
         run: |
           # Kill the first run during source acquisition/build. Credentials must survive and the
           # rerun must complete the install without regenerating or overwriting them.
@@ -525,19 +529,20 @@ jobs:
           fi
       - name: Export verified native layers from the installer's own builder
         id: native-export
-        if: github.event_name == 'push' && steps.native-builder.outcome == 'success'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.native.outputs.export-key != ''
         continue-on-error: true
         env:
           PASSPHRASE: ${{ secrets.VARDRSEC_DB_CACHE_KEY }}
-          NATIVE_KEY: ${{ steps.native-key.outputs.key }}
-          MAP_PIN: ${{ steps.native-key.outputs.pin }}
+          NATIVE_KEY: ${{ steps.native.outputs.export-key }}
+          MAP_PIN: ${{ steps.native.outputs.pin }}
         run: timeout 300 bash scripts/ci/native_cache.sh save
       - name: Save the encrypted native layers for subsequent pull requests
-        if: steps.native-export.outputs.ready == 'true'
+        if: steps.native-export.outcome == 'success' && steps.native-export.outputs.ready == 'true'
+        timeout-minutes: 5
         continue-on-error: true
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
-          key: ${{ steps.native-key.outputs.key }}
+          key: ${{ steps.native.outputs.export-key }}
           path: ${{ runner.temp }}/vardrsec-native.gpg
 
   component-inputs:
