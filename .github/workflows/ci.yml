@@ -38,6 +38,7 @@ jobs:
       - name: Verify workflow change selection
         run: |
           python -m unittest discover -s tests -p 'test_guide_changes.py' -v
+          python -m unittest discover -s tests -p 'test_pr_candidate_reuse.py' -v
           python -m unittest discover -s tests -p 'test_mapless_cache_export.py' -v
       - name: Validate development source manifest
         run: |

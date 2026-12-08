@@ -19,6 +19,28 @@ jobs:
     uses: ./.github/workflows/guide-changes.yml
     with:
       inspect_component_pins: true
+  postmerge-candidate:
+    name: Check prior full candidate validation
+    needs: guides
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.guides.outputs.local_first != 'true' && needs.guides.outputs.run_compose != 'false' && needs.guides.outputs.run_images != 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      reuse: ${{ steps.prior.outputs.reuse }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: prior
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.before }}
+        run: python3 scripts/ci/pr_candidate_reuse.py
   database:
     needs: guides
     if: ${{ !cancelled() && needs.guides.outputs.local_first != 'true' && (needs.guides.outputs.run_compose != 'false' || (github.event_name != 'workflow_dispatch' && needs.guides.outputs.run_images != 'false')) && (github.event_name != 'workflow_dispatch' || inputs.unit_only != true) }}
@@ -219,7 +241,7 @@ jobs:
           path: ${{ runner.temp }}/mapless-build-cache.gpg
           key: ${{ steps.layers.outputs.cache-primary-key }}
   installation:
-    needs: [guides, database, component-inputs]
+    needs: [guides, database, component-inputs, postmerge-candidate]
     if: >-
       ${{ !cancelled() && needs.guides.outputs.local_first != 'true' && github.event_name != 'pull_request' && needs.guides.outputs.run_compose != 'false' &&
       (needs.database.result == 'success' || needs.database.result == 'skipped') &&
@@ -318,6 +340,7 @@ jobs:
         uses: ./.github/actions/native-cache
         with:
           passphrase: ${{ secrets.VARDRSEC_DB_CACHE_KEY }}
+          publish-on-miss: ${{ needs.postmerge-candidate.result == 'success' && needs.postmerge-candidate.outputs.reuse == 'true' && 'true' || 'false' }}
       - name: Install with the documented one-command path
         env:
           BUILDX_BUILDER: ${{ steps.native.outputs.builder }}
@@ -363,10 +386,35 @@ jobs:
       - name: Stop disposable fixture and remove its data
         if: always()
         run: python -c "from pathlib import Path; import recovery; recovery.compose(Path.cwd(), '--profile', 'tools', 'down', '--volumes', '--remove-orphans', project='vardrsec-compose-review')"
+      - name: Export verified native layers from the installer's own builder
+        id: native-export
+        if: success() && needs.postmerge-candidate.result == 'success' && needs.postmerge-candidate.outputs.reuse == 'true' && steps.native.outputs.export-key != ''
+        continue-on-error: true
+        env:
+          PASSPHRASE: ${{ secrets.VARDRSEC_DB_CACHE_KEY }}
+          NATIVE_KEY: ${{ steps.native.outputs.export-key }}
+          MAP_PIN: ${{ steps.native.outputs.pin }}
+        run: |
+          timeout 300 bash scripts/ci/native_cache.sh save
+          if [[ -f "$RUNNER_TEMP/vardrsec-native.gpg" ]]; then
+            timeout 240 bash scripts/ci/native_cache.sh save util-linux ||
+              echo '::notice::Publishing the core native cache without util-linux.'
+          fi
+      - name: Save the encrypted native layers for subsequent pull requests
+        if: steps.native-export.outcome == 'success' && steps.native-export.outputs.ready == 'true'
+        timeout-minutes: 5
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          key: ${{ steps.native.outputs.export-key }}
+          path: |
+            ${{ runner.temp }}/vardrsec-native.gpg
+            ${{ runner.temp }}/vardrsec-util-linux.gpg
   candidate-validation:
-    needs: [guides, database, component-inputs]
+    needs: [guides, database, component-inputs, postmerge-candidate]
     if: >-
       ${{ !cancelled() && needs.guides.outputs.local_first != 'true' && needs.guides.result == 'success' && needs.component-inputs.result == 'success' &&
+      (needs.postmerge-candidate.result != 'success' || needs.postmerge-candidate.outputs.reuse != 'true') &&
       (needs.database.result == 'success' || needs.database.result == 'skipped') &&
       (github.event_name != 'workflow_dispatch' || inputs.unit_only != true) }}
     uses: ./.github/workflows/image-evidence.yml

@@ -20,6 +20,7 @@ CHECKS = ("python", "compose", "images", "network", "native_trust", "account")
 SELECTOR_INPUTS = {
     b"scripts/ci/guide_changes.py", b"tests/test_guide_changes.py",
     b".github/workflows/guide-changes.yml",
+    b"scripts/ci/pr_candidate_reuse.py", b"tests/test_pr_candidate_reuse.py",
 }
 NATIVE_TESTS = {
     b"tests/test_native_trust_download.py", b"tests/test_ubuntu_trust.py",
