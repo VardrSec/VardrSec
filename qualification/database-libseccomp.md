@@ -18,8 +18,6 @@ build log, package metadata and runtime library checksum in
 The normal Debian build runs its package regression suite. On a disposable
 hosted VM, `qualification/database-libseccomp.sh` also runs both upstream
 Debian machine-isolated autopkgtests against the installed Trixie build.
-The first hosted run passed 11 C and 11 Python live checks with zero skips.
-[Qualification run](https://github.com/VardrSec/VardrSec/actions/runs/45322101258)
 
 Image evidence checks the selected package version and library bytes against
 the saved package payload. The existing PostgreSQL, installer, upgrade,

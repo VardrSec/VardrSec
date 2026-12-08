@@ -62,16 +62,9 @@ an independently authenticated historical mirror when that happens. Downloads
 are bounded by manifest sizes, never overwrite existing files, and must pass
 pinned checksums before being saved. No huge source archives are committed here.
 
-The capture was verified with all 514 pinned files and every repository signature,
-index binding, recipe revision, Git blob and declared source checksum check enabled.
+## Package notices and recipient source
 
-## License and recipient-delivery review
-
-See [the bounded obligation matrix](license-review/REVIEW.md),
-[recipient source/relinking guidance](license-review/SOURCE-AND-RELINKING.md),
-and [caller/source provenance](license-review/libdb-caller-evidence.json).
-These distinguish source acquisition from recipient delivery and demonstrated
-relinking, and do not grant legal clearance. Findings refer to the original
-reviewed inventory; subsequent supplementary captures need reconciliation.
-
-The [sqv static-source supplement](sqv-static/README.md) closes the separately identified 65-pair retention gap; final image reconciliation, relinking and recipient delivery remain pending.
+See the [package notices](license-review/PACKAGE-NOTICES.md) and
+[recipient source and relinking instructions](license-review/SOURCE-AND-RELINKING.md).
+The [sqv supplement](sqv-static/README.md) provides exact static dependency
+source identities and acquisition information.

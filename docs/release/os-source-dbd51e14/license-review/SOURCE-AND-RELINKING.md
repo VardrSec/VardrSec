@@ -26,7 +26,7 @@ The reviewed installed-package dependency metadata identifies these direct consu
 | db | libperl5.40 5.40.1-6+deb13u1 | perl 5.40.1-6+deb13u1; upstream `cpan/DB_File/DB_File.xs` implements the Berkeley DB interface |
 | db | libsasl2-modules-db 2.1.28+dfsg1-9 | cyrus-sasl2 2.1.28+dfsg1-9; upstream `sasldb/db_berkeley.c` contains DB API calls |
 
-The exact db5.3, PAM, Perl and Cyrus SASL source archives and Debian patches are present in the reviewed source capture. These callers therefore do **not** need newly guessed upstream source versions. `libdb-caller-evidence.json` records the exact package dependency declarations, source archive hashes and relevant source member hashes.
+The exact db5.3, PAM, Perl and Cyrus SASL source archives and Debian patches are present in the reviewed source capture. The [Berkeley DB source mappings](libdb-sources.json) list the package and source versions, archive hashes and relevant source member hashes.
 
 Installed programs depending on libpam0g include login/util-linux (source util-linux 2.41.5-0+deb13u1), passwd (shadow 1:4.17.4-2), PAM tools and postgresql-18 (18.6-1.pgdg13+2). Those exact source packages are also captured. The installed perl program's source is the same captured Perl source. A PAM dependency does not prove that a program invokes pam_userdb, nor does installing DB support prove runtime use. This package-level trace must not be advertised as exhaustive ELF linkage or dynamic-loading analysis. No claim is made that all applications in a container are subject to Berkeley DB terms. Pending: preserve these sources in the recipient-delivered bundle and reconcile any non-package custom consumers against their own exact component archives.
 
