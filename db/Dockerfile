@@ -116,7 +116,7 @@ RUN chmod 0644 /out/source/* && cd /out/source && sha256sum ./* > SHA256SUMS
 FROM scratch AS util-linux-source-delivery
 COPY --from=util-linux-build /out/source/ /
 
-FROM golang:1.27.4@sha256:08bcb99a38f85a265f9a93d1d3323e2440eec333380f3ea26ee0dec9264bb41c AS ncurses-build
+FROM golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 AS ncurses-build
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential debhelper libgpm-dev pkgconf autoconf-dickey && rm -rf /var/lib/apt/lists/*
 WORKDIR /build
 ADD --checksum=sha256:546930a8992ae3325d8c38378f290265d969cf6333cfae9648ac6d69e1e8a8a6 https://deb.debian.org/debian/pool/main/n/ncurses/ncurses_6.5+20250216-2.debian.tar.xz ncurses_6.5+20250216-2.debian.tar.xz
@@ -141,7 +141,7 @@ FROM scratch AS ncurses-source-delivery
 COPY --from=ncurses-build /out/source/ /
 
 # Rebuild the fixed SQLite source on Trixie; build tools are discarded.
-FROM golang:1.27.4@sha256:08bcb99a38f85a265f9a93d1d3323e2440eec333380f3ea26ee0dec9264bb41c AS sqlite-build
+FROM golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 AS sqlite-build
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential debhelper autoconf libtool automake pkgconf chrpath lynx \
     libreadline-dev tcl8.6-dev tcl9.0-dev libtommath-dev libicu-dev \
@@ -204,7 +204,7 @@ RUN --network=none mkdir -p /out/archive-tar-source \
 FROM scratch AS libxml2-source-delivery
 COPY --from=libxml2-backport /out/source/ /
 
-FROM golang:1.27.4@sha256:08bcb99a38f85a265f9a93d1d3323e2440eec333380f3ea26ee0dec9264bb41c AS gosu
+FROM golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 AS gosu
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local GODEBUG=http2client=0
 WORKDIR /src
 # The reviewed PostgreSQL image bundles gosu 1.19.0 built with Go 1.24.6. Keep that
