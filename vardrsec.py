@@ -387,8 +387,8 @@ def _component_sources(names, *, prepare):
 CLI_PRIMARY_GROUPS = (
     ("Setup", {
         "install": "Set up a new Full or Mapless installation in a separate checkout.",
-        "finish-setup": "Finish certificate trust and sign-in setup (Full only).",
-        "connect": "Verify and save the bundled Runner connection (Full only).",
+        "finish-setup": "Finish certificate trust, sign-in and installation contact setup (Full only).",
+        "connect": "Save a manually generated Runner key for advanced access or recovery (Full only).",
         "disconnect": "Remove this user's saved Runner connection (Full only).",
     }),
     ("Management", {
@@ -451,7 +451,7 @@ CLI_EXAMPLES = {
                "vardrsec status\nvardrsec status --details\nvardrsec status --json"),
     "doctor": ("Check installation health and run a fixed toolkit diagnostic.\n"
                "The selected image and existing state are inspected read-only; no assessment runs.\n"
-               "Full verifies Runner-only authentication; Map records normal key-use time.\n"
+               "Full verifies installation contact or the configured manual Runner key.\n"
                "Distribution JSON schema 1 is written to stdout; see docs/installation.md.\n"
                "Use vardrrunner doctor for the original component diagnostic contract.", "vardrsec doctor"),
     "version": ("Report source requirements separately from observed frozen image identities.\n"
@@ -464,7 +464,7 @@ CLI_EXAMPLES = {
                       "vardrsec database-role\nvardrsec database-role --backup backup-dir"),
     "export-ca": ("Full only. Exports the public CA, not the private key; does not enroll trust.", "vardrsec export-ca"),
     "finish-setup": ("Full only. Certificate enrollment requires explicit consent.", "vardrsec finish-setup"),
-    "connect": ("Full only. Generate a Runner key in Map Settings, then paste it at the hidden prompt.\n"
+    "connect": ("Full only, for advanced manual access or recovery. Generate a Runner key in Map Settings and paste it at the hidden prompt.\n"
                 "Verifies this installation and Runner scope before saving in your host credential store.\n"
                 "Windows uses Credential Manager; Ubuntu needs an unlocked Secret Service keyring.\n"
                 "No plaintext fallback, worker enrollment or assessment execution is performed.",
@@ -691,8 +691,9 @@ def cli_overview(*, advanced=False, mode=None):
         )
     if mode == "full":
         next_step = (
-            "Full: finish setup, generate a Runner key in Map Settings, then run vardrsec connect.\n"
-            "Run vardrsec doctor and continue in the VardrMap dashboard. See docs/installation.md for execution limits.\n"
+            "Full: run vardrsec finish-setup if certificate trust, sign-in or installation contact is pending.\n"
+            "Setup enrolls installation contact automatically. Run vardrsec doctor to verify it and continue in the VardrMap dashboard.\n"
+            "Execution requires separate authorization. See docs/installation.md.\n"
         )
     elif mode == "mapless":
         next_step = (

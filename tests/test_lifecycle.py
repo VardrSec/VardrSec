@@ -194,6 +194,8 @@ class LifecycleTests(unittest.TestCase):
                 self.assertNotIn("\x1b[", text)
                 if mode == "full":
                     self.assertIn("VardrMap dashboard", text)
+                    self.assertIn("Setup enrolls installation contact automatically", text)
+                    self.assertNotIn("generate a Runner key", text)
                     self.assertRegex(text, r"(?m)^  finish-setup\s+")
                 else:
                     self.assertIn("runner.ps1 --help", text)
