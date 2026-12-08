@@ -1,6 +1,10 @@
 name: Check for guide-only changes
 on:
   workflow_call:
+    inputs:
+      inspect_component_pins:
+        type: boolean
+        default: false
     outputs:
       guide_only:
         value: ${{ jobs.changes.outputs.guide_only }}
@@ -16,6 +20,12 @@ on:
         value: ${{ jobs.changes.outputs.run_native_trust }}
       run_account:
         value: ${{ jobs.changes.outputs.run_account }}
+      run_database_qualification:
+        value: ${{ jobs.changes.outputs.run_database_qualification }}
+      local_first:
+        value: ${{ jobs.changes.outputs.local_first }}
+      local_first_toolkit:
+        value: ${{ jobs.changes.outputs.local_first_toolkit }}
 permissions:
   contents: read
 jobs:
@@ -29,6 +39,9 @@ jobs:
       run_network: ${{ steps.diff.outputs.run_network }}
       run_native_trust: ${{ steps.diff.outputs.run_native_trust }}
       run_account: ${{ steps.diff.outputs.run_account }}
+      run_database_qualification: ${{ steps.diff.outputs.run_database_qualification }}
+      local_first: ${{ steps.diff.outputs.local_first }}
+      local_first_toolkit: ${{ steps.diff.outputs.local_first_toolkit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -39,4 +52,5 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           EVENT_NAME: ${{ github.event_name }}
+          INSPECT_COMPONENT_PINS: ${{ inputs.inspect_component_pins }}
         run: python3 scripts/ci/guide_changes.py --outputs "$BASE_SHA" "$HEAD_SHA" "$EVENT_NAME" >> "$GITHUB_OUTPUT"

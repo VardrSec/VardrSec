@@ -32,6 +32,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Identify checked-out source tree
+        id: source-tree
+        run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
       - name: Load the verified component pins
         uses: ./.github/actions/component-sources
         with:
@@ -405,6 +408,14 @@ jobs:
           if test -f .env; then
             python -c "from pathlib import Path; import recovery; recovery.compose(Path.cwd(), '--profile', 'tools', 'down', '--volumes', '--remove-orphans', project='vardrsec-compose-review')"
           fi
+      - name: Verified full candidate tree ${{ steps.source-tree.outputs.tree }}
+        if: github.event_name == 'pull_request' && inputs.inspect && inputs.rehearse && success()
+        env:
+          SOURCE_TREE: ${{ steps.source-tree.outputs.tree }}
+        shell: bash
+        run: |
+          [[ "$SOURCE_TREE" =~ ^[0-9a-f]{40}$ ]]
+          test "$SOURCE_TREE" = "$(git rev-parse 'HEAD^{tree}')"
       - name: Export verified native layers from the installer's own builder
         id: native-export
         if: inputs.rehearse && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.native.outputs.export-key != ''

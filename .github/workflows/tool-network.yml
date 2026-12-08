@@ -3,6 +3,7 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -11,6 +12,8 @@ permissions:
 jobs:
   guides:
     uses: ./.github/workflows/guide-changes.yml
+    with:
+      inspect_component_pins: true
   rehearsal-network-smoke:
     needs: guides
     if: ${{ !cancelled() && needs.guides.outputs.run_network != 'false' }}
@@ -29,7 +32,7 @@ jobs:
   network-policy-fixtures:
     name: Network policy fixtures (${{ matrix.os }})
     needs: guides
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.guides.outputs.run_network != 'false' }}
+    if: ${{ !cancelled() && github.event_name != 'push' && needs.guides.outputs.run_network != 'false' }}
     strategy:
       fail-fast: false
       matrix:
@@ -47,12 +50,12 @@ jobs:
         run: python -m unittest discover -s tests -p test_worker_runtime.py -k network_ -k resource_capture -v
   component-inputs:
     needs: guides
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.guides.outputs.run_network != 'false' }}
+    if: ${{ !cancelled() && needs.guides.outputs.local_first_toolkit != 'true' && github.event_name != 'pull_request' && needs.guides.outputs.run_network != 'false' }}
     uses: ./.github/workflows/component-inputs.yml
 
   tool-network:
     needs: [guides, component-inputs]
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.guides.outputs.run_network != 'false' }}
+    if: ${{ !cancelled() && needs.guides.outputs.local_first_toolkit != 'true' && github.event_name != 'pull_request' && needs.guides.outputs.run_network != 'false' }}
     strategy:
       fail-fast: false
       matrix:
