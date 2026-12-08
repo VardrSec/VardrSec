@@ -553,7 +553,10 @@ def update(root, candidate, backup, destination, rehearsal_project):
 
 def cancel(root):
     with installation_lock(root):
-        record = json.loads((root / STATE).read_text(encoding="utf-8"))
+        try:
+            record = json.loads((root / STATE).read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            raise ValueError("No pending update to cancel for this installation.") from None
         if record["phase"] not in ("preparing", "rehearsal"):
             raise ValueError(
                 "Original mutation may have occurred; restore the backup into a fresh installation"
