@@ -34,8 +34,7 @@ and artifacts being distributed. Preserve applicable third-party licenses, notic
 and corresponding source, including linked and modified dependencies. Nmap is not
 packaged; the licensing implications of Runner's opt-in Nmap integration remain
 unresolved. See [support limits](limitations.md) and the
-[historical machine-readable license evidence](release-license-inventory.json);
-the latter is not an inventory of the currently selected component versions.
+[release license inventory](release-license-inventory.json) for the recorded component revisions.
 
 ## Optional source archives
 

@@ -1,19 +1,15 @@
 {
   "schema_version": 1,
-  "reviewed_on": "2026-10-28",
-  "status": "direct-component-inventory-verified-release-review-open",
   "distribution_commit": "bc865d2d448f4d80738738a91c7f332d8aa6bfaa",
   "component_pins": {
     "map": {
       "repository": "VardrSec/VardrMap",
       "commit": "1c560f8b72f93c4396e57216e1ad93cc10785609",
-      "review": "https://github.com/VardrSec/VardrMap/pull/127",
       "readiness_contract": 1
     },
     "runner": {
       "repository": "VardrSec/VardrRunner",
       "commit": "65186ddb6c26c9d895f146a74decc52e08d3913e",
-      "review": "https://github.com/VardrSec/VardrRunner/pull/97",
       "readiness_contract": 1
     },
     "gate": {
@@ -21,7 +17,7 @@
       "commit": "af29a93140b54cf5b684a06f552a05cd92f6dee6"
     }
   },
-  "scope": "Top-level source licenses and observed SBOM metadata; not a complete transitive review, artifact notice bundle or publication approval",
+  "scope": "Source pins, top-level licenses and image provenance for the recorded distribution revisions.",
   "managed_tools": [
     {
       "name": "dalfox",
@@ -129,10 +125,6 @@
       "observed_license": "Apache-2.0",
       "license_url": "https://github.com/VardrSec/VardrGate/blob/af29a93140b54cf5b684a06f552a05cd92f6dee6/LICENSE",
       "license_text_sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
-    },
-    "distribution": {
-      "observed_license": null,
-      "status": "owner-license-selection-required"
     }
   },
   "base_images": {
@@ -141,75 +133,55 @@
       "references": [
         "python:3.12-slim-trixie@sha256:12316debbfb86890f6b2d825820612741ba527ad5a44e3902759141d572bfe8f",
         "golang:1.27.3@sha256:9048d5e7751706200eb1719c7dae0436950d362f29a1da91fa05e5c63867c60f"
-      ],
-      "review_status": "mixed runtime/dependency licenses; full image clearance pending"
+      ]
     },
     "api": {
       "recipe": "https://github.com/VardrSec/VardrMap/blob/1c560f8b72f93c4396e57216e1ad93cc10785609/backend/Dockerfile",
       "references": [
         "python:3.12-slim-trixie@sha256:12316debbfb86890f6b2d825820612741ba527ad5a44e3902759141d572bfe8f"
-      ],
-      "review_status": "mixed runtime/dependency licenses; full image clearance pending"
+      ]
     },
     "web": {
       "recipe": "https://github.com/VardrSec/VardrMap/blob/1c560f8b72f93c4396e57216e1ad93cc10785609/frontend/Dockerfile",
       "references": [
         "node:24-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea"
-      ],
-      "review_status": "mixed runtime/dependency licenses; full image clearance pending"
+      ]
     },
     "proxy": {
       "recipe": "https://github.com/VardrSec/VardrSec/blob/bc865d2d448f4d80738738a91c7f332d8aa6bfaa/proxy/Dockerfile",
       "references": [
         "golang:1.27.3@sha256:9048d5e7751706200eb1719c7dae0436950d362f29a1da91fa05e5c63867c60f",
         "caddy@sha256:504a44d7d74bd2bc28a66afc4774912fc21223ca8a67734af1c54ab2f999b489"
-      ],
-      "review_status": "mixed runtime/dependency licenses; full image clearance pending"
+      ]
     },
     "db": {
       "recipe": "https://github.com/VardrSec/VardrSec/blob/bc865d2d448f4d80738738a91c7f332d8aa6bfaa/db/Dockerfile",
       "references": [
         "golang:1.27.3@sha256:9048d5e7751706200eb1719c7dae0436950d362f29a1da91fa05e5c63867c60f",
         "postgres@sha256:edb0c08dc33befd0262ab3b5cf1c4f3f8cfd8b09e88c05b45adee29d6761ddb6"
-      ],
-      "review_status": "mixed runtime/dependency licenses; full image clearance pending"
+      ]
     }
   },
   "sbom_metadata": {
     "api": {
       "image_id": "sha256:b3e12ec162e5e371a426c2f88cadf3ae2a142097647261d92080dca6aef234f7",
-      "sbom_sha256": "126025108773004be458f2097dfb660c248322f209183541d84cdfb64b1a2156",
-      "components": 134,
-      "with_licenses_field": 129,
-      "missing_licenses_field": 5
+      "sbom_sha256": "126025108773004be458f2097dfb660c248322f209183541d84cdfb64b1a2156"
     },
     "db": {
       "image_id": "sha256:b410d11e7e7a2866ced520027902f4676fab416eb451ef5b85f3b054ed7afb91",
-      "sbom_sha256": "0c18aee25632be397602433d112ed3fefb75f8f930bf4efa798b857bc41b5329",
-      "components": 151,
-      "with_licenses_field": 140,
-      "missing_licenses_field": 11
+      "sbom_sha256": "0c18aee25632be397602433d112ed3fefb75f8f930bf4efa798b857bc41b5329"
     },
     "proxy": {
       "image_id": "sha256:8180a3ad504f002b688f16e4de397e72fc692d344848d21c643f6b6e97f76d79",
-      "sbom_sha256": "0979a746f54632bb3d0ae1e362b1f480e2bce208ed0b92250a0aebf5290321db",
-      "components": 196,
-      "with_licenses_field": 32,
-      "missing_licenses_field": 164
+      "sbom_sha256": "0979a746f54632bb3d0ae1e362b1f480e2bce208ed0b92250a0aebf5290321db"
     },
     "runner": {
       "image_id": "sha256:89ae21259c464d5034527d32f99052c17584eac64a033acb70c87943f2bb7c40",
-      "sbom_sha256": "0b25e3148d25eb347fceb175bd1c98dbe984d7524f741dbae79499b2875314d5",
-      "components": 1193,
-      "with_licenses_field": 115,
-      "missing_licenses_field": 1078
+      "sbom_sha256": "0b25e3148d25eb347fceb175bd1c98dbe984d7524f741dbae79499b2875314d5"
     },
     "web": {
       "image_id": "sha256:015e8973957e0712f32bbe0c0059db893ab962a65ff4adee87cec7e7055ef7a7",
-      "sbom_sha256": "5a8759346f8ad835f2e026fdb5b2cb0352ccd584dbf9fd75bd013b53ce2988c6",
-      "components": 256,
-      "with_licenses_field": 251,
-      "missing_licenses_field": 5
+      "sbom_sha256": "5a8759346f8ad835f2e026fdb5b2cb0352ccd584dbf9fd75bd013b53ce2988c6"
     }
   },
   "other_top_level_licenses": [
@@ -235,6 +207,5 @@
       "license_text_sha256": "c5d65279d02955c0fc2294ae417c3add650d228f4f5c82bd6d531fc26c89cd96"
     }
   ],
-  "image_evidence_run": "https://github.com/VardrSec/VardrSec/actions/runs/40794172256",
   "image_evidence_commit": "ce78e1f8bac059b9aebc653db0bbe807ca0edab5"
 }

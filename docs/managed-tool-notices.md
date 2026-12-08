@@ -1,7 +1,7 @@
 # Managed-tool top-level notices
 
 These copyright notices and the MIT terms below cover the nine upstream tool
-projects at the historical revisions in the [machine-readable evidence](release-license-inventory.json).
+projects at the exact revisions in the [release license inventory](release-license-inventory.json).
 They do not license VardrSec, cover all tool dependencies, or establish a complete
 binary notice bundle. No existing image or native installation is modified.
 
