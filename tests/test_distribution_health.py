@@ -197,6 +197,17 @@ class DistributionHealthTests(unittest.TestCase):
         _, options = next((args, options) for args, options in docker.calls if "run" in args)
         self.assertIsNone(options["input"])
 
+    def test_verified_contact_with_managed_setup_leaves_execution_unverified(self):
+        self.fixture()
+        (self.root / ".managed-worker.json").write_text("unverified pointer")
+        self.connection_module.inspect_connection.return_value = {"schema_version": 2, "stage": "active"}
+
+        checks = {item["name"]: item for item in self.collect(diagnostic=True)["checks"]}
+        self.assertEqual(checks["Runner connection"]["status"], "ok")
+        self.assertEqual(checks["Execution authorization"]["status"], "unknown")
+        self.assertFalse(checks["Execution authorization"]["required"])
+        self.connection_module.key_for_observer.assert_not_called()
+
     def test_status_distinguishes_local_contact_configuration_from_verification(self):
         self.fixture()
         (self.root / ".runner-connection.json").write_text("{}")
