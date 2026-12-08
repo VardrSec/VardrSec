@@ -26,7 +26,7 @@ runs:
         PASSPHRASE: ${{ inputs.passphrase }}
       run: python3 scripts/ci/native_cache.py key >> "$GITHUB_OUTPUT"
     - id: restore
-      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         key: ${{ steps.identity.outputs.key }}
         path: |
@@ -34,7 +34,7 @@ runs:
           ${{ runner.temp }}/vardrsec-util-linux.gpg
     - id: builder
       if: steps.restore.outputs.cache-hit == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.publish-on-miss == 'true')
-      uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+      uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
       with:
         name: full-native-ci
         driver: docker-container
