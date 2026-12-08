@@ -667,9 +667,11 @@ def replace_contact(observer, store, session, operation):
 def open_contact_link(root, link):
     from updater import installation_lock, operation_guard
 
-    match = re.fullmatch(r"vardrsec-contact-([0-9a-f]{64}):(?:(review|recover)/([0-9a-f-]{36})/)?([0-9a-f-]{36})", link)
-    if (not match or any(str(uuid.UUID(value)) != value for value in match.groups()[2:] if value)
-            or not sys.stdin.isatty() or not sys.stdout.isatty()):
+    identifier = r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}"
+    match = re.fullmatch(
+        rf"vardrsec-contact-([0-9a-f]{{64}}):(?:(review|recover|context)/({identifier})/)?({identifier})", link,
+    )
+    if not match or not sys.stdin.isatty() or not sys.stdout.isatty():
         raise ConnectionError("Open the installation link in a private terminal on its owning computer.")
     binding, action, subject, selection = match.groups()
     with operation_guard(root, "start") if action == "review" else installation_lock(root):
@@ -680,14 +682,23 @@ def open_contact_link(root, link):
         if record["binding"] != binding_for_observer(observer):
             raise ConnectionError("The link does not match this enrolled installation.")
         client = contact_client(observer)
-        label = {None: "Map contact management", "recover": "Local evidence recovery", "review": "Unsigned local job review"}[action]
+        label = {
+            None: "Map contact management",
+            "recover": "Local evidence recovery",
+            "review": "Unsigned local job review",
+            "context": "Local job status",
+        }[action]
         print(f"{label} at {client.origin} for installation {binding[:12]}.")
+        if action == "context":
+            print(f"Selected job {selection} in engagement {subject}.")
+            if input("Check this job's Map approval status? [y/N] ").strip().lower() not in ("y", "yes"):
+                return
         username = input("Local Map username: ").strip()
         with warnings.catch_warnings():
             warnings.simplefilter("error", getpass.GetPassWarning)
             password = getpass.getpass("Local Map password: ")
         try:
-            options = {"expected_transport": client._owner_transport()} if action == "review" else {}
+            options = {"expected_transport": client._owner_transport()} if action in ("review", "context") else {}
             with client.owner_session(username, password, **options) as session:
                 if action is None:
                     replace_contact(observer, get_store(record["provider"], for_enrollment=True), session, selection)
@@ -707,6 +718,12 @@ def open_contact_link(root, link):
                     result = worker_job.review(root, args, session, contact_binding=binding)
                     if result["state"] == "held_missing_credential_references":
                         print("Missing prepared credential references:", json.dumps(result["credential_names"]))
+                    return
+                if action == "context":
+                    require_active_owned_contact(session, record)
+                    status = session.job_context(selection, subject, binding)
+                    print(f"Map approval status: {status}.")
+                    print("Local operator authorization and worker checks are still required.")
                     return
                 if session.owner_id() != record["owner"]:
                     raise ConnectionError("Sign in as the owner of this installation.")

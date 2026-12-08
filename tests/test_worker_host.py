@@ -603,6 +603,43 @@ class HostTests(unittest.TestCase):
 
 
 class TransportTests(unittest.TestCase):
+    def test_job_context_uses_exact_get_and_refuses_older_map(self):
+        client = object.__new__(host.HostClient)
+        client.origin, client.host, client.port, client.prefix = (
+            "https://localhost:8443/backend", "localhost", 8443, "/backend",
+        )
+        client._tls = Mock()
+        session = host.OwnerSession(client, "synthetic-owner-cookie", "f" * 64)
+        job, engagement = str(uuid.uuid4()), str(uuid.uuid4())
+        binding = "a" * 64
+        body = host.canonical({
+            "job_id": job, "engagement_id": engagement, "binding": binding,
+            "approval_state": "registered",
+        })
+        response = Mock(status=200)
+        response.getheader.side_effect = {
+            "Content-Type": "application/json", "Content-Length": str(len(body)),
+        }.get
+        response.read1.side_effect = [body, b""]
+        connection = Mock()
+        connection.getresponse.return_value = response
+        with (
+            patch.object(host, "_addresses", return_value=[(2, 1, 6, "", ("127.0.0.1", 8443))]),
+            patch.object(host.socket, "socket"),
+            patch.object(host.http.client, "HTTPConnection", return_value=connection),
+        ):
+            self.assertEqual(session.job_context(job, engagement, binding), "registered")
+            connection.request.assert_called_once()
+            self.assertEqual(
+                connection.request.call_args.args,
+                ("GET", f"/backend/engagements/{engagement}/jobs/{job}/local-context/{binding}"),
+            )
+            self.assertIsNone(connection.request.call_args.kwargs["body"])
+            response.status = 404
+            with self.assertRaises(host.HostRefused) as refused:
+                session.job_context(job, engagement, binding)
+            self.assertEqual(refused.exception.registration_failure["http_status"], 404)
+
     def test_authorization_array_opt_in_preserves_strict_record_parsing(self):
         raw = b'[{"id":"a"}]'
         self.assertEqual(host._json(raw, array=True), [{"id": "a"}])

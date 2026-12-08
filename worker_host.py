@@ -689,6 +689,17 @@ class OwnerSession:
     def execution_receipt(self, job):
         return self._owner_call("GET", "/jobs/" + _uuid(job) + "/execution")
 
+    def job_context(self, job, engagement, binding):
+        identity = {"job_id": _uuid(job), "engagement_id": _uuid(engagement), "binding": _hash(binding)}
+        reply = self._owner_call(
+            "GET", f"/engagements/{engagement}/jobs/{job}/local-context/{binding}",
+        )
+        require(isinstance(reply, dict) and set(reply) == set(identity) | {"approval_state"})
+        require(all(reply[key] == value for key, value in identity.items()))
+        state = reply["approval_state"]
+        require(state in ("registered", "revoked", "expired", "upcoming", "issued", "consumed", "unavailable"))
+        return state
+
     def contact_operation(self, operation):
         return self._owner_call("GET", "/auth/apikeys/contact-operations/" + _uuid(operation))
 
