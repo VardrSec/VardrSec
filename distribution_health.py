@@ -451,8 +451,13 @@ class Observer:
                     detail = ("Installation contact verified. A credential change is pending on this host."
                               if record.get("replacement") else "Installation contact verified. Execution requires separate authorization.")
                     self.add("Runner connection", "ok", detail, category="connection")
-                    self.add("Execution authorization", "needs_setup", "The contact credential has no job permissions.",
-                             category="execution", required=False)
+                    if os.path.lexists(self.root / ".managed-worker.json"):
+                        self.add("Execution authorization", "unknown",
+                                 "A managed setup record exists. Worker availability and per-job approval are unverified.",
+                                 category="execution", required=False)
+                    else:
+                        self.add("Execution authorization", "needs_setup", "The contact credential has no job permissions.",
+                                 category="execution", required=False)
                     network = "none"
                 else:
                     key = runner_connection.key_for_observer(self) or configured.get("VARDRMAP_API_KEY") or None
