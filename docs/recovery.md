@@ -110,6 +110,9 @@ then supply the intended Runner key and run `python3 vardrsec.py doctor`. Verify
 normal login, organization access and important evidence. The original proxy must
 be stopped before this drill because the saved UI uses the original loopback URL.
 The restored CA is the original CA; compare its public fingerprint before trust.
+Ordinary uninstall preserves that shared host trust when removing either copy.
+Use `uninstall --remove-ca-trust` only when you intend to remove trust for that
+CA from the host and no remaining installation needs it.
 
 ## Controlled upgrade boundary
 

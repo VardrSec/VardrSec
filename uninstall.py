@@ -1,4 +1,4 @@
-"""Remove one local VardrSec installation and its certificate trust."""
+"""Remove one local VardrSec installation, with optional host CA trust removal."""
 
 import argparse
 from contextlib import nullcontext
@@ -159,11 +159,6 @@ def _connection_record(root):
 
 def uninstall(root, args):
     project = installed_project(root)
-    # A restore can share the source installation's CA. Its project name also
-    # identifies a partial restore before the final receipt has been written.
-    restored = os.path.lexists(root / "restore-receipt.json") or bool(
-        project and re.fullmatch(r"vardrsec-restore-[a-z0-9][a-z0-9-]{0,40}", project)
-    )
     files = uninstall_files.inspect_files(root)
     connection = _connection_record(root)
     command = uninstall_docker.local_command(root) if project else None
@@ -241,10 +236,15 @@ def uninstall(root, args):
     if exported is not None:
         print("Public CA SHA-256: " + hashlib.sha256(exported).digest().hex(":").upper())
     if exported is not None or (docker and (docker.proxy_id or docker.proxy_volume)):
-        if restored:
-            print("Keep host CA trust because the restored CA may also serve the source installation.")
+        if args.remove_ca_trust:
+            print("Explicit CA cleanup: remove this exact CA from the host trust stores. "
+                  "This can break HTTPS for other installations sharing it.")
+            if sys.platform == "win32":
+                print("CA cleanup includes both CurrentUser and LocalMachine Root stores.")
         else:
-            print("Remove this installation's exact CA from the host trust store.")
+            print("Keep host CA trust because another installation may share this CA.")
+            print("To remove that trust during uninstall, explicitly add --remove-ca-trust "
+                  "after checking other installations.")
     if not (docker or files.files or files.caches or exported or packages or launchers or standalone_gate or
             profile or registered or linux_registered or checkout or components):
         print("No installed distribution state found.")
@@ -278,7 +278,7 @@ def uninstall(root, args):
         files = replace(files, files=tuple(name for name in files.files
                                           if name != uninstall_files.CONNECTION_FILE))
     if certificate is not None:
-        if not restored:
+        if args.remove_ca_trust:
             uninstall_trust.remove_trust(certificate)
         # Remove the local export before dismantling the proxy,
         # so a subsequent retry never needs proof from an already deleted volume.
@@ -304,6 +304,9 @@ def uninstall(root, args):
         linux_command.remove(root, linux_registered)
     if docker:
         (root / uninstall_docker.RETRY).unlink(missing_ok=True)
+    if certificate is not None and not args.remove_ca_trust:
+        print("Host CA trust was left unchanged. CA SHA-256: " +
+              hashlib.sha256(certificate).digest().hex(":").upper())
     return checkout
 
 
@@ -311,11 +314,12 @@ def main(root, argv):
     parser = argparse.ArgumentParser(
         prog="vardrsec uninstall",
         description="Remove the selected installation and its stored data.\n"
-                    "Run outside the installation folder. Independent native tools and sibling\n"
-                    "component checkouts are preserved unless explicitly selected.",
+                    "Run outside the installation folder. Host CA trust, independent native tools\n"
+                    "and sibling component checkouts are preserved unless explicitly selected.",
         epilog="Examples:\n"
                "  vardrsec uninstall --dry-run\n"
                "  vardrsec uninstall\n"
+               "  vardrsec uninstall --remove-ca-trust --dry-run\n"
                "  vardrsec uninstall --include-native --include-component-checkouts --dry-run",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -323,6 +327,8 @@ def main(root, argv):
                         help="Uninstall an older distribution from its installation folder")
     parser.add_argument("--dry-run", action="store_true", help="Preview the installation and resources to remove")
     parser.add_argument("-y", "--yes", action="store_true", help="Skip the VardrSec uninstall confirmation")
+    parser.add_argument("--remove-ca-trust", action="store_true",
+                        help="Also remove the verified CA from host trust stores; other installations sharing it may lose trust")
     parser.add_argument("--include-native", action="store_true",
                         help="Also remove verified user-wide native VardrSec tools and the shared Runner profile")
     parser.add_argument("--include-component-checkouts", action="store_true",
