@@ -331,11 +331,14 @@ def check_contact(observer, record, *, report=False):
     client = contact_client(observer)
     try:
         key = _stored_key(record, get_store(record["provider"]))
-        reply = client.installation_contact(key, report=report)
+        reply = client.installation_contact(key, report=report, identity=_identity(record))
     except StoreError as error:
         raise ConnectionError(str(error), reason="storage") from None
     except HostRefused as error:
-        if (error.registration_failure or {}).get("http_status") in (401, 403):
+        status = (error.registration_failure or {}).get("http_status")
+        if status == 410:
+            raise ConnectionError("Map has revoked this installation contact. Reconnect as its owner.", reason="revoked") from None
+        if status in (401, 403):
             if record.get("replacement", {}).get("operation") == record["key_id"]:
                 previous = _other(record)
                 previous.pop("replacement")
@@ -355,23 +358,32 @@ def enroll_contact(observer, store, session, *, reconnect=False):
         raise ConnectionError("The local installation project could not be verified.")
     owner = session.owner_id()
     record = inspect_connection(root)
-    if record and (record["schema_version"] != 2 or record["binding"] != binding or record["owner"] != owner):
+    if record and (record["schema_version"] != 2 or record["binding"] != binding or record["owner"] != owner
+                   or record["provider"] != store.name):
         raise ConnectionError("Existing connection belongs to a different owner, binding or enrollment type.")
     if record and record.get("replacement") and not reconnect:
         raise ConnectionError("Resume the contact operation in Settings before changing this credential.")
     predecessor = None
-    if reconnect and not (record and record["stage"] == "pending" and record.get("predecessor")):
+    pending_predecessor = record.get("predecessor") if record and record["stage"] == "pending" else None
+    registered = False
+    if reconnect or pending_predecessor:
         digest = _binding_digest(binding)
         previous = session.owned_contact(digest)
-        if (previous.get("owner") != owner or previous.get("scope") != "contact"
-                or previous.get("binding") != digest or previous.get("revoked") is not True
-                or str(uuid.UUID(previous["id"])) != previous["id"]
-                or (record and previous["id"] not in (record["key_id"], record.get("replacement", {}).get("key_id")))):
-            raise ConnectionError("Reconnection requires the exact revoked contact key. Review this installation in Settings.")
-        predecessor = previous["id"]
-        if record:
-            disconnect(root, quiet=True)
-            record = None
+        registered = bool(record and record["stage"] == "pending"
+                          and previous == {**_identity(record), "revoked": False})
+        if not registered:
+            if not reconnect:
+                raise ConnectionError("Manual reconnection is pending. Review Settings and run finish-setup --reconnect.")
+            retained = (record["key_id"], record.get("replacement", {}).get("key_id"), pending_predecessor) if record else ()
+            if (previous.get("owner") != owner or previous.get("scope") != "contact"
+                    or previous.get("binding") != digest or previous.get("revoked") is not True
+                    or str(uuid.UUID(previous["id"])) != previous["id"]
+                    or (record and previous["id"] not in retained)):
+                raise ConnectionError("Reconnection requires the exact revoked contact key. Review this installation in Settings.")
+            predecessor = previous["id"]
+            if record:
+                disconnect(root, quiet=True)
+                record = None
     if record is None:
         record = {"schema_version": 2, "reference": uuid.uuid4().hex, "binding": binding,
                   "provider": store.name, "owner": owner, "key_id": str(uuid.uuid4()), "stage": "pending"}
@@ -380,7 +392,7 @@ def enroll_contact(observer, store, session, *, reconnect=False):
         if store.read(record["reference"]) is not None:
             raise ConnectionError("The proposed protected reference is already occupied.")
         _publish(root, record, None)
-    if record["stage"] == "pending":
+    if record["stage"] == "pending" and not registered:
         # Persist the candidate before registering its verifier. A lost response
         # can replay only this ID and verifier. Map retains revoked bindings.
         if store.read(record["reference"]) is None:
@@ -399,7 +411,7 @@ def enroll_contact(observer, store, session, *, reconnect=False):
             raise ConnectionError("Registration is unconfirmed. Resume finish-setup with the same owner.", "unknown") from None
         if received != identity:
             raise ConnectionError("Map did not confirm the bound contact credential.", "fail")
-    current = observe(root)
+    current = observe(root, expected_contact=record)
     if record["stage"] == "pending":
         check_contact(current, record)
         _publish(root, {**record, "stage": "active"}, record)

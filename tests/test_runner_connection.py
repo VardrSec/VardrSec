@@ -180,6 +180,64 @@ class ConnectionTests(unittest.TestCase):
             connection.disconnect(self.root, quiet=True)
             self.assertEqual(self.store.values, {})
 
+    def test_contact_diagnostic_reports_revocation_only_for_an_exact_identity_check(self):
+        import worker_host
+
+        owner = Mock()
+        owner.owner_id.return_value = "local:fixture"
+        owner.register_contact.side_effect = lambda key, binding, *_: {
+            "id": key, "binding": binding, "scope": "contact", "owner": "local:fixture"}
+        client = worker_host.HostClient.__new__(worker_host.HostClient)
+        with self.session(), patch.object(connection, "contact_client", return_value=client), patch.object(client, "_request") as send:
+            with patch.object(connection, "check_contact"):
+                connection.enroll_contact(self.observer, self.store, owner)
+            record = connection.inspect_connection(self.root)
+            identity = connection._identity(record)
+            for status, reason in ((410, "revoked"), (401, "rejected"), (503, None)):
+                send.side_effect = worker_host.HostRefused(registration_failure={
+                    "checkpoint": "request", "request_stage": "status", "http_status": status})
+                with self.subTest(status=status), self.assertRaises(connection.ConnectionError) as caught:
+                    connection.check_contact(self.observer, record)
+                self.assertEqual(caught.exception.reason, reason)
+                self.assertEqual(send.call_args.kwargs["headers"]["X-Contact-Identity"],
+                                 f"{identity['id']}:{identity['binding']}")
+                self.assertNotIn("vmct_", str(caught.exception))
+
+    def test_manual_reconnect_resumes_only_the_registered_candidate_without_new_consent(self):
+        import uuid
+        from worker_host import HostRefused
+
+        owner = Mock()
+        owner.owner_id.return_value = "local:fixture"
+        binding = connection.binding_for_observer(self.observer)
+        revoked = {"owner": "local:fixture", "id": str(uuid.uuid4()), "binding": connection._binding_digest(binding),
+                   "scope": "contact", "revoked": True}
+        owner.owned_contact.return_value = revoked
+        owner.register_contact.side_effect = HostRefused()
+        with self.session(), patch.object(connection, "contact_client") as transport, patch.object(connection, "contact_link"):
+            with self.assertRaisesRegex(connection.ConnectionError, "unconfirmed"):
+                connection.enroll_contact(self.observer, self.store, owner, reconnect=True)
+            pending = connection.inspect_connection(self.root)
+            self.assertEqual(pending["predecessor"], revoked["id"])
+            with self.assertRaisesRegex(connection.ConnectionError, "--reconnect"):
+                connection.enroll_contact(self.observer, self.store, owner)
+            owner.register_contact.assert_called_once()
+            with self.assertRaisesRegex(connection.ConnectionError, "unconfirmed"):
+                connection.enroll_contact(self.observer, self.store, owner, reconnect=True)
+            fresh = connection.inspect_connection(self.root)
+            self.assertEqual(fresh["predecessor"], revoked["id"])
+            self.assertNotEqual(fresh["key_id"], pending["key_id"])
+            self.assertNotIn(pending["reference"], self.store.values)
+
+            identity = connection._identity(fresh)
+            owner.owned_contact.return_value = {**identity, "revoked": False}
+            transport.return_value.installation_contact.return_value = identity
+            owner.register_contact.reset_mock()
+            connection.enroll_contact(self.observer, self.store, owner)
+            owner.register_contact.assert_not_called()
+            self.assertEqual(connection.inspect_connection(self.root), {**fresh, "stage": "active"})
+            connection.observe.assert_called_with(self.root, expected_contact=fresh)
+
     def test_rotation_reuses_the_activated_slot_after_lost_reply_and_failed_cleanup(self):
         import uuid
         from worker_host import HostRefused

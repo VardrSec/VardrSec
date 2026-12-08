@@ -412,7 +412,13 @@ enrolled, Settings can still manage this contact credential independently.
 If the host link is unavailable, `vardrsec start` or `vardrsec finish-setup` registers
 the link for the desktop user. For manual recovery of a revoked credential, use
 `vardrsec finish-setup --reconnect`. If a restored host lost its key and Map still
-shows it active, revoke that exact key first.
+shows it active, revoke that exact key first. If manual reconnection is interrupted,
+ordinary finish-setup can verify a replacement Map already registered. If the
+predecessor is still revoked, run `vardrsec finish-setup --reconnect` and sign
+in again to authorize a fresh replacement. `vardrsec status` shows local contact
+configuration or an unfinished change. Use `vardrsec doctor` to verify current
+access. When Map recognizes the saved credential and binding as revoked,
+doctor reports revocation. Refresh Settings for the owner's current view.
 
 For advanced manual Runner access or recovery, sign in and open Settings →
 Connect Runner → Generate Runner Key. Then use the existing recovery commands:

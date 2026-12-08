@@ -366,9 +366,11 @@ class HostClient:
             "ca_sha256": self.ca_sha256,
         }
 
-    def installation_contact(self, key, *, report=False, operation=None):
+    def installation_contact(self, key, *, report=False, operation=None, identity=None):
         require(type(key) is str and re.fullmatch(r"vmct_[A-Za-z0-9_-]{43}", key))
         headers = {"Authorization": "Bearer " + key}
+        if identity is not None:
+            headers["X-Contact-Identity"] = f"{_uuid(identity['id'])}:{_hash(identity['binding'])}"
         if operation is not None:
             require(report)
             headers["X-Contact-Operation"] = _uuid(operation)
