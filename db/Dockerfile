@@ -1,5 +1,5 @@
 # Coordinated ACL/caller build; no runtime suite or glibc migration.
-FROM debian:trixie-slim@sha256:7378260c0a098d27ac206225db5e7d92b8c7c84ea7afccc86eeb513756bbd392 AS acl-callers-build
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS acl-callers-build
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential debhelper dh-exec gettext libattr1-dev libacl1-dev libselinux1-dev libgmp3-dev libssl-dev libsystemd-dev gperf bison autoconf automake autopoint texinfo fakeroot acl attr python3 ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /build/inputs
 ADD --checksum=sha256:b987ebbeb3d498794bad29cd65301b77384978493d8765c94dba8bad8fa325b6 https://deb.debian.org/debian/pool/main/a/acl/acl_2.4.0-1.dsc acl_2.4.0-1.dsc
@@ -24,7 +24,7 @@ RUN --network=none sh /recipe/build.sh callers
 
 # Ordinary source build, with unchanged upstream tests in a disposable TCG guest.
 # Docker's default seccomp policy remains intact; the guest build has no NIC.
-FROM debian:trixie-slim@sha256:7378260c0a098d27ac206225db5e7d92b8c7c84ea7afccc86eeb513756bbd392 AS krb5-backport
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS krb5-backport
 RUN apt-get -o Acquire::Retries=2 -o APT::Update::Error-Mode=any update \
     && apt-get install -y --no-install-recommends ca-certificates python3 qemu-system-x86 qemu-utils cloud-image-utils xorriso e2fsprogs \
     && rm -rf /var/lib/apt/lists/* \
@@ -46,7 +46,7 @@ RUN --network=none if test -f /work/native-compiler-ready; then \
 RUN python3 qualification/kerberos-vm/run.py --source-only --work /work/qualification --native-inputs /work/krb5-inputs \
     && python3 qualification/kerberos-vm/finalize.py /work/qualification /out
 
-FROM debian:trixie-slim@sha256:7378260c0a098d27ac206225db5e7d92b8c7c84ea7afccc86eeb513756bbd392 AS openssl-package-build
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS openssl-package-build
 WORKDIR /work
 ADD --checksum=sha256:a8c0d28a529ca480f9f36cf5792e2cd21984552a3c8e4aa11a24aa31aeac98e8 https://deb.debian.org/debian-security/pool/updates/main/o/openssl/openssl_3.5.7.orig.tar.gz ./
 ADD --checksum=sha256:d3d082bee3f658c31db53af625eceecf29d777c7010394bed5787ebcc98abdf2 https://deb.debian.org/debian-security/pool/updates/main/o/openssl/openssl_3.5.7.orig.tar.gz.asc ./
@@ -74,7 +74,7 @@ RUN --network=none cd /out/packages && sha256sum -c /work/qualified-packages.sha
     && cp /work/qualified-packages.sha256 /work/qualified-libraries.sha256 /out/source/ && chmod 0644 /out/source/* \
     && cd /out/source && sha256sum ./* > SHA256SUMS
 
-FROM debian:trixie-slim@sha256:7378260c0a098d27ac206225db5e7d92b8c7c84ea7afccc86eeb513756bbd392 AS glibc-build
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS glibc-build
 WORKDIR /work
 ADD --checksum=sha256:f24aa441021121a79266f0d75242706cab8843a47901fefe74527491807f1998 https://deb.debian.org/debian/pool/main/g/glibc/glibc_2.41.orig.tar.xz ./
 COPY glibc/ ./
@@ -93,7 +93,7 @@ RUN --network=none { runuser -u builduser -- env DEB_BUILD_OPTIONS=nocheck dpkg-
     && cd /out/source && sha256sum glibc_* > SHA256SUMS \
     && rm -rf /work/src /work/*.deb
 
-FROM debian:trixie-slim@sha256:7378260c0a098d27ac206225db5e7d92b8c7c84ea7afccc86eeb513756bbd392 AS util-linux-build
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS util-linux-build
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential debhelper dh-exec dh-package-notes dh-sequence-installsysusers dh-debputy asciidoctor bc bison flex gettext libaudit-dev libcap-ng-dev libcrypt-dev libcryptsetup-dev libncurses-dev libpam0g-dev libreadline-dev libselinux1-dev libsqlite3-dev libsystemd-dev libtool libudev-dev netbase pkgconf po-debconf po4a socat systemd systemd-dev zlib1g-dev && rm -rf /var/lib/apt/lists/*
 WORKDIR /work
 ADD --checksum=sha256:5b327ccd22f0f4ed28a389870aa51d04ecedb8693e52a1d122850f2b3188cbf6 https://deb.debian.org/debian/pool/main/u/util-linux/util-linux_2.41.5-0+deb13u1.debian.tar.xz util-linux_2.41.5-0+deb13u1.debian.tar.xz
@@ -234,7 +234,7 @@ RUN mkdir -p /out/gosu-notices/source \
     && cd /out/gosu-notices/source && sha256sum ./* > SHA256SUMS
 
 # Rebuild the existing Trixie TLS ABI with two upstream maintenance fixes.
-FROM debian:trixie-slim@sha256:7378260c0a098d27ac206225db5e7d92b8c7c84ea7afccc86eeb513756bbd392 AS gnutls-build
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS gnutls-build
 RUN apt-get -o Acquire::Retries=2 -o APT::Update::Error-Mode=any update \
     && apt-get install -y --no-install-recommends build-essential fakeroot debhelper bison ca-certificates chrpath gperf libcmocka-dev libidn2-dev libp11-kit-dev libssl-dev libtasn1-6-dev libunbound-dev libunistring-dev net-tools nettle-dev openssl pkgconf python3 softhsm2 \
     && rm -rf /var/lib/apt/lists/* && useradd -m builduser
@@ -250,7 +250,7 @@ USER builduser
 RUN --network=none sh /work/gnutls/build.sh
 
 # Rebuild Debian's fixed libseccomp source on the same stable system as PostgreSQL.
-FROM debian:trixie-slim@sha256:7378260c0a098d27ac206225db5e7d92b8c7c84ea7afccc86eeb513756bbd392 AS libseccomp-build
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS libseccomp-build
 RUN apt-get -o Acquire::Retries=2 -o APT::Update::Error-Mode=any update \
     && apt-get install -y --no-install-recommends build-essential fakeroot debhelper linux-libc-dev dh-python python3-all-dev libpython3-all-dev cython3 python3-setuptools gperf \
     && rm -rf /var/lib/apt/lists/* && useradd -m builduser
