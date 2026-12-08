@@ -223,6 +223,21 @@ class WorkerCLI(unittest.TestCase):
             trust=trust,
         )
 
+    def test_selected_start_is_bound_to_one_job_under_the_existing_protocol(self):
+        job = "e27e983a-4bb4-45b5-9df2-e4a22d115a33"
+        args = cli.parser().parse_args(["start", "--job-id", job])
+        args.expires_in = None
+        options, _ = cli._enable_options(args)
+        self.assertEqual(options["limits"], {
+            "max_attempts": "1", "idle_timeout_seconds": None, "selected_job_id": job,
+        })
+        args.max_attempts = "2"
+        with self.assertRaises(cli.CLIRefused):
+            cli._enable_options(args)
+        args.protocol = "finite-v2"
+        with self.assertRaises(cli.CLIRefused):
+            cli._enable_options(args)
+
     def test_bad_arguments_never_echo_secrets_or_contact_docker(self):
         for arguments in (
             ["enable", "--password", "synthetic-private-secret"],
