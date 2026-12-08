@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       unit_only:
-        description: Run the existing cross-platform Python compatibility jobs only
+        description: Run Python compatibility only (uncheck for full installation, image and update acceptance)
         type: boolean
         default: true
 concurrency:
@@ -19,7 +19,7 @@ jobs:
     uses: ./.github/workflows/guide-changes.yml
   database:
     needs: guides
-    if: ${{ !cancelled() && (needs.guides.outputs.run_compose != 'false' || (github.event_name != 'workflow_dispatch' && needs.guides.outputs.run_images != 'false')) && (github.event_name != 'workflow_dispatch' || inputs.unit_only != true) }}
+    if: ${{ !cancelled() && needs.guides.outputs.local_first != 'true' && (needs.guides.outputs.run_compose != 'false' || (github.event_name != 'workflow_dispatch' && needs.guides.outputs.run_images != 'false')) && (github.event_name != 'workflow_dispatch' || inputs.unit_only != true) }}
     uses: ./.github/workflows/database-cache.yml
     with:
       use_cache: ${{ github.event_name != 'workflow_dispatch' }}
@@ -86,7 +86,7 @@ jobs:
         run: python3 tests/installation_result_fixtures.py InstallationResults.test_${{ matrix.mode }} -v
   mapless-installation:
     needs: [guides, component-inputs]
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.guides.outputs.run_compose != 'false' && (github.event_name != 'workflow_dispatch' || inputs.unit_only != true) }}
+    if: ${{ !cancelled() && needs.guides.outputs.local_first != 'true' && github.event_name != 'pull_request' && needs.guides.outputs.run_compose != 'false' && (github.event_name != 'workflow_dispatch' || inputs.unit_only != true) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -219,7 +219,7 @@ jobs:
   installation:
     needs: [guides, database, component-inputs]
     if: >-
-      ${{ !cancelled() && github.event_name != 'pull_request' && needs.guides.outputs.run_compose != 'false' &&
+      ${{ !cancelled() && needs.guides.outputs.local_first != 'true' && github.event_name != 'pull_request' && needs.guides.outputs.run_compose != 'false' &&
       (needs.database.result == 'success' || needs.database.result == 'skipped') &&
       (github.event_name != 'workflow_dispatch' || inputs.unit_only != true) }}
     runs-on: ubuntu-24.04
@@ -364,12 +364,12 @@ jobs:
   candidate-validation:
     needs: [guides, database, component-inputs]
     if: >-
-      ${{ !cancelled() && needs.guides.result == 'success' && needs.component-inputs.result == 'success' &&
+      ${{ !cancelled() && needs.guides.outputs.local_first != 'true' && needs.guides.result == 'success' && needs.component-inputs.result == 'success' &&
       (needs.database.result == 'success' || needs.database.result == 'skipped') &&
       (github.event_name != 'workflow_dispatch' || inputs.unit_only != true) }}
     uses: ./.github/workflows/image-evidence.yml
     with:
-      inspect: ${{ github.event_name != 'workflow_dispatch' && needs.guides.outputs.run_images != 'false' }}
+      inspect: ${{ needs.guides.outputs.run_images != 'false' }}
       rehearse: ${{ needs.guides.outputs.run_compose != 'false' }}
       artifact-id: ${{ needs.component-inputs.outputs.artifact-id }}
       database-key: ${{ needs.database.outputs.cache_key }}

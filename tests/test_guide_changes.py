@@ -280,3 +280,81 @@ class GuideChangesTests(unittest.TestCase):
         (self.repo / "versions.json").unlink()
         self.commit("remove manifest")
         self.assertEqual(self.outputs(base, self.git("rev-parse", "HEAD"))["run_database_qualification"], "true")
+
+    def test_local_first_contact_change_keeps_hosted_checks(self):
+        self.write("runner_connection.py")
+        self.write("worker_host.py")
+        self.write("distribution_health.py")
+        self.write("tests/test_runner_connection.py")
+        self.write("docs/installation.md")
+        self.commit("contact helpers")
+        result = self.outputs(self.base, self.merge(), "pull_request")
+        self.assertEqual(result["local_first"], "true")
+        self.assertEqual(result["local_first_toolkit"], "true")
+        for check in ("python", "compose", "images", "network", "native_trust", "account"):
+            self.assertEqual(result["run_" + check], "true")
+        self.assertEqual(result["run_database_qualification"], "false")
+
+    def test_local_first_component_pins_and_reviewed_manifest(self):
+        _, base = self.database_base()
+        for name in ("map", "runner", "gate"):
+            with self.subTest(component=name):
+                self.git("reset", "--hard", base)
+                manifest = self.database_manifest()
+                manifest["components"][name]["commit"] = "b" * 40
+                self.write("versions.json", json.dumps(manifest))
+                self.write("tests/reviewed_manifest.py")
+                self.write("runner_connection.py")
+                self.commit("reviewed pin and helper")
+                result = self.outputs(base, self.git("rev-parse", "HEAD"))
+                self.assertEqual(result["local_first"], "true")
+                self.assertEqual(result["local_first_toolkit"], str(name == "map").lower())
+                self.assertEqual(result["run_images"], "true")
+                self.assertEqual(result["run_compose"], "true")
+                self.assertEqual(result["run_network"], "true")
+
+    def test_unknown_build_or_qualification_input_keeps_full_profile(self):
+        _, base = self.database_base()
+        for path in ("db/Dockerfile", "proxy/Dockerfile", "compose.yaml", "vardrsec.py",
+                     "recovery.py", "updater.py", "uninstall.py", "new_helper.py",
+                     "scripts/ci/guide_changes.py", ".github/workflows/compose.yml",
+                     "qualification/native-runtime-SHA256SUMS", "tests/compose_acceptance.py"):
+            with self.subTest(path=path):
+                self.git("reset", "--hard", base)
+                manifest = self.database_manifest()
+                manifest["components"]["map"]["commit"] = "b" * 40
+                self.write("versions.json", json.dumps(manifest))
+                self.write(path)
+                self.commit("mixed inputs")
+                result = self.outputs(base, self.git("rev-parse", "HEAD"))
+                self.assertEqual(result["local_first"], "false")
+                self.assertEqual(result["local_first_toolkit"], "false")
+
+    def test_invalid_manifest_and_manual_dispatch_keep_full_profile(self):
+        manifest, base = self.database_base()
+        for value in ("not JSON", json.dumps({**manifest, "images": {"db": {"reference": "changed"}}}),
+                      json.dumps({**manifest, "unknown": True})):
+            with self.subTest(value=value):
+                self.git("reset", "--hard", base)
+                self.write("versions.json", value)
+                self.commit("changed manifest")
+                result = self.outputs(base, self.git("rev-parse", "HEAD"))
+                self.assertEqual(result["local_first"], "false")
+                self.assertEqual(result["run_database_qualification"], "true")
+        for event in ("workflow_dispatch", "pull_request"):
+            result = self.outputs(base, base, event)
+            self.assertEqual(result["local_first"], "false")
+            self.assertEqual(result["local_first_toolkit"], "false")
+            self.assertTrue(all(value == "true" for key, value in result.items() if key.startswith("run_")))
+
+    def test_only_guides_defer_heavy_builds_not_selected_fixtures(self):
+        self.write("docs/installation.md")
+        self.commit("guide")
+        result = self.outputs(self.base, self.git("rev-parse", "HEAD"))
+        self.assertEqual(result["local_first"], "true")
+        self.assertEqual(result["run_compose"], "true")
+        self.assertEqual(result["run_account"], "true")
+        self.assertEqual(result["run_native_trust"], "true")
+        self.write("tests/reviewed_manifest.py")
+        self.commit("manifest fixture without pin")
+        self.assertEqual(self.outputs(self.base, self.git("rev-parse", "HEAD"))["local_first"], "false")

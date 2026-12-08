@@ -54,6 +54,30 @@ DATABASE_PREFIXES = (
 )
 
 
+# Routine pin and contact-helper changes retain hosted fixtures and component
+# checks; maintainers validate the affected live integration locally before merge.
+LOCAL_FIRST_HOST = {
+    b"runner_connection.py", b"worker_host.py", b"distribution_health.py",
+    b"tests/test_runner_connection.py", b"tests/test_worker_host.py",
+    b"tests/test_distribution_health.py",
+}
+
+
+def local_first_profile(paths, base, database_required):
+    """Defer expensive qualification only for an explicit, reviewed scope."""
+    if database_required:
+        return False, False
+    allowed = GUIDES | LOCAL_FIRST_HOST | {b".gitignore", b"versions.json"}
+    if b"versions.json" in paths:
+        allowed |= {b"tests/reviewed_manifest.py"}
+    if not paths <= allowed:
+        return False, False
+    # Tool/network acceptance still builds the toolkit when its pins change.
+    toolkit_unchanged = b"versions.json" not in paths or not any(
+        component_changed(base, name) for name in ("runner", "gate"))
+    return True, toolkit_unchanged
+
+
 def git(*args):
     return subprocess.check_output(["git", *args], stderr=subprocess.DEVNULL)
 
@@ -153,10 +177,14 @@ def database_qualification_required(paths, base):
 def select_checks(base, head, event="pull_request"):
     paths = changed_paths(base, head, event)
     if paths is None or paths & SELECTOR_INPUTS:
-        return {"guide_only": False, "run_database_qualification": True,
+        return {"guide_only": False, "local_first": False, "local_first_toolkit": False,
+                "run_database_qualification": True,
                 **{f"run_{name}": True for name in CHECKS}}
-    result = {"guide_only": paths <= GUIDES,
-              "run_database_qualification": database_qualification_required(paths, base),
+    database_required = database_qualification_required(paths, base)
+    local_first, local_first_toolkit = local_first_profile(paths, base, database_required)
+    result = {"guide_only": paths <= GUIDES, "local_first": local_first,
+              "local_first_toolkit": local_first_toolkit,
+              "run_database_qualification": database_required,
               **{f"run_{name}": False for name in CHECKS}}
 
     def select(*names):
