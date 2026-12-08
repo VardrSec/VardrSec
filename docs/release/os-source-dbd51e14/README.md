@@ -62,9 +62,6 @@ an independently authenticated historical mirror when that happens. Downloads
 are bounded by manifest sizes, never overwrite existing files, and must pass
 pinned checksums before being saved. No huge source archives are committed here.
 
-The capture was verified with all 514 pinned files and every repository signature,
-index binding, recipe revision, Git blob and declared source checksum check enabled.
-
 ## License and recipient-delivery review
 
 See [the bounded obligation matrix](license-review/REVIEW.md),

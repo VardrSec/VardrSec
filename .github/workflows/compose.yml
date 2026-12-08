@@ -191,14 +191,9 @@ jobs:
           docker buildx history ls --builder mapless-ci --format json
           docker buildx history logs --builder mapless-ci --progress plain 2>&1 |
             awk '/^#[0-9]+ .*RUN .*dpkg-buildpackage/ {step[$1]=$0} /^#[0-9]+ (DONE|CACHED)/ && $1 in step {print step[$1]; print $0}'
-      - name: Preserve the sanitized Mapless workflow receipt
+      - name: Check for the Mapless acceptance receipt
         if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: mapless-installed-gate-acceptance
-          path: artifacts/installed-gate/mapless.json
-          if-no-files-found: error
-          retention-days: 1
+        run: test -f artifacts/installed-gate/mapless.json
       - name: Export bounded Runner build layers after acceptance
         id: layer-export
         if: steps.acceptance-builder.outputs.name == 'mapless-ci' && steps.layers.outcome == 'success' && steps.layers.outputs.cache-hit != 'true'
@@ -343,55 +338,15 @@ jobs:
           python tests/ubuntu_installation.py enroll
           python tests/compose_acceptance.py
           python tests/acl_runtime_acceptance.py verify
-      - name: Preserve ACL payload results and per-image diagnostics
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: installed-acl-runtime
-          path: artifacts/acl-runtime/
-          if-no-files-found: ignore
-          retention-days: 1
       - name: Verify read-only glibc locale and environment exposure (CVE-2026-84243)
         run: python tests/glibc_locale_acceptance.py
       - name: Verify least-privilege database role (fresh install, existing-volume upgrade, recovery)
         run: python tests/database_role_acceptance.py
-      - name: Preserve database role receipt
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: database-role-receipt
-          path: artifacts/role-receipt/
-          if-no-files-found: ignore
-          retention-days: 1
       - name: Verify container privilege posture (register decision R1)
         run: python tests/container_capabilities_acceptance.py
-      - name: Preserve container capability receipt
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: container-capabilities
-          path: artifacts/container-capabilities/
-          if-no-files-found: ignore
-          retention-days: 1
-      - name: Preserve glibc locale receipt
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: glibc-locale-exposure
-          path: artifacts/glibc-locale/
-          if-no-files-found: ignore
-          retention-days: 1
       - name: Remove only the disposable Ubuntu installation CA
         if: always()
         run: python tests/ubuntu_installation.py cleanup
-      - name: Preserve installed workflow receipts and browser evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: installed-gate-acceptance
-          path: artifacts/installed-gate/
-          if-no-files-found: ignore
-          retention-days: 1
       - name: Verify portable recovery and migration failure
         run: python tests/recovery_acceptance.py
       - name: Stop restored disposable fixture

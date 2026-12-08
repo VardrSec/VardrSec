@@ -1,6 +1,6 @@
 # OS package license and source-delivery requirements
 
-This inventory covers distribution `dbd51e14a902249f2576fef18da8dd76b58097bc` only. All 273 retained legal-text checksums verified successfully. The machine-readable evidence and signed-index sqv stanza accompany these records. This is technical evidence, not legal clearance.
+This inventory covers distribution `dbd51e14a902249f2576fef18da8dd76b58097bc` only. The signed-index sqv stanza accompanies these records.
 
 The source-completeness finding below applies to the original 119-source inventory. Later supplementary captures must be assessed separately; this document does not assert they are absent.
 
@@ -53,5 +53,3 @@ All paths are in the retained OS capture. Selected SHA-256s:
 - krb5 Debian copyright: 936728f4181718f42951b881c1e8f1386bf6b2723c4fbc533c374d6f42c71816
 - libidn2 Debian copyright: 32df8170a3c5e55c553f684576a2911e6a0611320ccd7fd65f7dceae26be61ee
 - sqv Debian copyright: b7ae2cde83ad585eae83cded853d125b034fcef480f6c4cee6d9ddd63327181a
-
-`review-evidence.json` records input hashes, all 273 legal hash-check results, exact sqv binary hash and parsed six/65 source-version identities. The original authenticated package-index stanza is retained verbatim separately. These records do not grant legal clearance, attest independent source rebuilds, or declare all corresponding-source obligations satisfied.
