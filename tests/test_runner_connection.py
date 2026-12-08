@@ -401,6 +401,59 @@ class ConnectionTests(unittest.TestCase):
                     connection.open_contact_link(self.root, link.replace(":review/", ":" + action + "/"))
             review.assert_called_once()
 
+    def test_context_link_confirms_and_reads_only_the_selected_job(self):
+        key_id, engagement, job = (str(connection.uuid.uuid4()) for _ in range(3))
+        installation = connection.binding_for_observer(self.observer)
+        digest = connection._binding_digest(installation)
+        record = {"schema_version": 2, "stage": "active", "binding": installation,
+                  "owner": "local:fixture", "key_id": key_id}
+        link = f"vardrsec-contact-{digest}:context/{engagement}/{job}"
+        client = MagicMock()
+        session = client.owner_session.return_value.__enter__.return_value
+        session.owner_id.return_value = record["owner"]
+        session.owned_contact.return_value = {**connection._identity(record), "revoked": False}
+        session.job_context.return_value = "registered"
+
+        with (self.session() as (output, _, _),
+              patch.object(connection, "inspect_connection", return_value=record),
+              patch.object(connection, "contact_client", return_value=client),
+              patch.object(connection, "get_store", side_effect=AssertionError("unexpected keyring access")),
+              patch.object(vardrsec, "invoke_runner", side_effect=AssertionError("unexpected Runner operation")),
+              patch("builtins.input", side_effect=["no", "yes", "user", "yes", "user", "yes", "user"])):
+            connection.open_contact_link(self.root, link)
+            client.owner_session.assert_not_called()
+            connection.open_contact_link(self.root, link)
+            self.assertIn(f"Selected job {job} in engagement {engagement}.", output.getvalue())
+            self.assertIn("Map approval status: registered.", output.getvalue())
+            client.owner_session.assert_called_once_with("user", KEY, expected_transport=client._owner_transport())
+            session.job_context.assert_called_once_with(job, engagement, digest)
+
+            with self.assertRaises(connection.ConnectionError):
+                connection.open_contact_link(self.root, link.replace(digest, "b" * 64))
+            session.owned_contact.return_value["revoked"] = True
+            with self.assertRaises(connection.ConnectionError):
+                connection.open_contact_link(self.root, link)
+            session.owner_id.return_value = "local:other"
+            with self.assertRaises(connection.ConnectionError):
+                connection.open_contact_link(self.root, link)
+            session.job_context.assert_called_once_with(job, engagement, digest)
+
+    def test_context_reply_requires_exact_job_engagement_binding_and_status(self):
+        from worker_host import HostRefused, OwnerSession
+
+        job, engagement = (str(connection.uuid.uuid4()) for _ in range(2))
+        digest = "a" * 64
+        session = OwnerSession(Mock(), "owner-cookie", "csrf")
+        exact = {"job_id": job, "engagement_id": engagement, "binding": digest, "approval_state": "registered"}
+        with patch.object(session, "_owner_call", return_value=exact) as request:
+            self.assertEqual(session.job_context(job, engagement, digest), "registered")
+            request.assert_called_once_with("GET", f"/engagements/{engagement}/jobs/{job}/local-context/{digest}")
+            for changed in ({"job_id": engagement}, {"engagement_id": job}, {"binding": "b" * 64},
+                            {"approval_state": "unexpected"}, {"credential": "unexpected"}):
+                request.return_value = {**exact, **changed}
+                with self.subTest(changed=changed), self.assertRaises(HostRefused):
+                    session.job_context(job, engagement, digest)
+
     def test_managed_setup_preserves_contact_and_legacy_execution_custody(self):
         import worker_cli
 

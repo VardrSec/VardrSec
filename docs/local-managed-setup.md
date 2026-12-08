@@ -70,6 +70,13 @@ python vardrsec.py worker job-approve --review review-one/review.json --output a
 python vardrsec.py worker job-register --review review-one/review.json --approval approval-one/approval.json
 ```
 
+After registration, use **Check local job status on installation** in Full Jobs when
+this option is available. Confirm the selected job in the private terminal and
+sign in as the installation owner. The helper displays Map's current approval
+status for that exact job. Local authorization and worker launch are separate
+operator actions. If the link is unavailable, use the selected job ID with the
+existing local workflow.
+
 Review interactively selects the engagement and authorization, compiles the
 fixed plan with the actual worker's Gate binary and requests current backend
 context. If the case needs environment references absent from the prepared
