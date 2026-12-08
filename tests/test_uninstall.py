@@ -54,11 +54,11 @@ class UninstallTests(unittest.TestCase):
 
     def test_preview_and_decline_preserve_runtime_trust_and_configuration(self):
         with patch.object(os, "environ", {**os.environ, "COMPOSE_PROJECT_NAME": "other"}):
-            self.cli("--dry-run")
+            self.cli("--remove-ca-trust", "--dry-run")
             self.assertFalse((self.root / ".update-lock").exists())
             self.inventory.assert_called_once_with(self.root, "recorded", run=ANY)
             with patch("builtins.input", return_value="n"):
-                self.cli()
+                self.cli("--remove-ca-trust")
         self.assertIn("Uninstall cancelled", self.out.getvalue())
         self.read_ca.assert_not_called()
         self.untrust.assert_not_called()
@@ -66,6 +66,48 @@ class UninstallTests(unittest.TestCase):
         self.authorize.assert_not_called()
         self.assertTrue(self.cert.exists())
         self.assertTrue(self.env.exists())
+
+    def test_uninstalling_either_shared_ca_installation_preserves_host_trust(self):
+        for selected, receipt in (("original", True), ("restored", True), ("restored", False)):
+            with self.subTest(selected=selected, receipt=receipt), tempfile.TemporaryDirectory() as directory:
+                installations = {name: Path(directory) / name for name in ("original", "restored")}
+                for name, root in installations.items():
+                    (root / "trust").mkdir(parents=True)
+                    project = "original" if name == "original" else "vardrsec-restore-copy"
+                    (root / ".env").write_text(
+                        "POSTGRES_PASSWORD=a\nBACKEND_JWT_SECRET=b\nAUTH_SECRET=c\n"
+                        f"COMPOSE_PROJECT_NAME={project}\n")
+                    (root / "trust/root.crt").write_text(ssl.DER_cert_to_PEM_cert(self.der))
+                if receipt:
+                    (installations["restored"] / "restore-receipt.json").write_text("{}")
+                target = installations[selected]
+                survivor = installations["restored" if selected == "original" else "original"]
+                survivor_env = (survivor / ".env").read_bytes()
+                survivor_ca = (survivor / "trust/root.crt").read_bytes()
+
+                uninstall.main(target, ["--yes"])
+
+                self.untrust.assert_not_called()
+                project = "original" if selected == "original" else "vardrsec-restore-copy"
+                self.remove_docker.assert_called_with(target, project, expected=self.docker, run=ANY)
+                self.assertFalse((target / ".env").exists())
+                self.assertFalse((target / "trust/root.crt").exists())
+                self.assertEqual((survivor / ".env").read_bytes(), survivor_env)
+                self.assertEqual((survivor / "trust/root.crt").read_bytes(), survivor_ca)
+
+    def test_uninstall_flags_do_not_authorize_host_trust_removal(self):
+        env = self.env.read_text()
+        options = (("--yes",), ("--yes", "--include-native"),
+                   ("--yes", "--ca-sha256", hashlib.sha256(self.der).hexdigest()))
+        for args in options:
+            with self.subTest(args=args), patch("uninstall_files.inspect_pipx_launchers", return_value=()):
+                self.env.write_text(env)
+                self.trust.mkdir(exist_ok=True)
+                self.cert.write_text(ssl.DER_cert_to_PEM_cert(self.der))
+                self.cli(*args)
+                self.untrust.assert_not_called()
+                self.assertFalse(self.env.exists())
+                self.assertFalse(self.cert.exists())
 
     def test_command_only_registration_is_reported_and_removed_after_confirmation(self):
         self.env.unlink()
@@ -126,13 +168,14 @@ class UninstallTests(unittest.TestCase):
 
     def test_mismatched_ca_or_native_store_failure_preserves_proof_before_teardown(self):
         self.read_ca.return_value = b"other"
-        with self.assertRaisesRegex(ValueError, "differs"):
-            self.cli("--yes")
+        for options in ((), ("--remove-ca-trust",)):
+            with self.subTest(options=options), self.assertRaisesRegex(ValueError, "differs"):
+                self.cli("--yes", *options)
         self.untrust.assert_not_called()
         self.read_ca.return_value = self.der
         self.untrust.side_effect = ValueError("store refused")
         with self.assertRaisesRegex(ValueError, "store refused"):
-            self.cli("--yes")
+            self.cli("--yes", "--remove-ca-trust")
         self.remove_docker.assert_not_called()
         self.assertTrue(self.env.exists())
         self.assertTrue(self.cert.exists())
@@ -141,14 +184,14 @@ class UninstallTests(unittest.TestCase):
         self.remove_docker.side_effect = [ValueError("engine stopped"), None]
         (self.root / "user-notes.txt").write_text("keep")
         with self.assertRaisesRegex(ValueError, "engine stopped"):
-            self.cli("--yes")
+            self.cli("--yes", "--remove-ca-trust")
         self.untrust.assert_called_once_with(self.der)
         self.assertTrue(self.env.exists())
         self.assertFalse(self.cert.exists())
-        self.cli("--yes")
+        self.cli("--yes", "--remove-ca-trust")
         self.assertFalse(self.env.exists())
         self.assertFalse(self.trust.exists())
-        self.cli("--yes")
+        self.cli("--yes", "--remove-ca-trust")
         self.assertEqual(self.remove_docker.call_count, 2)
         self.assertEqual((self.root / "user-notes.txt").read_text(), "keep")
         self.assertIn("No installed distribution state found", self.out.getvalue())
@@ -158,7 +201,8 @@ class UninstallTests(unittest.TestCase):
         self.inventory.return_value = replace(self.docker, containers=("1" * 64,))
         (self.root / ".active-images.json").write_text('{"services":{}}')
         receipt = self.root / uninstall_docker.RETRY
-        args = ("--include-pipx-runner", "--yes", "--ca-sha256", hashlib.sha256(self.der).hexdigest())
+        args = ("--include-pipx-runner", "--yes", "--remove-ca-trust",
+                "--ca-sha256", hashlib.sha256(self.der).hexdigest())
         with patch("uninstall_files.inspect_pipx_packages", return_value=(("vardrrunner",),)), \
              patch("uninstall_files.remove_pipx_package", side_effect=[ValueError("pipx failed"), None]):
             with self.assertRaisesRegex(ValueError, "pipx failed"):
@@ -179,7 +223,7 @@ class UninstallTests(unittest.TestCase):
         self.inventory.return_value = replace(self.docker, proxy_id=None)
         (self.root / ".active-images.json").write_text('{"services":{}}')
         with self.assertRaisesRegex(ValueError, "original local Docker engine"):
-            self.cli("--yes", "--ca-sha256", hashlib.sha256(self.der).hexdigest())
+            self.cli("--yes", "--remove-ca-trust", "--ca-sha256", hashlib.sha256(self.der).hexdigest())
         self.assertTrue(self.cert.exists() and self.env.exists())
         self.assertFalse((self.root / uninstall_docker.RETRY).exists())
         self.untrust.assert_not_called()
@@ -188,11 +232,11 @@ class UninstallTests(unittest.TestCase):
     def test_export_only_requires_recorded_fingerprint(self):
         self.env.unlink()
         with self.assertRaisesRegex(ValueError, "original install"):
-            self.cli("--yes")
+            self.cli("--yes", "--remove-ca-trust")
         with self.assertRaisesRegex(ValueError, "does not match"):
-            self.cli("--yes", "--ca-sha256", "0" * 64)
+            self.cli("--yes", "--remove-ca-trust", "--ca-sha256", "0" * 64)
         self.untrust.assert_not_called()
-        self.cli("--yes", "--ca-sha256", hashlib.sha256(self.der).digest().hex(":"))
+        self.cli("--yes", "--remove-ca-trust", "--ca-sha256", hashlib.sha256(self.der).digest().hex(":"))
         self.untrust.assert_called_once_with(self.der)
         self.inventory.assert_not_called()
 

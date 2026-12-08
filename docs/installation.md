@@ -735,8 +735,7 @@ The command also removes the Git checkout when it can verify that it is a
 clean clone with no unpublished commits or local files outside the removal plan.
 
 Run `vardrsec uninstall --dry-run` to see the list before deleting anything.
-Omit `-y` to review the same list and confirm it interactively. Windows
-may still ask you to approve removing the certificate from your account.
+Omit `-y` to review the same list and confirm it interactively.
 
 Native tools and sibling repositories can be shared by independent projects
 and are **preserved by default**. For deliberate legacy/development cleanup,
@@ -767,9 +766,29 @@ uninstaller and add `--installation "PATH-TO-THE-OLD-INSTALLATION"`.
 Use the same local Docker engine you used to install. If uninstall stops midway,
 correct the reported problem and rerun the command from the same installation.
 
-Full uninstall removes this installation’s public CA from the host trust store
-before deleting its proxy data. Windows or the system trust utility may ask for
-permission. If you previously removed the proxy and its volume, supply the SHA-256
+Full uninstall preserves host CA trust by default. Original and restored
+installations can share the same CA, so removing either installation must not
+remove trust needed by the other. The selected installation's local certificate
+export and proxy data are still removed. The preview and completion output
+report that host trust was left unchanged, including the CA fingerprint when
+available.
+
+If you intend to remove trust for that CA from the host, first confirm that no
+remaining installation needs it, then explicitly select certificate removal:
+
+```powershell
+vardrsec uninstall --remove-ca-trust --dry-run
+vardrsec uninstall --remove-ca-trust
+```
+
+This removes only the verified CA before deleting the proxy data. On Windows,
+the removal includes matching certificates in both the current-user and
+local-machine Root stores; Windows may request confirmation or elevation.
+Ubuntu system trust and macOS system keychain removal may require administrator
+permission. Other installations sharing that CA can lose HTTPS trust.
+`--yes`, `--include-native`, and `--ca-sha256` do not select CA trust removal.
+
+If you previously removed the proxy and its volume, supply the SHA-256
 fingerprint recorded at install with `--ca-sha256 FINGERPRINT` to verify the
 remaining export. On Windows an export absent from both Windows Root stores
 can be deleted automatically without changing the trust stores.
@@ -778,7 +797,9 @@ skips the trust step. For a frozen installation, Docker cleanup still requires
 a matching project container, a verified project-volume CA matching the export,
 or this checkout’s uninstall receipt from the same Docker engine.
 Separately imported browser certificates require removal in
-that browser’s settings. A restored copy using the same CA shares its trust.
+that browser’s settings. If the installation has already been removed, use
+the host's certificate management tools and the recorded fingerprint to remove
+any retained CA trust when it is no longer needed.
 
 The preview reports separately installed component executables found on
 `PATH` that are outside its selected removal scope. Use the explicit native

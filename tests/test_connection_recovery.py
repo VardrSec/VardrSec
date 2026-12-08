@@ -148,7 +148,7 @@ class ConnectionUninstallTests(unittest.TestCase):
     def test_unavailable_store_preserves_binding_and_installation_before_destructive_cleanup(self):
         self.helper.disconnect.side_effect = ValueError("secure store unavailable")
         with self.assertRaisesRegex(ValueError, "secure store unavailable"):
-            self.installation.cli("--yes")
+            self.installation.cli("--yes", "--remove-ca-trust")
         self.helper.disconnect.assert_called_once_with(self.root, quiet=True)
         self.assertTrue(self.pointer.is_file())
         self.assertTrue(self.installation.env.is_file())
@@ -174,12 +174,12 @@ class ConnectionUninstallTests(unittest.TestCase):
         self.installation.untrust.side_effect = lambda certificate: actions.append("trust")
         self.installation.remove_docker.side_effect = remove
         with self.assertRaisesRegex(ValueError, "engine interrupted"):
-            self.installation.cli("--yes")
+            self.installation.cli("--yes", "--remove-ca-trust")
         self.assertEqual(actions, ["disconnect", "trust", "docker"])
         self.assertFalse(self.pointer.exists())
         self.assertTrue(self.installation.env.exists())
-        self.installation.cli("--yes")
-        self.installation.cli("--yes")
+        self.installation.cli("--yes", "--remove-ca-trust")
+        self.installation.cli("--yes", "--remove-ca-trust")
         self.helper.disconnect.assert_called_once_with(self.root, quiet=True)
         self.assertFalse(self.installation.env.exists())
         self.assertIn("No installed distribution state found", self.installation.out.getvalue())
@@ -187,7 +187,7 @@ class ConnectionUninstallTests(unittest.TestCase):
     def test_changed_or_foreign_binding_is_not_deleted(self):
         self.helper.inspect_connection.side_effect = [self.record, {**self.record, "project": "other"}]
         with self.assertRaisesRegex(ValueError, "changed since the preview"):
-            self.installation.cli("--yes")
+            self.installation.cli("--yes", "--remove-ca-trust")
         self.helper.disconnect.assert_not_called()
         self.installation.untrust.assert_not_called()
         self.installation.remove_docker.assert_not_called()
