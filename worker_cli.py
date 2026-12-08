@@ -52,6 +52,8 @@ FAILURE_PHASES = frozenset(
         "onboarding",
         "launch_inputs",
         "launch_preflight",
+        "selected_job_map_compatibility",
+        "selected_job_runner_compatibility",
         "launch_core_inventory",
         "launch_state_inventory",
         "launch_network_inventory",

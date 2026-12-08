@@ -108,7 +108,10 @@ Use the returned runtime ID with the existing [status/stop/report controls](mana
 On compatible component versions, the local owner can restrict worker start to
 the job ID from the signed review with `worker start --job-id JOB_ID`. The
 restriction is part of the worker admission and permits at most one attempt.
-An unavailable selection ends the invocation without claiming another job.
+The host verifies support in the installed Map and exact worker image before
+creating a worker. An unavailable selection ends the invocation without
+claiming another job. Use the original worker's stop and report controls to
+retire the admission before starting a replacement.
 The Jobs run-request receipt is audit history. The selected job still needs
 its own signed approval and all existing local grants and worker checks.
 

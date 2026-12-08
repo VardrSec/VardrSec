@@ -366,6 +366,12 @@ class HostClient:
             "ca_sha256": self.ca_sha256,
         }
 
+    def require_selected_job_admission(self):
+        document, headers = self._request("GET", "/ready")
+        require(document.get("status") == "ready")
+        versions = [value for key, value in headers if key.lower() == "x-vardr-selected-job-admission"]
+        require(versions == ["1"])
+
     def installation_contact(self, key, *, report=False, operation=None, identity=None):
         require(type(key) is str and re.fullmatch(r"vmct_[A-Za-z0-9_-]{43}", key))
         headers = {"Authorization": "Bearer " + key}
