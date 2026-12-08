@@ -619,9 +619,11 @@ with all capabilities dropped and no new privileges. It checks bundled tool
 files and their receipts, state access and the diagnostic process's containment
 prerequisites. It creates no workspace or journal, invokes no assessment tool,
 and does not repair or migrate retained state. In Full, `doctor` verifies the
-automatically enrolled installation contact or, for a manual Runner connection,
-checks the configured Runner key against the local API. Map records the credential's
-last-used time. The diagnostic report omits key values.
+automatically enrolled installation contact with a read-only request. The
+contact's last-used timestamp changes when the host sends a contact report, such
+as during successful `vardrsec finish-setup`. If `doctor` checks a manual Runner
+connection, Map records normal use of that Runner key. The diagnostic report omits
+key values.
 
 Each invocation collects its own observations. `status` deliberately leaves
 unperformed toolkit and authentication checks **UNKNOWN**, even after an earlier
