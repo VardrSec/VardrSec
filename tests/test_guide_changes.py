@@ -185,3 +185,98 @@ class GuideChangesTests(unittest.TestCase):
         self.write("new\nmodule.py" if os.name == "posix" else "new module.py")
         self.commit("new module")
         self.assertEqual(self.outputs(self.base, self.git("rev-parse", "HEAD"))["run_compose"], "true")
+
+    def database_manifest(self):
+        components = {}
+        for name, repo in (("map", "VardrMap"), ("runner", "VardrRunner"), ("gate", "VardrGate")):
+            components[name] = {"repository": f"VardrSec/{repo}", "commit": "a" * 40,
+                                "review": f"https://github.com/VardrSec/{repo}/pull/1"}
+            if name != "gate":
+                components[name]["readiness_contract"] = 1
+        return {"schema_version": 1, "status": "development", "distribution_release": None,
+                "runnable": False, "images": {}, "components": components, "source_installation": True}
+
+    def database_base(self):
+        manifest = self.database_manifest()
+        self.write("versions.json", json.dumps(manifest))
+        self.commit("manifest")
+        return manifest, self.git("rev-parse", "HEAD")
+
+    def test_component_pins_preserve_integration_without_independent_database_qualification(self):
+        manifest, base = self.database_base()
+        for name in ("map", "runner", "gate"):
+            with self.subTest(component=name):
+                self.git("reset", "--hard", base)
+                changed = self.database_manifest()
+                changed["components"][name]["commit"] = "b" * 40
+                changed["components"][name]["review"] = changed["components"][name]["review"][:-1] + "2"
+                self.write("versions.json", json.dumps(changed))
+                self.write("runner_connection.py")
+                self.write("docs/installation.md")
+                self.commit("pin and host lifecycle")
+                result = self.outputs(base, self.git("rev-parse", "HEAD"))
+                self.assertEqual(result["run_database_qualification"], "false")
+                for check in ("python", "compose", "images", "network", "native_trust", "account"):
+                    self.assertEqual(result["run_" + check], "true")
+
+    def test_verified_pull_request_merge_skips_only_the_independent_database_qualification(self):
+        self.git("switch", "main")
+        manifest, base = self.database_base()
+        self.git("switch", "topic")
+        self.git("reset", "--hard", base)
+        manifest["components"]["map"]["commit"] = "b" * 40
+        self.write("versions.json", json.dumps(manifest))
+        self.commit("map pin")
+        head = self.merge()
+        result = self.outputs(base, head, "pull_request")
+        self.assertEqual(result["run_database_qualification"], "false")
+        for check in ("python", "compose", "images", "account"):
+            self.assertEqual(result["run_" + check], "true")
+        self.assertEqual(self.outputs(head, base, "pull_request")["run_database_qualification"], "true")
+
+    def test_database_inputs_override_component_pin_skip(self):
+        _, base = self.database_base()
+        paths = ("db/Dockerfile", "qualification/kerberos-image/verify.sh",
+                 "qualification/kerberos-vm/test_fixture.py", "qualification/database-libseccomp.sh",
+                 "qualification/database-recipient/layer_sources.py", "compose.yaml",
+                 "database_image.py", "database_release.py", "image_evidence.py", "source_notices.py",
+                 "runtime_notice_evidence.py", "scripts/ci/database_bundle.py", "scripts/ci/database_bundle.sh",
+                 ".github/actions/load-database/action.yml", ".github/workflows/database-cache.yml",
+                 ".github/workflows/kerberos-image.yml", "scripts/ci/guide_changes.py")
+        for path in paths:
+            with self.subTest(path=path):
+                self.git("reset", "--hard", base)
+                changed = self.database_manifest()
+                changed["components"]["map"]["commit"] = "b" * 40
+                self.write("versions.json", json.dumps(changed))
+                self.write(path)
+                self.commit("pin and database input")
+                self.assertEqual(self.outputs(base, self.git("rev-parse", "HEAD"))["run_database_qualification"], "true")
+
+    def test_database_manifest_changes_and_unrecognized_manifest_run_qualification(self):
+        _, base = self.database_base()
+        for field, value in (("images", {"db": {"reference": "changed"}}),
+                             ("schema_version", 2), ("runnable", True), ("unknown", True)):
+            with self.subTest(field=field):
+                self.git("reset", "--hard", base)
+                changed = self.database_manifest()
+                changed[field] = value
+                self.write("versions.json", json.dumps(changed))
+                self.commit("manifest change")
+                self.assertEqual(self.outputs(base, self.git("rev-parse", "HEAD"))["run_database_qualification"], "true")
+        for malformed in ("not JSON", '{"components": {}, "components": {}}', "[]"):
+            with self.subTest(manifest=malformed):
+                self.git("reset", "--hard", base)
+                self.write("versions.json", malformed)
+                self.commit("invalid manifest")
+                self.assertEqual(self.outputs(base, self.git("rev-parse", "HEAD"))["run_database_qualification"], "true")
+
+    def test_component_contract_change_and_removed_manifest_run_qualification(self):
+        manifest, base = self.database_base()
+        manifest["components"]["map"]["readiness_contract"] = 2
+        self.write("versions.json", json.dumps(manifest))
+        self.commit("contract change")
+        self.assertEqual(self.outputs(base, self.git("rev-parse", "HEAD"))["run_database_qualification"], "true")
+        (self.repo / "versions.json").unlink()
+        self.commit("remove manifest")
+        self.assertEqual(self.outputs(base, self.git("rev-parse", "HEAD"))["run_database_qualification"], "true")

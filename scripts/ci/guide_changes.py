@@ -36,6 +36,24 @@ WORKFLOW_CHECKS = {
 }
 
 
+# Independent database qualification is separate from Compose integration.
+# Include the recipe, producer/importer identity, and qualification harness.
+DATABASE_INPUTS = {
+    b".gitattributes", b".dockerignore", b"compose.yaml", b"vardrsec.py",
+    b"installation_mode.py", b"database_image.py", b"database_release.py",
+    b"image_evidence.py", b"source_notices.py", b"runtime_notice_evidence.py",
+    b".github/workflows/kerberos-image.yml", b".github/workflows/database-cache.yml",
+    b".github/workflows/database-export.yml", b".github/workflows/kerberos-vm.yml",
+    b"qualification/database-libseccomp.sh", b"tests/test_acl_database_qualification.py",
+    b"tests/test_runtime_notice_evidence.py", b"tests/database_bundle_acceptance.sh",
+}
+DATABASE_PREFIXES = (
+    b"db/", b"qualification/kerberos-image/", b"qualification/kerberos-vm/",
+    b"qualification/database-recipient/", b".github/actions/load-database/",
+    b"scripts/ci/database_bundle.", b"tests/test_database_",
+)
+
+
 def git(*args):
     return subprocess.check_output(["git", *args], stderr=subprocess.DEVNULL)
 
@@ -77,11 +95,69 @@ def component_changed(base, component):
         return True
 
 
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate manifest key")
+        result[key] = value
+    return result
+
+
+def manifest_without_component_pins(revision):
+    """Only known component revision/review fields may be ignored."""
+    data = json.loads(git("show", f"{revision}:versions.json"), object_pairs_hook=unique_object)
+    if (not isinstance(data, dict) or set(data) != {
+            "schema_version", "status", "distribution_release", "runnable", "images",
+            "components", "source_installation"}
+            or type(data["schema_version"]) is not int or data["schema_version"] != 1
+            or data["status"] != "development" or data["distribution_release"] is not None
+            or data["runnable"] is not False or data["source_installation"] is not True
+            or not isinstance(data["images"], dict) or set(data["images"]) - {"db"}):
+        raise ValueError("Unrecognized distribution manifest")
+    expected = {"map": "VardrSec/VardrMap", "runner": "VardrSec/VardrRunner", "gate": "VardrSec/VardrGate"}
+    components = data["components"]
+    if not isinstance(components, dict) or set(components) != set(expected):
+        raise ValueError("Unrecognized component manifest")
+    for name, repository in expected.items():
+        item = components[name]
+        fields = {"repository", "commit", "review"}
+        if name != "gate":
+            fields.add("readiness_contract")
+        if (not isinstance(item, dict) or set(item) != fields or item["repository"] != repository
+                or not isinstance(item["commit"], str) or not re.fullmatch(r"[0-9a-f]{40}", item["commit"])
+                or not isinstance(item["review"], str)
+                or not re.fullmatch(r"https://github\.com/" + re.escape(repository) + r"/pull/[1-9][0-9]*", item["review"])
+                or (name != "gate" and (type(item["readiness_contract"]) is not int
+                                        or item["readiness_contract"] != 1))):
+            raise ValueError("Unrecognized component pin")
+        del item["commit"], item["review"]
+    # Preserve every non-pin value, including the full database release record.
+    # Canonical JSON comparison also distinguishes booleans from integers.
+    return json.dumps(data, sort_keys=True, allow_nan=False)
+
+
+def database_qualification_required(paths, base):
+    if paths is None or paths & (SELECTOR_INPUTS | DATABASE_INPUTS):
+        return True
+    if any(path.startswith(DATABASE_PREFIXES) for path in paths):
+        return True
+    if b"versions.json" not in paths:
+        return False
+    try:
+        return manifest_without_component_pins(base) != manifest_without_component_pins("HEAD")
+    except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError):
+        return True
+
+
 def select_checks(base, head, event="pull_request"):
     paths = changed_paths(base, head, event)
     if paths is None or paths & SELECTOR_INPUTS:
-        return {"guide_only": False, **{f"run_{name}": True for name in CHECKS}}
-    result = {"guide_only": paths <= GUIDES, **{f"run_{name}": False for name in CHECKS}}
+        return {"guide_only": False, "run_database_qualification": True,
+                **{f"run_{name}": True for name in CHECKS}}
+    result = {"guide_only": paths <= GUIDES,
+              "run_database_qualification": database_qualification_required(paths, base),
+              **{f"run_{name}": False for name in CHECKS}}
 
     def select(*names):
         for name in names:

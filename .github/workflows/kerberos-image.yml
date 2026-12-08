@@ -1,32 +1,24 @@
 name: Qualified Kerberos database image acceptance
 on:
   pull_request:
-    paths:
-      - '.github/workflows/kerberos-image.yml'
-      - '.github/workflows/database-cache.yml'
-      - '.github/actions/load-database/**'
-      - 'scripts/ci/database_bundle.*'
-      - 'database_image.py'
-      - 'database_release.py'
-      - 'versions.json'
-      - 'qualification/kerberos-image/**'
-      - 'qualification/database-libseccomp.sh'
-      - 'qualification/database-recipient/layer_sources.py'
-      - 'qualification/kerberos-vm/test_*.py'
-      - 'db/**'
+  workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
+  guides:
+    uses: ./.github/workflows/guide-changes.yml
   database:
+    needs: guides
+    if: ${{ !cancelled() && needs.guides.outputs.run_database_qualification != 'false' }}
     uses: ./.github/workflows/database-cache.yml
     secrets:
       VARDRSEC_DB_CACHE_KEY: ${{ secrets.VARDRSEC_DB_CACHE_KEY }}
   accept-candidate:
-    needs: database
-    if: ${{ !cancelled() && (needs.database.result == 'success' || needs.database.result == 'skipped') }}
+    needs: [guides, database]
+    if: ${{ !cancelled() && needs.guides.outputs.run_database_qualification != 'false' && (needs.database.result == 'success' || needs.database.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:

@@ -16,6 +16,8 @@ on:
         value: ${{ jobs.changes.outputs.run_native_trust }}
       run_account:
         value: ${{ jobs.changes.outputs.run_account }}
+      run_database_qualification:
+        value: ${{ jobs.changes.outputs.run_database_qualification }}
 permissions:
   contents: read
 jobs:
@@ -29,6 +31,7 @@ jobs:
       run_network: ${{ steps.diff.outputs.run_network }}
       run_native_trust: ${{ steps.diff.outputs.run_native_trust }}
       run_account: ${{ steps.diff.outputs.run_account }}
+      run_database_qualification: ${{ steps.diff.outputs.run_database_qualification }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
