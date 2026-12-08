@@ -54,8 +54,9 @@ Windows PowerShell:
 ```
 
 After a successful installation, the installer displays the primary command
-help automatically. Certificate trust, first account setup or Runner connection
-may still be pending; follow the remaining setup instructions. Type
+help automatically. Certificate trust, first account setup or installation contact
+may still be pending. Follow the remaining setup instructions or resume with
+`vardrsec finish-setup`. Type
 `vardrsec --help` to see the distribution's installation,
 management and maintenance commands again. For additional setup,
 component access and recovery commands, use `vardrsec advanced --help`.
@@ -198,7 +199,9 @@ These steps save records in Map. Execution requires separate authorization.
    **Import** to save the new items. If you have no CSV, use **Add In-Scope Asset**
    or **Add Out-of-Scope Asset** to record assets individually.
 
-## 5. Connect Runner and perform the first assessment
+<a id="5-connect-runner-and-perform-the-first-assessment"></a>
+
+## 5. Verify installation contact and prepare for the first assessment
 
 Fresh setup establishes installation contact automatically. See
 [bootstrap and diagnostics](#bootstrap-and-diagnostics) to check the connection, then follow the
@@ -615,10 +618,12 @@ already selected Runner image with image pulling disabled. That process uses UID
 with all capabilities dropped and no new privileges. It checks bundled tool
 files and their receipts, state access and the diagnostic process's containment
 prerequisites. It creates no workspace or journal, invokes no assessment tool,
-and does not repair or migrate retained state. Full also verifies the configured
-Runner-only key against the selected local API; that authenticated request updates
-the key's normal last-used timestamp in Map. Key values are never included in the
-report.
+and does not repair or migrate retained state. In Full, `doctor` verifies the
+automatically enrolled installation contact with a read-only request. The
+contact's last-used timestamp changes when the host sends a contact report, such
+as during successful `vardrsec finish-setup`. If `doctor` checks a manual Runner
+connection, Map records normal use of that Runner key. The diagnostic report omits
+key values.
 
 Each invocation collects its own observations. `status` deliberately leaves
 unperformed toolkit and authentication checks **UNKNOWN**, even after an earlier
@@ -630,18 +635,19 @@ remain part of the reviewed execution workflow.
 ### Interpreting the result
 
 The report's `healthy` field covers required **installation** checks. Its `ready`
-field covers **all required prerequisites**, including configuration, connection
-and toolkit observations. Thus a freshly installed Full system can report
-`healthy: true`, `ready: false` and `status: "setup_incomplete"` because the Runner
-key has not been supplied. The missing key is one Runner-connection prerequisite;
-it is not three separate installation faults.
+field covers **all required diagnostic prerequisites**, including configuration,
+connection and toolkit observations. Full can be healthy while certificate trust,
+the first account or installation contact still needs setup. A successful contact
+check confirms communication with Map using the installation's credential.
+Execution readiness requires separate checks for the chosen workflow and valid
+authorization for the work.
 
 | Check state | Meaning |
 |---|---|
 | `ok` | This check has a current successful observation. |
 | `warn` | A condition needs attention but does not by itself block readiness. |
 | `fail` | An observed requirement failed, such as a missing frozen image or stopped Full service. |
-| `needs_setup` | An applicable setup prerequisite is incomplete, such as first account, host CA enrollment or Runner connection. |
+| `needs_setup` | An applicable setup prerequisite is incomplete, such as first account, host CA enrollment or installation contact. |
 | `unknown` | Required evidence is missing, unavailable, stale or unsupported; it is not treated as success. |
 | `not_applicable` | The check is not required for this mode or current state. |
 
