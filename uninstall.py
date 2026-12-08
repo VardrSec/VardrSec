@@ -159,6 +159,11 @@ def _connection_record(root):
 
 def uninstall(root, args):
     project = installed_project(root)
+    # A restore can share the source installation's CA. Its project name also
+    # identifies a partial restore before the final receipt has been written.
+    restored = os.path.lexists(root / "restore-receipt.json") or bool(
+        project and re.fullmatch(r"vardrsec-restore-[a-z0-9][a-z0-9-]{0,40}", project)
+    )
     files = uninstall_files.inspect_files(root)
     connection = _connection_record(root)
     command = uninstall_docker.local_command(root) if project else None
@@ -236,7 +241,10 @@ def uninstall(root, args):
     if exported is not None:
         print("Public CA SHA-256: " + hashlib.sha256(exported).digest().hex(":").upper())
     if exported is not None or (docker and (docker.proxy_id or docker.proxy_volume)):
-        print("Remove this installation's exact CA from the host trust store.")
+        if restored:
+            print("Keep host CA trust because the restored CA may also serve the source installation.")
+        else:
+            print("Remove this installation's exact CA from the host trust store.")
     if not (docker or files.files or files.caches or exported or packages or launchers or standalone_gate or
             profile or registered or linux_registered or checkout or components):
         print("No installed distribution state found.")
@@ -270,8 +278,9 @@ def uninstall(root, args):
         files = replace(files, files=tuple(name for name in files.files
                                           if name != uninstall_files.CONNECTION_FILE))
     if certificate is not None:
-        uninstall_trust.remove_trust(certificate)
-        # Trust is gone. Remove its local export before dismantling the proxy,
+        if not restored:
+            uninstall_trust.remove_trust(certificate)
+        # Remove the local export before dismantling the proxy,
         # so a subsequent retry never needs proof from an already deleted volume.
         if exported is not None:
             (root / "trust" / "root.crt").unlink()
