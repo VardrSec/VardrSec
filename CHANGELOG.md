@@ -8,6 +8,8 @@
 
 ## Unreleased
 
+- Let a local owner restrict a Full managed worker launch to one signed job.
+
 - Improve the VardrSec CLI help with grouped commands, scoped options, examples,
   and consistent command branding without changing invocation syntax.
 

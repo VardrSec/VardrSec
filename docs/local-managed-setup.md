@@ -105,6 +105,16 @@ controls. Subsequent start requires physical predecessor exit, Map retirement
 and original Runner reconciliation. A held result preserves state for inspection.
 Use the returned runtime ID with the existing [status/stop/report controls](managed-worker-operator.md).
 
+On compatible component versions, the local owner can restrict worker start to
+the job ID from the signed review with `worker start --job-id JOB_ID`. The
+restriction is part of the worker admission and permits at most one attempt.
+The host verifies support in the installed Map and exact worker image before
+creating a worker. An unavailable selection ends the invocation without
+claiming another job. Use the original worker's stop and report controls to
+retire the admission before starting a replacement.
+The Jobs run-request receipt is audit history. The selected job still needs
+its own signed approval and all existing local grants and worker checks.
+
 Inspect the completed job and evidence in Map, confirm findings yourself, then
 export the report through the existing research workflow.
 

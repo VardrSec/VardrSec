@@ -278,6 +278,25 @@ def _audit(engine, project, volume, image, command, selectors, args):
     return output
 
 
+def _require_selected_job_compatibility(api, engine, project, volume, args):
+    args._failure_phase = "selected_job_map_compatibility"
+    api.require_selected_job_admission()
+    try:
+        output = _audit(
+            engine,
+            project,
+            volume,
+            args.image_id,
+            "worker-bootstrap-state",
+            ("--runner-id", args.runner_id, "--selected-job-capability"),
+            args,
+        )
+    finally:
+        args._failure_phase = "selected_job_runner_compatibility"
+    cli.require(type(output) is bytes and 0 < len(output) <= 1024)
+    cli.require(host._json(output) == {"schema": "vardr.worker-selected-job-admission/1"})
+
+
 def _retired(engine, selected, project, records, catalog, snapshot, api, args):
     inventory, state, network, ready = snapshot
     old = catalog["records"]
@@ -661,6 +680,8 @@ def launch(installation, args):
             payload["bootstrap_audit_sha256"] = first["sha256"]
 
         with cli._preauthenticate_enable_owner(records, operation, api, args) as owner:
+            if "selected_job_id" in policy["limits"]:
+                _require_selected_job_compatibility(api, engine, project, state, args)
             args._failure_phase = "launch_intent"
             cli.require(
                 store.inventory(operation=operation) == catalog
@@ -668,7 +689,6 @@ def launch(installation, args):
                 and _read(ca_path, 65536) == ca
             )
             _public_inventory(public_root, catalog)
-            args._failure_phase = "launch_intent"
             current = store.create(payload, operation=operation, first_audit=audit)
 
             def record(effect=None, **observations):

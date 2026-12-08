@@ -182,6 +182,23 @@ class PersistentHostTests(unittest.TestCase):
             with self.subTest(selected=selected), self.assertRaises(host.HostRefused):
                 persistent.limits(selected)
 
+    def test_host_requires_the_selected_job_in_the_admission_reply(self):
+        original = self.register({
+            "max_attempts": "1", "idle_timeout_seconds": None, "selected_job_id": "job-1",
+        })
+        record = self.f.records.read(self.f.runtime_id)
+        self.assertEqual(original["limits"]["selected_job_id"], "job-1")
+        for replacement in ("job-2", None):
+            changed = copy.deepcopy(original)
+            changed.pop("admission_sha256")
+            if replacement is None:
+                del changed["limits"]["selected_job_id"]
+            else:
+                changed["limits"]["selected_job_id"] = replacement
+            changed["admission_sha256"] = host.digest(changed)
+            with self.subTest(replacement=replacement), self.assertRaises(host.HostRefused):
+                persistent.admission(record, changed)
+
     def test_admission_policy_tamper_and_legacy_version_are_refused(self):
         f = self.f
         original = self.register()
