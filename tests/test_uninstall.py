@@ -70,7 +70,7 @@ class UninstallTests(unittest.TestCase):
     def test_uninstalling_either_shared_ca_installation_preserves_host_trust(self):
         for selected, receipt in (("original", True), ("restored", True), ("restored", False)):
             with self.subTest(selected=selected, receipt=receipt), tempfile.TemporaryDirectory() as directory:
-                installations = {name: Path(directory) / name for name in ("original", "restored")}
+                installations = {name: Path(directory).resolve() / name for name in ("original", "restored")}
                 for name, root in installations.items():
                     (root / "trust").mkdir(parents=True)
                     project = "original" if name == "original" else "vardrsec-restore-copy"
