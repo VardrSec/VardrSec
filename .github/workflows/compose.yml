@@ -414,13 +414,13 @@ jobs:
     needs: [guides, database, component-inputs, postmerge-candidate]
     if: >-
       ${{ !cancelled() && needs.guides.outputs.local_first != 'true' && needs.guides.result == 'success' && needs.component-inputs.result == 'success' &&
-      (needs.postmerge-candidate.result != 'success' || needs.postmerge-candidate.outputs.reuse != 'true') &&
       (needs.database.result == 'success' || needs.database.result == 'skipped') &&
       (github.event_name != 'workflow_dispatch' || inputs.unit_only != true) }}
     uses: ./.github/workflows/image-evidence.yml
     with:
       inspect: ${{ needs.guides.outputs.run_images != 'false' }}
-      rehearse: ${{ needs.guides.outputs.run_compose != 'false' }}
+      # Source-tree equivalence can reuse the rehearsal, not an image scan.
+      rehearse: ${{ needs.guides.outputs.run_compose != 'false' && (needs.postmerge-candidate.result != 'success' || needs.postmerge-candidate.outputs.reuse != 'true') }}
       artifact-id: ${{ needs.component-inputs.outputs.artifact-id }}
       database-key: ${{ needs.database.outputs.cache_key }}
     secrets:
