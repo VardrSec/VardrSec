@@ -1,5 +1,11 @@
 name: Prepare verified database image
 on:
+  workflow_dispatch:
+    inputs:
+      use_cache:
+        description: Prepare the current main database cache
+        type: boolean
+        default: true
   workflow_call:
     inputs:
       use_cache:
@@ -17,13 +23,16 @@ jobs:
   database:
     if: >-
       inputs.use_cache && vars.VARDRSEC_DB_CACHE_ENABLED == 'true' &&
+      (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') &&
       !endsWith(github.actor, '[bot]') &&
       (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository &&
       !endsWith(github.event.pull_request.user.login, '[bot]')))
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     concurrency:
-      group: vardrsec-db-${{ github.ref }}-${{ github.sha }}
+      # Cache writes are scoped to the Git ref. Serialize producers in that
+      # scope, including consecutive main commits, then recheck the exact key.
+      group: vardrsec-db-${{ github.ref }}
       queue: max
     outputs:
       cache_key: ${{ steps.key.outputs.cache_key }}

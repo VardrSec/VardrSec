@@ -1,9 +1,11 @@
 """Select CI work from a verified PR merge or the complete push range."""
 
 import json
+import os
 import re
 import subprocess
 import sys
+import tempfile
 
 
 # Release evidence, inventories and unrecognized paths still require full checks.
@@ -54,28 +56,106 @@ DATABASE_PREFIXES = (
 )
 
 
-# Routine pin and contact-helper changes retain hosted fixtures and component
-# checks; maintainers validate the affected live integration locally before merge.
-LOCAL_FIRST_HOST = {
-    b"runner_connection.py", b"worker_host.py", b"distribution_health.py",
-    b"tests/test_runner_connection.py", b"tests/test_worker_host.py",
-    b"tests/test_distribution_health.py",
+# Only verified non-runtime component changes may defer heavy qualification.
+# Host authorization and runtime behavior cannot be classified by filename alone.
+COMPONENT_REPOSITORIES = {
+    "map": "VardrSec/VardrMap", "runner": "VardrSec/VardrRunner",
+    "gate": "VardrSec/VardrGate",
 }
 
 
-def local_first_profile(paths, base, database_required):
-    """Defer expensive qualification only for an explicit, reviewed scope."""
+def routine_component_paths(name, paths):
+    if paths is None:
+        return False
+    for path in paths:
+        if path in {b"CHANGELOG.md", b"SECURITY.md"} or (
+                path.startswith(b"docs/") and path.endswith(b".md")):
+            continue
+        if name == "map" and path.startswith((b"backend/tests/", b"backend/postgres_tests/",
+                                               b"frontend/e2e/", b"frontend/e2e-local/")):
+            continue
+        if name == "runner" and path.startswith(b"tests/test_") and path.endswith(b".py") and path != b"tests/test_egress_packets.py":
+            continue
+        if name == "gate" and path.endswith(b"_test.go") and path.startswith((b"cmd/", b"internal/")):
+            continue
+        return False
+    return True
+
+
+def regular_changed_paths(diff):
+    if not diff:
+        return set()
+    if not diff.endswith(b"\0"):
+        return None
+    records = diff[:-1].split(b"\0")
+    if len(records) % 2:
+        return None
+    paths = set()
+    for header, path in zip(records[::2], records[1::2]):
+        if not re.fullmatch(rb":(?:000000|100644|100755) (?:000000|100644|100755) [0-9a-f]+ [0-9a-f]+ [AMD]", header):
+            return None
+        if not path:
+            return None
+        paths.add(path)
+    return paths
+
+
+def component_paths(name, before, after):
+    """Compare exact pinned trees without checking out or executing component code."""
+    if name not in COMPONENT_REPOSITORIES or any(
+            not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{40}", value)
+            or value == "0" * 40 for value in (before, after)):
+        return None
+    if before == after:
+        return set()
+    try:
+        with tempfile.TemporaryDirectory() as directory:
+            env = {"PATH": os.environ["PATH"], "HOME": directory,
+                   "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+                   "GIT_TERMINAL_PROMPT": "0", "GIT_ALLOW_PROTOCOL": "https"}
+
+            def run(*args):
+                return subprocess.check_output(
+                    ["git", *args], cwd=directory, env=env, stderr=subprocess.DEVNULL,
+                    timeout=60)
+
+            run("init", "--bare", "--quiet")
+            run("-c", "credential.helper=", "-c", "http.followRedirects=false",
+                "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--depth=1",
+                "https://github.com/" + COMPONENT_REPOSITORIES[name] + ".git",
+                before + ":refs/heads/before", after + ":refs/heads/after")
+            for label, revision in (("before", before), ("after", after)):
+                if run("rev-parse", f"refs/heads/{label}^{{commit}}").strip() != revision.encode():
+                    return None
+            return regular_changed_paths(run("diff", "--raw", "-z", "--no-renames",
+                                             "--ignore-submodules=none", before, after, "--"))
+    except (OSError, KeyError, subprocess.SubprocessError):
+        return None
+
+
+def local_first_profile(paths, base, database_required, inspect_pins=False):
     if database_required:
         return False, False
-    allowed = GUIDES | LOCAL_FIRST_HOST | {b".gitignore", b"versions.json"}
+    allowed = GUIDES | {b".gitignore", b"versions.json"}
     if b"versions.json" in paths:
         allowed |= {b"tests/reviewed_manifest.py"}
     if not paths <= allowed:
         return False, False
-    # Tool/network acceptance still builds the toolkit when its pins change.
-    toolkit_unchanged = b"versions.json" not in paths or not any(
-        component_changed(base, name) for name in ("runner", "gate"))
-    return True, toolkit_unchanged
+    if b"versions.json" not in paths:
+        return True, True
+    if not inspect_pins:
+        return False, False
+    try:
+        before = json.loads(git("show", f"{base}:versions.json"))["components"]
+        after = json.loads(git("show", "HEAD:versions.json"))["components"]
+        for name in COMPONENT_REPOSITORIES:
+            old, new = before[name]["commit"], after[name]["commit"]
+            if old != new and not routine_component_paths(name, component_paths(name, old, new)):
+                return False, False
+        toolkit_unchanged = all(before[name] == after[name] for name in ("runner", "gate"))
+        return True, toolkit_unchanged
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        return False, False
 
 
 def git(*args):
@@ -174,14 +254,14 @@ def database_qualification_required(paths, base):
         return True
 
 
-def select_checks(base, head, event="pull_request"):
+def select_checks(base, head, event="pull_request", inspect_pins=False):
     paths = changed_paths(base, head, event)
     if paths is None or paths & SELECTOR_INPUTS:
         return {"guide_only": False, "local_first": False, "local_first_toolkit": False,
                 "run_database_qualification": True,
                 **{f"run_{name}": True for name in CHECKS}}
     database_required = database_qualification_required(paths, base)
-    local_first, local_first_toolkit = local_first_profile(paths, base, database_required)
+    local_first, local_first_toolkit = local_first_profile(paths, base, database_required, inspect_pins)
     result = {"guide_only": paths <= GUIDES, "local_first": local_first,
               "local_first_toolkit": local_first_toolkit,
               "run_database_qualification": database_required,
@@ -227,7 +307,7 @@ def select_checks(base, head, event="pull_request"):
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--outputs"]:
-        for name, value in select_checks(*sys.argv[2:]).items():
+        for name, value in select_checks(*sys.argv[2:], inspect_pins=os.environ.get("INSPECT_COMPONENT_PINS") == "true").items():
             print(f"{name}={str(value).lower()}")
     else:
         print("guide_only=" + str(guide_only(*sys.argv[1:])).lower())

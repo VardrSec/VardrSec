@@ -17,6 +17,8 @@ permissions:
 jobs:
   guides:
     uses: ./.github/workflows/guide-changes.yml
+    with:
+      inspect_component_pins: true
   database:
     needs: guides
     if: ${{ !cancelled() && needs.guides.outputs.local_first != 'true' && (needs.guides.outputs.run_compose != 'false' || (github.event_name != 'workflow_dispatch' && needs.guides.outputs.run_images != 'false')) && (github.event_name != 'workflow_dispatch' || inputs.unit_only != true) }}
@@ -40,7 +42,7 @@ jobs:
       - name: Verify automatic leaf renewal, CA persistence and verified HTTPS
         run: python tests/certificate_renewal_acceptance.py
       - name: Verify database transport on the latest Ubuntu Docker engine
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.unit_only != true)
         run: bash tests/database_bundle_acceptance.sh
   python-compatibility:
     needs: guides
@@ -72,7 +74,7 @@ jobs:
   installation-fixtures:
     name: ${{ matrix.mode }} installation fixtures
     needs: guides
-    if: github.event_name == 'pull_request' && needs.guides.outputs.run_compose != 'false'
+    if: (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.unit_only != true)) && needs.guides.outputs.run_compose != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     strategy:

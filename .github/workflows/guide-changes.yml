@@ -1,6 +1,10 @@
 name: Check for guide-only changes
 on:
   workflow_call:
+    inputs:
+      inspect_component_pins:
+        type: boolean
+        default: false
     outputs:
       guide_only:
         value: ${{ jobs.changes.outputs.guide_only }}
@@ -48,4 +52,5 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           EVENT_NAME: ${{ github.event_name }}
+          INSPECT_COMPONENT_PINS: ${{ inputs.inspect_component_pins }}
         run: python3 scripts/ci/guide_changes.py --outputs "$BASE_SHA" "$HEAD_SHA" "$EVENT_NAME" >> "$GITHUB_OUTPUT"

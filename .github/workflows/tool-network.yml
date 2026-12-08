@@ -12,6 +12,8 @@ permissions:
 jobs:
   guides:
     uses: ./.github/workflows/guide-changes.yml
+    with:
+      inspect_component_pins: true
   rehearsal-network-smoke:
     needs: guides
     if: ${{ !cancelled() && needs.guides.outputs.run_network != 'false' }}

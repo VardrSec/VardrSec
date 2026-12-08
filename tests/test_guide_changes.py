@@ -7,6 +7,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ci"))
+import guide_changes as selector
 
 
 CLASSIFIER = Path(__file__).resolve().parents[1] / "scripts/ci/guide_changes.py"
@@ -281,7 +285,7 @@ class GuideChangesTests(unittest.TestCase):
         self.commit("remove manifest")
         self.assertEqual(self.outputs(base, self.git("rev-parse", "HEAD"))["run_database_qualification"], "true")
 
-    def test_local_first_contact_change_keeps_hosted_checks(self):
+    def test_contact_runtime_changes_keep_full_hosted_qualification(self):
         self.write("runner_connection.py")
         self.write("worker_host.py")
         self.write("distribution_health.py")
@@ -289,29 +293,60 @@ class GuideChangesTests(unittest.TestCase):
         self.write("docs/installation.md")
         self.commit("contact helpers")
         result = self.outputs(self.base, self.merge(), "pull_request")
-        self.assertEqual(result["local_first"], "true")
-        self.assertEqual(result["local_first_toolkit"], "true")
+        self.assertEqual(result["local_first"], "false")
+        self.assertEqual(result["local_first_toolkit"], "false")
         for check in ("python", "compose", "images", "network", "native_trust", "account"):
             self.assertEqual(result["run_" + check], "true")
         self.assertEqual(result["run_database_qualification"], "false")
 
-    def test_local_first_component_pins_and_reviewed_manifest(self):
+    def test_component_pins_require_verified_non_runtime_diff(self):
         _, base = self.database_base()
-        for name in ("map", "runner", "gate"):
+        for name, path in (("map", b"backend/tests/test_models.py"),
+                           ("runner", b"tests/test_config.py"),
+                           ("gate", b"internal/model/model_test.go")):
             with self.subTest(component=name):
                 self.git("reset", "--hard", base)
                 manifest = self.database_manifest()
                 manifest["components"][name]["commit"] = "b" * 40
                 self.write("versions.json", json.dumps(manifest))
                 self.write("tests/reviewed_manifest.py")
-                self.write("runner_connection.py")
-                self.commit("reviewed pin and helper")
+                self.commit("reviewed pin")
                 result = self.outputs(base, self.git("rev-parse", "HEAD"))
-                self.assertEqual(result["local_first"], "true")
-                self.assertEqual(result["local_first_toolkit"], str(name == "map").lower())
-                self.assertEqual(result["run_images"], "true")
-                self.assertEqual(result["run_compose"], "true")
-                self.assertEqual(result["run_network"], "true")
+                self.assertEqual(result["local_first"], "false")
+                paths = {b"versions.json", b"tests/reviewed_manifest.py"}
+                before = self.database_manifest()
+
+                def manifest_bytes(*args):
+                    return json.dumps(before if args[1].startswith(base) else manifest).encode()
+
+                with patch.object(selector, "git", side_effect=manifest_bytes), \
+                     patch.object(selector, "component_paths", return_value={path}) as compare:
+                    self.assertEqual(selector.local_first_profile(paths, base, False, True),
+                                     (True, name == "map"))
+                    compare.assert_called_once_with(name, "a" * 40, "b" * 40)
+                for changed in (None, {b"Dockerfile"}, {b"backend/routers/apikeys.py"},
+                                {b"vardrrunner/tool_manifest.json"}, {b"go.mod"}):
+                    with patch.object(selector, "git", side_effect=manifest_bytes), \
+                         patch.object(selector, "component_paths", return_value=changed):
+                        self.assertEqual(selector.local_first_profile(paths, base, False, True),
+                                         (False, False))
+                for check in ("images", "compose", "network"):
+                    self.assertEqual(result["run_" + check], "true")
+
+    def test_component_raw_diff_rejects_symlinks_gitlinks_and_unknown_records(self):
+        header = b":100644 100644 abc def M\0"
+        self.assertEqual(selector.regular_changed_paths(header + b"docs/guide.md\0"),
+                         {b"docs/guide.md"})
+        for bad in (b":100644 120000 abc def T\0docs/guide.md\0",
+                    b":000000 160000 000 abc A\0docs/guide.md\0", header,
+                    header + b"docs/guide.md"):
+            self.assertIsNone(selector.regular_changed_paths(bad))
+        self.assertEqual(selector.regular_changed_paths(b""), set())
+
+    def test_component_fetch_failure_retains_full_qualification(self):
+        with patch.object(selector.subprocess, "check_output", side_effect=subprocess.TimeoutExpired("git", 60)):
+            self.assertIsNone(selector.component_paths("map", "a" * 40, "b" * 40))
+        self.assertIsNone(selector.component_paths("unknown", "a" * 40, "b" * 40))
 
     def test_unknown_build_or_qualification_input_keeps_full_profile(self):
         _, base = self.database_base()
