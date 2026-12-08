@@ -162,6 +162,43 @@ class DistributionProbeTests(unittest.TestCase):
             self.assertEqual(self.p["journal_status"](journal)["status"], "fail")
             self.assertEqual(journal.read_bytes(), before)
 
+    def test_checkpointed_and_live_wal_observe_the_actual_schema(self):
+        with tempfile.TemporaryDirectory() as directory:
+            journal = Path(directory) / "runner-journal.sqlite3"
+            with contextlib.closing(sqlite3.connect(journal)) as writer, writer:
+                self.assertEqual(writer.execute("PRAGMA journal_mode=WAL").fetchone(), ("wal",))
+                writer.executescript("CREATE TABLE runs(run_id,phase); PRAGMA user_version=1;")
+            with patch.object(sqlite3, "connect", wraps=sqlite3.connect) as connect:
+                self.assertEqual(self.p["journal_status"](journal)["status"], "ok")
+                self.assertIn("immutable=1", connect.call_args.args[0])
+            self.assertEqual(list(Path(directory).iterdir()), [journal])
+            with contextlib.closing(sqlite3.connect(journal)) as writer, writer:
+                writer.execute("PRAGMA user_version=2")
+                writer.commit()
+                self.assertTrue(Path(str(journal) + "-wal").is_file())
+                with patch.object(sqlite3, "connect", wraps=sqlite3.connect) as connect:
+                    self.assertEqual(self.p["journal_status"](journal)["status"], "fail")
+                    self.assertNotIn("immutable", connect.call_args.args[0])
+
+    def test_journal_snapshot_change_invalidates_workspace_and_journal_results(self):
+        with tempfile.TemporaryDirectory() as directory:
+            journal = Path(directory) / "runner-journal.sqlite3"
+            with contextlib.closing(sqlite3.connect(journal)) as writer, writer:
+                writer.executescript("CREATE TABLE runs(run_id,phase); PRAGMA user_version=1;")
+            for workspace in (False, True):
+                with self.subTest(workspace=workspace):
+                    snapshot = self.p["journal_snapshot"](journal)
+                    with patch.dict(self.p, {"journal_snapshot": unittest.mock.Mock(
+                            side_effect=[snapshot, (snapshot[0], "new WAL", None, None)])}):
+                        self.assertEqual(self.p["journal_status"](journal, workspace=workspace)["status"], "unknown")
+            for suffix in ("-wal", "-shm", "-journal"):
+                sidecar = Path(str(journal) + suffix)
+                sidecar.touch()
+                with self.subTest(suffix=suffix), patch.object(sqlite3, "connect") as connect:
+                    self.assertEqual(self.p["journal_status"](journal)["status"], "unknown")
+                    connect.assert_not_called()
+                sidecar.unlink()
+
     def test_unreadable_journal_is_not_repaired(self):
         with tempfile.TemporaryDirectory() as directory:
             journal = Path(directory) / "runner-journal.sqlite3"

@@ -1,0 +1,65 @@
+name: Prepare native build cache
+description: Restore authenticated OpenSSL, glibc and util-linux layers into an optional CI builder.
+inputs:
+  passphrase:
+    description: Private cache authentication and encryption secret
+    required: true
+  publish-on-miss:
+    description: Prepare the main acceptance builder for a later export
+    default: 'false'
+outputs:
+  builder:
+    description: Builder available for the required build, or empty for the default
+    value: ${{ steps.select.outputs.builder }}
+  export-key:
+    description: New cache identity to publish after successful main acceptance
+    value: ${{ steps.select.outputs.export-key }}
+  pin:
+    description: Exact Map revision used for this run
+    value: ${{ steps.identity.outputs.pin }}
+runs:
+  using: composite
+  steps:
+    - id: identity
+      shell: bash
+      env:
+        PASSPHRASE: ${{ inputs.passphrase }}
+      run: python3 scripts/ci/native_cache.py key >> "$GITHUB_OUTPUT"
+    - id: restore
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      with:
+        key: ${{ steps.identity.outputs.key }}
+        path: |
+          ${{ runner.temp }}/vardrsec-native.gpg
+          ${{ runner.temp }}/vardrsec-util-linux.gpg
+    - id: builder
+      if: steps.restore.outputs.cache-hit == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.publish-on-miss == 'true')
+      uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+      with:
+        name: full-native-ci
+        driver: docker-container
+        driver-opts: default-load=true
+        use: false
+    - id: select
+      if: steps.builder.outcome == 'success'
+      shell: bash
+      env:
+        PASSPHRASE: ${{ inputs.passphrase }}
+        CACHE_HIT: ${{ steps.restore.outputs.cache-hit }}
+        NATIVE_KEY: ${{ steps.identity.outputs.key }}
+        MAP_PIN: ${{ steps.identity.outputs.pin }}
+      run: |
+        if [[ "$CACHE_HIT" == true ]]; then
+          if ! timeout --kill-after=10s 300s bash scripts/ci/native_cache.sh warm; then
+            echo '::notice::Native warm failed. Continuing with the default builder.'
+            timeout 45s docker buildx rm full-native-ci || true
+            exit 1
+          fi
+          if [[ -f "$RUNNER_TEMP/vardrsec-util-linux.gpg" ]]; then
+            timeout --kill-after=10s 180s bash scripts/ci/native_cache.sh warm util-linux ||
+              echo '::notice::Optional util-linux cache unavailable. Keeping the core native cache.'
+          fi
+        else
+          echo "export-key=$NATIVE_KEY" >> "$GITHUB_OUTPUT"
+        fi
+        echo 'builder=full-native-ci' >> "$GITHUB_OUTPUT"

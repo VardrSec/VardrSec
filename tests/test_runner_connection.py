@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import credential_store
 import installation_mode
@@ -179,6 +179,241 @@ class ConnectionTests(unittest.TestCase):
                 connection.key_for_observer(self.observer)
             connection.disconnect(self.root, quiet=True)
             self.assertEqual(self.store.values, {})
+
+    def test_rotation_reuses_the_activated_slot_after_lost_reply_and_failed_cleanup(self):
+        import uuid
+        from worker_host import HostRefused
+
+        owner = Mock()
+        owner.owner_id.return_value = "local:fixture"
+        owner.register_contact.side_effect = lambda key, binding, *_: {
+            "id": key, "binding": binding, "scope": "contact", "owner": "local:fixture"}
+        op = str(uuid.uuid4())
+        with self.session(), patch.object(connection, "check_contact") as check, \
+                patch.object(connection, "contact_client") as transport, patch("builtins.input", return_value="yes") as consent:
+            connection.enroll_contact(self.observer, self.store, owner)
+            old = connection.inspect_connection(self.root)
+            status = {"id": op, "key_id": old["key_id"], "owner": old["owner"], "action": "rotate",
+                      "binding": connection._binding_digest(old["binding"]), "stage": "requested",
+                      "expires_at": "2099-01-01T00:00:00+00:00"}
+            owner.contact_operation.side_effect = lambda _: dict(status)
+
+            for field, wrong in (("owner", "local:other"), ("binding", "0" * 64)):
+                with patch.dict(status, {field: wrong}), self.assertRaises(connection.ConnectionError):
+                    connection.replace_contact(self.observer, self.store, owner, op)
+            consent.return_value = "no"
+            connection.replace_contact(self.observer, self.store, owner, op)
+            owner.contact_step.assert_not_called()
+            self.assertEqual(connection.inspect_connection(self.root), old)
+            self.assertEqual(list(self.store.values), [old["reference"]])
+            consent.return_value = "yes"
+            contact = transport.return_value.installation_contact
+            contact.return_value = {"id": op, "owner": old["owner"], "binding": status["binding"], "scope": "contact"}
+
+            def advance(operation, binding, step, *_):
+                if step == "stage":
+                    self.assertEqual(connection.inspect_connection(self.root)["key_id"], old["key_id"])
+                    status["stage"] = "staged"
+                elif step == "activate":
+                    self.assertEqual(connection.inspect_connection(self.root)["key_id"], op)
+                    candidate = connection.inspect_connection(self.root)
+                    contact.assert_called_with(connection._stored_key(candidate, self.store), report=True, operation=op)
+                    status.update(stage="activated", key_id=op)
+                    raise HostRefused()  # Map committed before the helper received the reply
+                else:
+                    return {"id": operation, "finished": True}
+                return dict(status)
+
+            owner.contact_step.side_effect = advance
+            with patch.dict(contact.return_value, {"binding": "0" * 64}), self.assertRaises(connection.ConnectionError):
+                connection.replace_contact(self.observer, self.store, owner, op)
+            self.assertEqual(connection.inspect_connection(self.root)["key_id"], old["key_id"])
+            self.assertEqual([call.args[2] for call in owner.contact_step.call_args_list], ["stage"])
+            with self.assertRaises(HostRefused):
+                connection.replace_contact(self.observer, self.store, owner, op)
+            self.assertEqual(len(self.store.values), 2)
+            check.side_effect = connection.ConnectionError("contact unavailable")
+            with self.assertRaisesRegex(connection.ConnectionError, "contact unavailable"):
+                connection.replace_contact(self.observer, self.store, owner, op)
+            self.assertEqual(len(self.store.values), 2)
+            self.assertEqual(connection.inspect_connection(self.root)["key_id"], op)
+            check.side_effect = None
+            self.store.fail_delete = True
+            with self.assertRaises(credential_store.StoreError):
+                connection.replace_contact(self.observer, self.store, owner, op)
+            self.store.fail_delete = False
+            connection.replace_contact(self.observer, self.store, owner, op)
+            self.assertEqual([call.args[2] for call in owner.contact_step.call_args_list], ["stage", "stage", "activate", "finish"])
+            active = connection.inspect_connection(self.root)
+            self.assertEqual(active["key_id"], op)
+            self.assertEqual(list(self.store.values), [active["reference"]])
+            self.assertNotIn("replacement", active)
+            self.assertNotIn("vmct_", (self.root / connection.CONNECTION_FILE).read_text())
+
+    def test_contact_helper_and_separately_enrolled_worker_keep_distinct_custody(self):
+        owner = Mock()
+        owner.owner_id.return_value = "local:fixture"
+        owner.register_contact.side_effect = lambda key, binding, *_: {
+            "id": key, "binding": binding, "scope": "contact", "owner": "local:fixture"}
+        with self.session(), patch.object(connection, "check_contact"):
+            connection.enroll_contact(self.observer, self.store, owner)
+        record = connection.inspect_connection(self.root)
+        pointer = self.root / ".managed-worker.json"
+        pointer.write_bytes(b"separate worker custody")
+        saved = dict(self.store.values)
+        with patch("distribution_health.Observer") as observer:
+            with self.assertRaisesRegex(connection.ConnectionError, "separate credential custody"):
+                connection.observe(self.root)
+            observer.assert_not_called()
+            # The finite contact helper still has to pass ordinary installation verification.
+            observer.return_value.installation.return_value = False
+            with self.assertRaisesRegex(connection.ConnectionError, "Complete the Full installation"):
+                connection.observe(self.root, expected_contact=record)
+        with self.assertRaisesRegex(connection.ConnectionError, "contact-only"):
+            connection.key_for_observer(self.observer)
+        self.assertEqual(pointer.read_bytes(), b"separate worker custody")
+        self.assertEqual(self.store.values, saved)
+
+    def test_recovery_link_checks_owner_and_closes_session_before_export(self):
+        job, attempt, engagement = (str(connection.uuid.uuid4()) for _ in range(3))
+        binding = connection.binding_for_observer(self.observer)
+        record = {"schema_version": 2, "binding": binding, "owner": "local:fixture"}
+        digest = connection._binding_digest(binding)
+        link = f"vardrsec-contact-{digest}:recover/{job}/{attempt}"
+        recovery = {"installations": [digest], "engagement_id": engagement, "association_sha256": "a"*64}
+        owner = Mock()
+        owner.owner_id.return_value = record["owner"]
+        owner.execution_receipt.return_value = {"job_id": job, "managed_attempt_id": attempt,
+                                               "origin": binding["backend"], "journal_recovery": recovery}
+        client = MagicMock()
+        client.owner_session.return_value.__enter__.return_value = owner
+        def offline(args, *, receipt_match):
+            client.owner_session.return_value.__exit__.assert_called()
+            self.assertEqual(receipt_match, (job, engagement, binding["backend"], "a"*64))
+            self.assertEqual(args.runner_args, ["audit", "export-run", attempt, "--output", "/exports/evidence"])
+        with self.session(), patch.object(connection, "inspect_connection", return_value=record), \
+                patch.object(connection, "contact_client", return_value=client), \
+                patch.object(connection, "get_store", side_effect=AssertionError("keyring accessed")), \
+                patch.object(vardrsec, "invoke_runner", side_effect=offline) as export, \
+                patch("builtins.input", side_effect=["user", "yes", "user", "no", "user", "user"]):
+            connection.open_contact_link(self.root, link)
+            connection.open_contact_link(self.root, link)
+            owner.execution_receipt.return_value["managed_attempt_id"] = job
+            with self.assertRaises(connection.ConnectionError):
+                connection.open_contact_link(self.root, link)
+            owner.owner_id.return_value = "local:other"
+            with self.assertRaises(connection.ConnectionError):
+                connection.open_contact_link(self.root, link)
+            export.assert_called_once()
+
+    def test_unsigned_link_only_reaches_the_existing_review_for_the_exact_active_owner(self):
+        import uuid
+        import worker_job
+
+        binding = connection.binding_for_observer(self.observer)
+        digest = connection._binding_digest(binding)
+        key_id, engagement, job = [str(uuid.uuid4()) for _ in range(3)]
+        record = {"schema_version": 2, "stage": "active", "binding": binding, "owner": "local:fixture", "key_id": key_id}
+        link = f"vardrsec-contact-{digest}:review/{engagement}/{job}"
+        (self.root / ".managed-worker.json").write_text("{}")
+        client = MagicMock()
+        session = client.owner_session.return_value.__enter__.return_value
+        session.owner_id.return_value = record["owner"]
+        session.owned_contact.return_value = {"id": key_id, "owner": record["owner"], "scope": "contact",
+                                              "binding": digest, "revoked": False}
+        with (self.session(), patch.object(connection, "inspect_connection", return_value=record),
+              patch.object(connection, "contact_client", return_value=client), patch("builtins.input", return_value="user"),
+              patch("worker_cli.setup_path", return_value=self.root / "prepared.json"),
+              patch.object(worker_job, "review", return_value={"state": "declined"}) as review,
+              patch.object(connection, "get_store", side_effect=AssertionError("unexpected keyring access")),
+              patch("worker_cli.dispatch", side_effect=AssertionError("unexpected worker operation"))):
+            connection.open_contact_link(self.root, link)
+            args = review.call_args.args[1]
+            self.assertEqual((args.action, args.job_id, args.engagement_id, args.allow_private_targets),
+                             ("job-review", job, engagement, False))
+            self.assertEqual(review.call_args.kwargs, {"contact_binding": digest})
+            session.owned_contact.return_value["revoked"] = True
+            with self.assertRaises(connection.ConnectionError):
+                connection.open_contact_link(self.root, link)
+            session.owner_id.return_value = "local:other"
+            with self.assertRaises(connection.ConnectionError):
+                connection.open_contact_link(self.root, link)
+            for action in ("approve", "register", "start", "run"):
+                with self.assertRaises(connection.ConnectionError):
+                    connection.open_contact_link(self.root, link.replace(":review/", ":" + action + "/"))
+            review.assert_called_once()
+
+    def test_managed_setup_preserves_contact_and_legacy_execution_custody(self):
+        import worker_cli
+
+        legacy = self.saved()
+        binding = legacy["binding"]
+        api, owner, client = Mock(), Mock(), Mock()
+        model = {**deepcopy(self.observer.model), "name": "fixture"}
+        selected = {"origin": binding["backend"]}
+        key = "11111111-1111-4111-8111-111111111111"
+        contact = {**legacy, "schema_version": 2, "owner": "local:operator", "key_id": key, "stage": "active"}
+        with self.assertRaisesRegex(ValueError, "legacy"):
+            worker_cli.setup_contact(self.root, api, client, model=model, preparation=selected)
+        self.assertEqual(connection.inspect_connection(self.root), legacy)
+        connection._publish(self.root, contact, legacy)
+        before = (self.root / connection.CONNECTION_FILE).read_bytes()
+        with patch.object(connection, "observe", return_value=self.observer), \
+                patch.object(connection, "contact_client", return_value=api), \
+                patch.object(connection, "get_store", side_effect=AssertionError("contact secret access")):
+            self.assertEqual(worker_cli.setup_contact(self.root, api, client, model=model, preparation=selected), contact)
+            for candidate, project, preparation in [(Mock(), "fixture", selected), (api, "elsewhere", selected),
+                                                     (api, "fixture", {"origin": None})]:
+                with self.subTest(project=project), self.assertRaisesRegex(ValueError, "verified installation"):
+                    worker_cli.setup_contact(self.root, candidate, client, model={**model, "name": project}, preparation=preparation)
+            for effective in (self.observer.model, model):
+                env = effective["services"]["runner"]["environment"]
+                with patch.dict(env, VARDRMAP_API_KEY="fixture-only"), \
+                        patch("worker_prepare._compose", return_value=json.dumps(model).encode()):
+                    with self.assertRaisesRegex(ValueError, "legacy Runner execution credential"):
+                        worker_cli.setup_contact(self.root, api, client, preparation=selected)
+            expected = {**connection._identity(contact), "revoked": False}
+            owner.owner_id.return_value = contact["owner"]
+            owner.owned_contact.return_value = expected
+            connection.require_active_owned_contact(owner, contact)
+            for field, value in (("revoked", True), ("scope", "runner"), ("id", "other"), ("binding", "other")):
+                owner.owned_contact.return_value = {**expected, field: value}
+                with self.subTest(field=field), self.assertRaises(connection.ConnectionError):
+                    connection.require_active_owned_contact(owner, contact)
+            owner.owner_id.return_value = "local:other"
+            owner.owned_contact.reset_mock()
+            with self.assertRaisesRegex(connection.ConnectionError, "owner"):
+                connection.require_active_owned_contact(owner, contact)
+            owner.owned_contact.assert_not_called()
+        self.assertEqual((self.root / connection.CONNECTION_FILE).read_bytes(), before)
+
+    def test_protocol_handler_preserves_another_applications_registration(self):
+        record = {"schema_version": 2, "binding": connection.binding_for_observer(self.observer)}
+        if os.name == "nt":
+            import winreg
+            def info(entry):
+                return next(layout)
+            with patch.object(winreg, "OpenKey", return_value=MagicMock()), patch.object(winreg, "QueryInfoKey", side_effect=info), \
+                    patch.object(winreg, "QueryValueEx", return_value=("independent handler", winreg.REG_SZ)), \
+                    patch.object(winreg, "DeleteKey") as delete, patch.object(winreg, "SetValueEx") as write:
+                layout = iter([(1, 2), (1, 0), (1, 0), (0, 1)] * 2)
+                with self.assertRaisesRegex(connection.ConnectionError, "Another application"):
+                    connection.contact_link(self.root, record)
+                connection.contact_link(self.root, record, remove=True)
+                delete.assert_not_called()
+                write.assert_not_called()
+        elif connection.sys.platform == "linux":
+            directory = self.root / "applications"
+            directory.mkdir()
+            path = directory / ("vardrsec-contact-" + connection._binding_digest(record["binding"]) + ".desktop")
+            path.write_text("independent handler")
+            with patch.dict(os.environ, {"XDG_DATA_HOME": str(self.root)}):
+                with self.assertRaisesRegex(connection.ConnectionError, "Another application"):
+                    connection.contact_link(self.root, record)
+                connection.contact_link(self.root, record, remove=True)
+                self.assertEqual(path.read_text(), "independent handler")
+        else:
+            self.skipTest("Windows and Linux desktop registrations")
 
     def test_uncertain_save_never_deletes_a_different_protected_value(self):
         old = self.saved()

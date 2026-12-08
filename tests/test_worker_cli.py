@@ -105,6 +105,34 @@ class Observer(runtime.LocalDocker):
 
 
 class WorkerCLI(unittest.TestCase):
+    def test_linked_review_rechecks_the_current_job_binding_and_prepared_api_pin(self):
+        import worker_job as job
+
+        with tempfile.TemporaryDirectory() as temporary:
+            args = SimpleNamespace(setup="prepared", output=str(Path(temporary) / "review"),
+                                   engagement_id="eng", job_id="chosen")
+            pin = {"base_url": "https://localhost:8443/backend"}
+            session = Mock()
+            session.owner_id.return_value = "owner"
+            session.engagements.return_value = {"engagements": [{"id": "eng"}]}
+            row = {"id": "chosen", "program_id": "eng", "status": "pending", "tool_type": "vardrgate_api_test",
+                   "authorization_contract_required": True, "config": {"test_case_id": "case"}}
+            session.jobs.return_value = {"jobs": [row]}
+            with (patch.object(job, "setup", return_value=({"owner_id": "owner", "api": pin, "private_root": temporary}, {}, Mock())),
+                  patch.object(job, "helper", side_effect=AssertionError("unexpected compiler invocation"))):
+                for current_pin, bindings, engagement in (({}, ["bound"], "eng"), (pin, [], "eng"),
+                                                          (pin, ["other"], "eng"), (pin, ["bound"], "wrong")):
+                    session.client.pin.return_value = current_pin
+                    row.update(program_id=engagement, local_review_installations=bindings)
+                    with self.assertRaisesRegex(ValueError, "worker_job_refused"):
+                        job.review(Path(temporary), args, session, contact_binding="bound")
+                row["program_id"] = "eng"
+                held = job.review(Path(temporary), args, session, contact_binding="bound")
+                self.assertEqual(held, {"state": "held_missing_enrollment", "job_authorized": False})
+            session.test_case.assert_not_called()
+            session.review_job.assert_not_called()
+            self.assertFalse(Path(args.output).exists())
+
     def test_job_review_holds_missing_worker_reference_before_authority(self):
         import worker_job as job
 

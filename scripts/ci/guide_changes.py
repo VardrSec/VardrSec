@@ -29,7 +29,7 @@ WORKFLOW_CHECKS = {
     b"compose.yml": ("compose",), b"image-evidence.yml": ("images",),
     b"tool-network.yml": ("network",),
     b"database-cache.yml": ("compose", "images"),
-    b"component-inputs.yml": ("compose", "images"),
+    b"component-inputs.yml": ("compose", "images", "network"),
     b"database-export.yml": ("compose", "images"),
     b"kerberos-image.yml": ("compose", "images"),
     b"kerberos-vm.yml": ("compose", "images"),
@@ -87,7 +87,16 @@ def select_checks(base, head, event="pull_request"):
         for name in names:
             result[f"run_{name}"] = True
 
+    if paths & {b"README.md", b"docs/installation.md", b"docs/local-managed-setup.md"}:
+        select("compose", "account", "native_trust")
+    if paths & {b"docs/mapless.md", b"docs/recovery.md", b"docs/updates.md"}:
+        select("compose")
+
     for path in paths - GUIDES:
+        if path == b".gitignore":
+            continue
+        if path == b"scripts/ci/component_inputs.py" or path.startswith(b".github/actions/component-sources/"):
+            select("network")
         select("python")
         if path == b"versions.json":
             select("compose", "images", "native_trust", "network")
@@ -108,7 +117,7 @@ def select_checks(base, head, event="pull_request"):
         else:
             # New runtime modules (including health/probe/version reporting),
             # recovery code, acceptance tests and unknown paths keep full coverage.
-            select("compose", "images", "network", "native_trust")
+            select(*CHECKS)
     return result
 
 

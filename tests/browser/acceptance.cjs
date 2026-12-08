@@ -32,6 +32,7 @@ const assert = require('node:assert/strict');
   assert.equal(denied, 403);
   if (process.env.FIXTURE_CREATE_RUNNER_KEY === '1') {
     await page.locator('nav').getByRole('button', {name:/Settings$/}).click();
+    await page.getByText('Advanced manual connection and recovery', {exact:true}).click();
     const generated = page.waitForResponse(r => r.url().endsWith('/auth/apikeys') && r.request().method() === 'POST');
     await page.getByRole('button', {name:'Generate Runner Key',exact:true}).click();
     const response = await generated;

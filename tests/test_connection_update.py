@@ -1,10 +1,12 @@
 """Protected host credentials remain original-installation-only during updates."""
 
 from contextlib import ExitStack, redirect_stdout
+import hashlib
 import io
 import json
 import os
 from pathlib import Path
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -97,6 +99,7 @@ class ConnectionUpdateTests(unittest.TestCase):
             if connection_failure:
                 raise runner_connection.ConnectionError("The protected key is unavailable.")
             return SimpleNamespace(project="installation"), KEY, CA
+        stack.enter_context(patch.object(runner_connection, "inspect_connection", return_value={"schema_version": 1}))
         resolver = stack.enter_context(patch.object(runner_connection, "for_runner", side_effect=existing))
         return backup, destination, made_backup, verify, resolver
 
@@ -116,6 +119,54 @@ class ConnectionUpdateTests(unittest.TestCase):
         self.assertFalse((self.root / updater.STATE).exists())
         self.assertNotIn(KEY, (self.root / ".last-update.json").read_text())
         self.assertNotIn(KEY, (backup / "snapshot.json").read_text())
+
+    def test_contact_update_has_no_runner_credential_and_only_checks_original(self):
+        record = {"schema_version": 2, "owner": "local:test"}
+        with ExitStack() as stack, redirect_stdout(io.StringIO()):
+            backup, destination, _, verify, legacy = self.update_fixture(stack)
+            stack.enter_context(patch.object(runner_connection, "inspect_connection", return_value=record))
+            preflight = stack.enter_context(patch.object(runner_connection, "verify_update_contact"))
+            updater.update(self.root, self.directory / "candidate.json", backup, destination,
+                           "vardrsec-restore-check")
+        preflight.assert_called_once_with(self.root, record, "installation")
+        legacy.assert_not_called()
+        rehearsal, original = verify.call_args_list
+        self.assertNotIn("contact", rehearsal.kwargs)
+        self.assertEqual(original.kwargs, {"contact": record})
+        self.assertNotIn("local:test", (self.root / ".last-update.json").read_text())
+
+    def test_private_contact_requires_original_ca_and_matches_the_entire_identity(self):
+        der = b"original CA"
+        pem = ssl.DER_cert_to_PEM_cert(der)
+        (self.root / "trust/root.crt").write_text(pem)
+        record = {"owner": "local:test", "key_id": "credential-id", "provider": "test",
+                  "binding": {"ca_sha256": hashlib.sha256(der).hexdigest(), "project": "installation",
+                              "backend": "https://vardrsec.localhost:18443/backend"}}
+        key = "vmct_" + "x" * 43
+        image = "sha256:" + "a" * 64
+        (self.root / ".active-images.json").write_text(json.dumps({"services": {"runner": {"image": image}}}))
+        healthy = subprocess.CompletedProcess([], 0, stdout='{"healthy":true}')
+        with (patch.object(recovery, "command", return_value=healthy) as docker,
+              patch.object(runner_connection, "inspect_connection", return_value=record),
+              patch.object(runner_connection, "get_store"),
+              patch.object(runner_connection, "_stored_key", return_value=key) as read):
+            updater.verify_private_contact(self.root, "installation", record)
+            call, doctor = docker.call_args_list
+            self.assertEqual(call.args[call.args.index("--network") + 1], "installation_runner")
+            self.assertEqual(doctor.args[doctor.args.index("--network") + 1], "none")
+            self.assertEqual(doctor.args[-5:], (image, "doctor", "--standalone", "--offline", "--json"))
+            for invocation in (call, doctor):
+                self.assertFalse({"-e", "--env", "-v", "--volume", "--mount"} & set(invocation.args))
+            self.assertNotIn("input", doctor.kwargs)
+            self.assertNotIn(key, repr(call.args))
+            packet = json.loads(call.kwargs["input"])
+            self.assertEqual(packet, {"port": 18443, "ca": pem, "key": key,
+                                      "identity": runner_connection._identity(record)})
+            read.reset_mock()
+            (self.root / "trust/root.crt").write_text(ssl.DER_cert_to_PEM_cert(b"changed"))
+            with self.assertRaisesRegex(ValueError, "certificate authority changed"):
+                updater.verify_private_contact(self.root, "installation", record)
+            read.assert_not_called()
 
     def test_unavailable_saved_connection_fails_before_pending_state_and_backup(self):
         with ExitStack() as stack:

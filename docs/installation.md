@@ -395,10 +395,24 @@ contact credential in your host keyring, and registers its SHA-256 verifier with
 Map. After Map confirms the key ID, owner and binding over verified HTTPS, setup
 opens the browser. Settings shows the last confirmed installation contact.
 Execution still requires separate authorization. Resume interrupted setup with
-`vardrsec finish-setup` and sign in as the same owner. To reconnect a revoked
-installation, run `vardrsec finish-setup --reconnect`. It verifies ownership and
-registers a fresh credential against the exact revoked predecessor. If a restored
-host lost its key and Map still shows it active, revoke that exact key first.
+`vardrsec finish-setup` and sign in as the same owner.
+
+In **Settings → Connect Runner**, select your installation. Choose **Rotate contact
+credential** or **Reconnect installation**, then **Continue on installation host**.
+Allow the browser to open the VardrSec helper on that computer, sign in as the
+local Map owner and confirm the installation. Refresh Settings to see activation
+and cleanup. If interrupted, reopen the pending request. During rotation, the old credential continues to work while the host tests the
+replacement against Map over HTTPS. Map retires the old credential when the
+helper then confirms local activation.
+
+**Revoke installation contact** works while the host is offline. Once it returns,
+choose **Remove revoked credential from host** to clear its keyring, or reconnect
+to replace the revoked credential. These actions retain the installation identity. If a managed worker is already
+enrolled, Settings can still manage this contact credential independently.
+If the host link is unavailable, `vardrsec start` or `vardrsec finish-setup` registers
+the link for the desktop user. For manual recovery of a revoked credential, use
+`vardrsec finish-setup --reconnect`. If a restored host lost its key and Map still
+shows it active, revoke that exact key first.
 
 For advanced manual Runner access or recovery, sign in and open Settings →
 Connect Runner → Generate Runner Key. Then use the existing recovery commands:

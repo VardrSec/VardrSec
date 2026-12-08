@@ -37,7 +37,15 @@ The public origin must match the installed frontend build and authentication
 configuration. The database image must remain identical; PostgreSQL image/major
 upgrades and Compose configuration changes require separate procedures.
 
-Use a verified connection created with `vardrsec connect` for the original
+For a Full installation enrolled during setup, finish any pending contact change
+and run the update as the host account that enrolled it. The updater verifies
+the active installation contact before backup. After applying the candidate it
+authenticates the same owner, installation binding and credential against the
+private proxy using the original CA. It then runs standalone diagnostics on the
+selected Runner image with networking disabled and fresh disposable state. The contact credential is read from the host keyring and sent only to the
+original installation. This procedure requires no job authorization.
+
+For a legacy Full installation, use a verified connection created with `vardrsec connect` for the original
 installation's post-adoption authentication check. The updater retrieves it before
 maintenance, retains it only in process memory, and uses it only against the
 original project/backend/CA after image adoption. Rehearsal remains standalone
@@ -63,7 +71,7 @@ port. Runner runs standalone offline diagnostics without a Map key.
 Before original mutation, the updater verifies that the source database, state
 and installation files still match the snapshot. It then applies the same image
 IDs to the original installation, still with the HTTPS port unpublished, and
-requires health checks plus authenticated Runner platform diagnostics. Finally it recreates the
+requires health checks plus the contact or legacy Runner verification described above. Finally it recreates the
 normal loopback proxy and waits for its HTTPS health check. Session/ownership
 behavior remains in Map's existing authorization implementation.
 

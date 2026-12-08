@@ -834,8 +834,6 @@ def main():
     if sys.argv[1:2] == ["worker"]:
         if read_mode(ROOT) == "mapless":
             raise ValueError("Mapless has no Map queue worker; use runner --controlled for an explicitly authorized local job")
-        if sys.argv[2:3] == ["configure"] and os.path.lexists(ROOT / ".runner-connection.json"):
-            raise ValueError("Run vardrsec disconnect before managed-worker enrollment; its separate credential custody does not replace the ordinary host connection")
         # Host primitives own the installation lock. The ordinary outer guard
         # must not acquire it again, and no normal startup enters this branch.
         import worker_cli
@@ -925,7 +923,8 @@ def main():
 
     with updater.operation_guard(ROOT, args.action):
         if component_cli:
-            verify_component_installation()
+            if not local_journal_command(selected, runner_invocation(args.runner_args)[1]):
+                verify_component_installation()
             args.component_cli = True
         result = dispatch(args, parser)
     if args.action == "install":
@@ -1402,7 +1401,145 @@ def guarded_queue_run(private, retention, mounts, command, environment_names, *,
         raise
 
 
-def invoke_runner(args):
+def local_journal_command(mode, command):
+    return (mode == "full" and len(command) >= 2 and command[0] == "audit"
+            and command[1] in ("list", "show", "export-run"))
+
+
+def journal_installation():
+    from distribution_health import Observer, ObservationError
+    from runner_connection import inspect_connection
+    from uninstall import exported_ca
+
+    observer = Observer(ROOT)
+    try:
+        if not observer.installation():
+            raise ValueError("Journal recovery requires a verified frozen Full installation.")
+        observer.engine_and_model()
+        contact = inspect_connection(ROOT)
+        if contact:
+            ca = exported_ca(ROOT)
+            endpoint = observer.model["services"]["runner"]["environment"]["VARDRMAP_URL"]
+            if (not ca or hashlib.sha256(ca).hexdigest() != contact["binding"]["ca_sha256"]
+                    or endpoint != contact["binding"]["backend"]):
+                raise ValueError("Saved connection binding differs from this installation.")
+        observer.image_inventory()
+        observer.runner_state_volume()
+        if "runner" not in observer.observed_images or not observer.state_volume:
+            raise ValueError("The installed Runner image or its existing state volume could not be verified.")
+    except ObservationError as error:
+        raise ValueError("Cannot verify the local Docker Engine for journal recovery.") from error
+    return observer
+
+
+# Run only the pinned audit command. Its normal list/show constructor can migrate a
+# journal; even a read-only SQLite WAL connection may need writable sidecars.
+# Give Runner a private view of run metadata. Original files stay mounted read-only.
+JOURNAL_READ_SOURCE = r'''
+from pathlib import Path
+import sqlite3
+import stat
+import sys
+from tempfile import TemporaryDirectory
+from typer.main import get_command
+from vardrrunner import config
+from vardrrunner.cli import audit_app
+from vardrrunner.journal import SCHEMA_VERSION
+
+verb, *args = sys.argv[1:]
+receipt_match = None
+if verb == "--match-receipt":
+    job, engagement, origin, association, verb, *args = args
+    if verb != "export-run":
+        sys.exit("A managed receipt selects only a single-run export.")
+    receipt_match = (job, engagement, origin, association)
+if verb not in ("list", "show", "export-run"):
+    sys.exit("Unsupported local audit operation.")
+cmd = get_command(audit_app).commands[verb]
+# Keep Runner's option validation, help and exit handling around the local read.
+audit_callback = cmd.callback
+
+def recover(**params):
+    state = Path("/home/runner/.vardrmap")
+    source = state / "runner-journal.sqlite3"
+    def identity(path):
+        try:
+            s = path.lstat()
+        except FileNotFoundError:
+            return None
+        if not stat.S_ISREG(s.st_mode) or s.st_nlink != 1:
+            sys.exit("Unsafe retained journal file.")
+        return s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns
+
+    def snapshot():
+        return tuple(identity(Path(str(source) + suffix)) for suffix in ("", "-wal", "-journal"))
+
+    original = snapshot()
+    identity(Path(str(source) + "-shm"))
+    if original[0] is None or original[2] is not None:
+        sys.exit("Journal missing or awaiting rollback recovery.")
+    # A closed WAL database has no sidecars. SQLite immutable mode works then,
+    # provided the file and absence of sidecars are rechecked across the read.
+    uri = source.as_uri() + ("?mode=ro&immutable=1" if original[1] is None else "?mode=ro")
+    config.JOURNAL_FILE = Path(scratch) / "journal.sqlite3"
+    with sqlite3.connect(config.JOURNAL_FILE, uri=True) as view:
+        view.execute("PRAGMA trusted_schema=OFF")
+        view.execute("ATTACH DATABASE ? AS retained", (uri,))
+        if (view.execute("PRAGMA retained.user_version").fetchone()[0] != SCHEMA_VERSION or
+                view.execute("SELECT type FROM retained.sqlite_schema WHERE name='runs'").fetchone() != ("table",)):
+            sys.exit("Unsupported retained journal schema.")
+        if receipt_match:
+            for table in ("managed_claim_intents", "authorization_contracts"):
+                if view.execute("SELECT type FROM retained.sqlite_schema WHERE name=?", (table,)).fetchone() != ("table",):
+                    sys.exit("Retained managed claim unavailable.")
+            matches = view.execute("""
+                SELECT r.run_id FROM retained.runs r
+                JOIN retained.managed_claim_intents c
+                  ON c.run_id=r.run_id AND c.job=r.job_id AND c.backend=r.backend_url
+                JOIN retained.authorization_contracts a
+                  ON (a.issuer,a.contract,a.job,a.attempt,a.fence)=(c.issuer,c.contract,c.job,c.attempt,c.fence)
+                WHERE r.job_id=? AND r.engagement_id=? AND r.backend_url=? AND c.association_sha256=?
+                  AND c.attempt=? AND c.consumption_acknowledged=1 AND a.consumed=1
+                LIMIT 2""", (*receipt_match, params["run_id"])).fetchall()
+            if len(matches) != 1:
+                print("No unique retained run matches this execution receipt.", file=sys.stderr)
+                sys.exit(43)
+            params["run_id"] = matches[0][0]
+            from vardrrunner.journal import TERMINAL_PHASES
+            phase, pid = view.execute("SELECT phase,pid FROM retained.runs WHERE run_id=?", matches[0]).fetchone()
+            if phase not in {p.value for p in TERMINAL_PHASES} or pid is not None:
+                print("Evidence is held until Runner records a terminal outcome.", file=sys.stderr)
+                sys.exit(42)
+        query = "CREATE TABLE runs AS SELECT * FROM retained.runs"
+        if verb == "list":
+            engagement = params["engagement_id"]
+            view.execute(query + " WHERE (? IS NULL OR engagement_id=?) AND (? IS NULL OR started_at>=?)"
+                         " ORDER BY started_at DESC LIMIT ?",
+                         (engagement, engagement, params["since"], params["since"], params["limit"]))
+        else:
+            view.execute(query + " WHERE run_id=?", (params["run_id"],))
+        view.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+        if verb == "export-run":
+            output = params["output"]
+            if Path("/exports") not in output.parents or ".." in output.parts:
+                sys.exit("Choose a new directory under /exports.")
+            row = view.execute("SELECT run_dir FROM runs").fetchone()
+            if row and (not row[0] or (state / "runs") not in Path(row[0]).parents or ".." in Path(row[0]).parts):
+                sys.exit("Artifact directory does not belong to the retained runs.")
+    view.close()
+    if snapshot() != original:
+        sys.exit("Journal changed during lookup. Retry the local read.")
+    audit_callback(**params)
+    if verb == "export-run" and snapshot() != original:
+        sys.exit("Journal changed during export. The copy was not transferred.")
+
+with TemporaryDirectory() as scratch:
+    cmd.callback = recover
+    cmd.main(args=args, prog_name="vardrrunner audit " + verb)
+'''
+
+
+def invoke_runner(args, *, receipt_match=None):
     """Transfer selected files without exposing a host home or private issuer to tools."""
     flags, command = runner_invocation(args.runner_args)
     component_cli = getattr(args, "component_cli", False)
@@ -1431,11 +1568,22 @@ def invoke_runner(args):
         output = output.expanduser().resolve()
         if os.path.lexists(output) or not output.parent.is_dir():
             raise ValueError("Export destination must be new with an existing parent; execution was not started")
+    offline = local_journal_command(read_mode(ROOT), command)
+    if receipt_match is not None and not (offline and command[:2] == ["audit", "export-run"] and output):
+        raise ValueError("A managed receipt requires a local single-run export.")
+    docker = ("docker",)
+    if offline:
+        if flags or inputs or authority or controlled or grant or target_network:
+            raise ValueError("Local journal recovery accepts no environment, inputs, authority or network grants.")
+        if not any(arg in ("--help", "-h") for arg in command) and (command[1] == "export-run") != bool(output):
+            raise ValueError("Use --output-directory only with a single-run journal export.")
+        installation = journal_installation()
+        docker = installation.docker
     connection = None
     # Help, the local console and standalone workspace operations retain their
     # original terminal behavior without fetching a Map credential. Explicit
     # connected operations preserve stdin through the private runtime handoff.
-    if (not controlled and read_mode(ROOT) == "full" and command and command[0] not in ("workspace", "--help", "-h", "--version")
+    if (not offline and not controlled and read_mode(ROOT) == "full" and command and command[0] not in ("workspace", "--help", "-h", "--version")
             and not any(flag in command for flag in ("--help", "-h"))
             and os.path.lexists(ROOT / ".runner-connection.json")):
         if command[0] in ("login", "logout", "init"):
@@ -1451,7 +1599,7 @@ def invoke_runner(args):
             if record and record["schema_version"] == 2:
                 if record["stage"] != "active":
                     raise ValueError("Contact enrollment is pending. Resume finish-setup.")
-                runner_connection.check_contact(runner_connection.observe(ROOT), record, report=True)
+                runner_connection.check_contact(runner_connection.observe(ROOT, expected_contact=record), record, report=True)
                 print("Map acknowledged this installation's contact.")
                 return subprocess.CompletedProcess(command, 0)
         connection = runner_connection.for_runner(ROOT)
@@ -1488,13 +1636,23 @@ def invoke_runner(args):
         export_volume = "vardrsec-export-" + uuid.uuid4().hex if output else None
         if export_volume:
             if not queue:
-                run("docker", "volume", "create", export_volume, capture_output=True)
+                run(*docker, "volume", "create", export_volume, capture_output=True)
             flags += ["--volume", f"{export_volume}:/exports"]
         retention = ["--name", name] if name else ["--rm"]
         connection_name = name or ("vardrsec-connection-" + uuid.uuid4().hex if connection else None)
         if connection and not name:
             retention += ["--name", connection_name]
-        if queue:
+        if offline:
+            result = run(*docker, "run", *retention, "--pull", "never", "--network", "none",
+                         "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
+                         "--user", "10001:10001", "--tmpfs", "/tmp:rw,nosuid,nodev,noexec,mode=1777",
+                         "--env", "HOME=/tmp", "--mount",
+                         f"type=volume,src={installation.state_volume},dst=/home/runner/.vardrmap,readonly,volume-nocopy",
+                         *flags, "--entrypoint", "/usr/local/bin/python", installation.images["runner"],
+                         "-I", "-B", "-c", JOURNAL_READ_SOURCE,
+                         *(("--match-receipt", *receipt_match) if receipt_match is not None else ()),
+                         *command[1:], check=False)
+        elif queue:
             result = guarded_queue_run(private, retention, flags, command, environment_names,
                                        export_volume=export_volume, target_network=target_network,
                                        has_grant=bool(grant), **({"connection": connection} if connection else {}))
@@ -1524,6 +1682,11 @@ def invoke_runner(args):
                     *flags, "runner", *runner_command,
                     **({"controlled": True} if controlled else {}), check=False,
                 )
+        if receipt_match is not None and result.returncode in (42, 43):
+            # These refusals occur before the exporter creates any evidence.
+            run(*docker, "rm", name)
+            run(*docker, "volume", "rm", export_volume)
+            raise ValueError("Local evidence was not exported.")
         if result.returncode:
             if name:
                 print(f"Invocation stopped with retained container {name} and export volume {export_volume}; inspect audit evidence before recovery. No automatic replay.", file=sys.stderr)
@@ -1533,12 +1696,12 @@ def invoke_runner(args):
             try:
                 # Default docker cp gives the invoking host user ownership; keep
                 # the stopped container if transfer fails rather than rerun a job.
-                run("docker", "cp", f"{name}:/exports/.", str(output))
+                run(*docker, "cp", f"{name}:/exports/.", str(output))
             except BaseException:
                 print(f"Execution completed; export transfer failed. Retained container: {name}; export volume: {export_volume}. Do not replay the job.", file=sys.stderr)
                 raise
-            run("docker", "rm", name)
-            run("docker", "volume", "rm", export_volume)
+            run(*docker, "rm", name)
+            run(*docker, "volume", "rm", export_volume)
             print(f"Export copied to {output}. Runner journal and original evidence remain in Runner state.")
 
 
@@ -1705,6 +1868,15 @@ def bootstrap_account(username, *, generated=False):
             "init", "--username", username, *(["--generate-password"] if generated else []))
 
 
+def register_contact_link():
+    import runner_connection as connection
+
+    try:
+        connection.contact_link(ROOT, connection.inspect_connection(ROOT))
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"Settings host link unavailable: {error}", file=sys.stderr)
+
+
 def finish_full_setup(offer_trust, browser_address, username, *, reconnect=False):
     import webbrowser
     import getpass
@@ -1716,10 +1888,10 @@ def finish_full_setup(offer_trust, browser_address, username, *, reconnect=False
     if not offer_trust(consented_ca):
         print("Certificate trust skipped. You can run finish-setup later.")
         return
-    observer = connection.observe(ROOT)
+    record = connection.inspect_connection(ROOT)
+    observer = connection.observe(ROOT, expected_contact=record)
     if observer.ca != consented_ca or browser_address != f"https://localhost:{observer.port}":
         raise ValueError("The installation identity changed after certificate consent.")
-    record = connection.inspect_connection(ROOT)
     if record and record["schema_version"] == 1:
         connection.verify_and_report(observer, connection.key_for_observer(observer))
     elif record and record["stage"] == "active" and not reconnect:
@@ -1762,6 +1934,7 @@ def finish_full_setup(offer_trust, browser_address, username, *, reconnect=False
                 connection.enroll_contact(observer, store, session, reconnect=reconnect)
         finally:
             password = None
+    register_contact_link()
     print("Installation contact verified. Execution requires separate authorization.")
     print(f"Sign in at {browser_address}", flush=True)
     if sys.platform == "win32" or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
@@ -1911,6 +2084,7 @@ def dispatch(args, parser):
             check_build_sources(os.environ.copy())
         image_flags = ("--no-build", "--pull", "never") if frozen else ()
         compose("up", "-d", *image_flags, "--wait", "--wait-timeout", "180", "db", "api", "web", "proxy")
+        register_contact_link()
         print(
             "Services started. Export/enroll the CA before signing in. No scans were started."
         )

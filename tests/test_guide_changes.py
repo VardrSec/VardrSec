@@ -78,12 +78,27 @@ class GuideChangesTests(unittest.TestCase):
         target.write_text(text)
 
     def test_guide_merge_is_skipped_on_main_push(self):
-        self.write("README.md")
+        self.write("CHANGELOG.md")
         self.commit("guide")
         self.merge()
         result = self.outputs(self.base, self.git("rev-parse", "HEAD"))
         self.assertEqual(result["guide_only"], "true")
         self.assertTrue(all(value == "false" for key, value in result.items() if key.startswith("run_")))
+
+    def test_ignore_rules_and_installation_guide_do_not_mask_runtime(self):
+        self.write(".gitignore", "*.tmp\n")
+        self.commit("ignore")
+        def selected():
+            flags = self.outputs(self.base, self.git("rev-parse", "HEAD"))
+            return {key for key in flags if key.startswith("run_") and flags[key] == "true"}
+        self.assertEqual(selected(), set())
+        self.write("docs/installation.md")
+        self.commit("setup guide")
+        self.assertEqual(selected(), {"run_compose", "run_account", "run_native_trust"})
+        self.write("connection_runtime.py")
+        self.commit("onboarding")
+        self.assertEqual(selected(), {"run_python", "run_compose", "run_images", "run_network",
+                                      "run_account", "run_native_trust"})
 
     def test_push_includes_runtime_change_before_last_guide_commit(self):
         self.write("recovery.py")
