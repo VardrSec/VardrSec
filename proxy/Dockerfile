@@ -25,7 +25,7 @@ RUN bash /usr/local/bin/canonical_module_archive.sh notices /go/pkg/mod /out/cad
     && bash /usr/local/bin/canonical_module_archive.sh sources /go/pkg/mod/cache/download /out/caddy-notices/module-sources.tar \
     && cp /usr/local/go/LICENSE /out/caddy-notices/GO-LICENSE
 
-FROM caddy@sha256:504a44d7d74bd2bc28a66afc4774912fc21223ca8a67734af1c54ab2f999b489
+FROM caddy@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
 COPY --from=build /out/caddy /usr/bin/caddy
 RUN apk upgrade --no-cache && apk add --no-cache curl \
     && setcap cap_net_bind_service=+ep /usr/bin/caddy
