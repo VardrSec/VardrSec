@@ -524,6 +524,17 @@ def disconnect(root, *, quiet=False):
         print("Runner identity, assessment state and any separately enrolled managed worker are retained.")
 
 
+def verify_update_contact(root, record, project):
+    if record["stage"] != "active" or "replacement" in record:
+        raise ConnectionError("Finish installation contact enrollment or rotation before updating.")
+    observer = observe(root, expected_contact=record)
+    if project != observer.project or binding_for_observer(observer) != record["binding"]:
+        raise ConnectionError("The installation contact does not match the project or verified HTTPS endpoint.")
+    if observer.model["services"]["runner"].get("environment", {}).get("VARDRMAP_API_KEY"):
+        raise ConnectionError("Clear VARDRMAP_API_KEY before updating this contact-only installation.")
+    check_contact(observer, record)
+
+
 def for_runner(root):
     """Return verified invocation context without touching Mapless/legacy use."""
     if not os.path.lexists(Path(root) / CONNECTION_FILE):
