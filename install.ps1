@@ -23,11 +23,16 @@ if (-not $mode -and -not $registerOnly) {
 }
 $python = $null
 foreach ($name in @('py', 'python', 'python3')) {
-    $command = Get-Command $name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $command) { continue }
     $probe = @(); if ($name -eq 'py') { $probe = @('-3') }
-    $executable = & $command.Source @probe -c 'import sys; print(sys.executable) if sys.version_info >= (3, 10) else sys.exit(1)' 2>$null
-    if ($LASTEXITCODE -eq 0 -and $executable) { $python = $executable; break }
+    foreach ($command in @(Get-Command $name -All -CommandType Application -ErrorAction SilentlyContinue)) {
+        try {
+            $executable = & $command.Source @probe -c 'import sys; print(sys.executable) if sys.version_info >= (3, 10) else sys.exit(1)' 2>$null
+        } catch {
+            continue
+        }
+        if ($LASTEXITCODE -eq 0 -and $executable) { $python = $executable; break }
+    }
+    if ($python) { break }
 }
 if (-not $python) { [Console]::Error.WriteLine('Python 3.10+ is required; use an existing Python installation.'); exit 2 }
 $script = Join-Path $PSScriptRoot 'vardrsec.py'
