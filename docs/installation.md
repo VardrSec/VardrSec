@@ -275,6 +275,15 @@ cross-host database transport. Application-network subnet 172.30.248.0/24 reserv
 APPLICATION_SUBNET, APPLICATION_IP_RANGE and PROXY_IP in `.env` before first startup. If HTTPS_PORT changes,
 rebuild the frontend. Bindings remain loopback-only.
 
+### Optional local Jobs status
+
+Full installations can set `VARDRMAP_LOCAL_JOB_STATUS=1` in their checkout's
+`.env` and run `vardrsec start` to apply it. The setting defaults to off. It lets
+the owner read the registered approval status of a pending job through the
+verified installation helper. The link appears only for a currently verified
+installation. The copied job ID remains available. This setting grants no
+execution or approval authority.
+
 ## Explicit certificate trust
 
 The local HTTPS proxy (Caddy) generates an installation-specific CA in its
