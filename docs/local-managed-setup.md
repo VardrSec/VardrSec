@@ -75,7 +75,16 @@ this option is available. Confirm the selected job in the private terminal and
 sign in as the installation owner. The helper displays Map's current approval
 status for that exact job. Local authorization and worker launch are separate
 operator actions. If the link is unavailable, use the selected job ID with the
-existing local workflow.
+existing local workflow. On Map versions that support desktop capability
+reports, this link is shown only for five minutes after the installation verifies
+its current desktop handler. Run `vardrsec runner -- heartbeat` from that
+installation's desktop session to verify the existing handler and refresh the
+link. Use `vardrsec start` or `vardrsec finish-setup` to register a missing
+handler.
+
+If you remove the handler locally without notifying Map, the link can remain
+visible for the rest of the five-minute lease. Map clears it immediately when
+the installation contact is revoked or replaced there.
 
 Review interactively selects the engagement and authorization, compiles the
 fixed plan with the actual worker's Gate binary and requests current backend
