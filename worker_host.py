@@ -372,7 +372,7 @@ class HostClient:
         versions = [value for key, value in headers if key.lower() == "x-vardr-selected-job-admission"]
         require(versions == ["1"])
 
-    def installation_contact(self, key, *, report=False, operation=None, identity=None):
+    def installation_contact(self, key, *, report=False, operation=None, identity=None, desktop_link=False):
         require(type(key) is str and re.fullmatch(r"vmct_[A-Za-z0-9_-]{43}", key))
         headers = {"Authorization": "Bearer " + key}
         if identity is not None:
@@ -380,6 +380,9 @@ class HostClient:
         if operation is not None:
             require(report)
             headers["X-Contact-Operation"] = _uuid(operation)
+        if desktop_link:
+            require(report and operation is None and identity is not None)
+            headers["X-Contact-Desktop-Link"] = "job-context-v1"
         return self._request("POST" if report else "GET", "/installation/contact", headers=headers)[0]
 
     def _owner_transport(self):

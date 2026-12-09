@@ -603,6 +603,29 @@ class HostTests(unittest.TestCase):
 
 
 class TransportTests(unittest.TestCase):
+    def test_desktop_link_is_optional_and_only_sent_on_exact_contact_report(self):
+        client = object.__new__(host.HostClient)
+        key = "vmct_" + "a" * 43
+        identity = {"id": str(uuid.uuid4()), "binding": "b" * 64, "owner": "local:fixture", "scope": "contact"}
+        operation = str(uuid.uuid4())
+        with patch.object(client, "_request", return_value=(identity, [])) as request:
+            self.assertEqual(client.installation_contact(key, report=True, identity=identity, desktop_link=True),
+                             identity)
+            expected_headers = {
+                "Authorization": "Bearer " + key,
+                "X-Contact-Identity": f"{identity['id']}:{identity['binding']}",
+                "X-Contact-Desktop-Link": "job-context-v1",
+            }
+            request.assert_called_once_with("POST", "/installation/contact", headers=expected_headers)
+            self.assertEqual(client.installation_contact(key, report=True, identity=identity), identity)
+            self.assertNotIn("X-Contact-Desktop-Link", request.call_args.kwargs["headers"])
+            request.reset_mock()
+            for options in ({"identity": identity}, {"report": True},
+                            {"report": True, "identity": identity, "operation": operation}):
+                with self.subTest(options=options), self.assertRaises(host.HostRefused):
+                    client.installation_contact(key, desktop_link=True, **options)
+            request.assert_not_called()
+
     def test_job_context_uses_exact_get_and_refuses_older_map(self):
         client = object.__new__(host.HostClient)
         client.origin, client.host, client.port, client.prefix = (

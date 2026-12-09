@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -497,6 +498,174 @@ class ConnectionTests(unittest.TestCase):
                 connection.require_active_owned_contact(owner, contact)
             owner.owned_contact.assert_not_called()
         self.assertEqual((self.root / connection.CONNECTION_FILE).read_bytes(), before)
+
+    def test_desktop_report_requires_exact_active_local_contact(self):
+        record = {"schema_version": 2, "stage": "active", "binding": connection.binding_for_observer(self.observer),
+                  "owner": "local:fixture", "key_id": str(connection.uuid.uuid4()), "provider": self.store.name}
+        client = Mock()
+        key = "vmct_" + "a" * 43
+        with patch.object(connection, "contact_client", return_value=client), \
+                patch.object(connection, "_stored_key", return_value=key), \
+                patch.object(connection, "get_store", return_value=self.store), \
+                patch.object(connection, "inspect_connection", return_value=record) as inspect:
+            for selected, current, report, expected in (
+                (record, record, True, {"desktop_link": True}),
+                (record, None, True, {}),
+                (record, record, False, {}),
+                ({**record, "stage": "pending"}, record, True, {}),
+                ({**record, "replacement": {}}, record, True, {}),
+            ):
+                with self.subTest(stage=selected["stage"], expected=expected):
+                    identity = connection._identity(selected)
+                    inspect.return_value = current
+                    client.installation_contact.return_value = identity
+                    connection.check_contact(self.observer, selected, report=report, desktop_link=True)
+                    client.installation_contact.assert_called_with(key, report=report, identity=identity, **expected)
+
+    def test_contact_heartbeat_only_verifies_existing_windows_registration(self):
+        (self.root / connection.CONNECTION_FILE).write_text("fixture")
+        helper = self.root / "runner_connection.py"
+        helper.write_text("# inert fixture")
+        record = {"schema_version": 2, "stage": "active", "binding": connection.binding_for_observer(self.observer)}
+        command = f'"{Path(sys.executable).absolute()}" -E -s "{helper}" "%1"'
+        registry = Mock()
+        registry.REG_SZ = 1
+        registry.OpenKey.side_effect = FileNotFoundError
+        args = argparse.Namespace(runner_args=["heartbeat"])
+        files = set(self.root.iterdir())
+        with patch.object(vardrsec, "ROOT", self.root), \
+                patch.object(connection, "inspect_connection", return_value=record), \
+                patch.object(connection, "observe", return_value=self.observer), \
+                patch.object(connection, "check_contact") as report, \
+                patch.object(connection, "_windows_desktop_dispatch", return_value=True) as dispatch, \
+                patch.object(connection.sys, "platform", "win32"), \
+                patch.dict(sys.modules, {"winreg": registry}), \
+                patch.object(vardrsec, "compose") as compose, \
+                redirect_stdout(io.StringIO()):
+            self.assertEqual(vardrsec.invoke_runner(args).returncode, 0)
+            report.assert_called_once_with(self.observer, record, report=True, desktop_link=False)
+            dispatch.assert_not_called()
+
+            registry.OpenKey.side_effect = None
+            registry.OpenKey.return_value = MagicMock()
+            registry.QueryInfoKey.side_effect = [(1, 2), (1, 0), (1, 0), (0, 1)]
+            registry.QueryValueEx.side_effect = [
+                ("URL:VardrSec installation contact", registry.REG_SZ),
+                ("", registry.REG_SZ),
+                (command, registry.REG_SZ),
+            ]
+            report.reset_mock()
+            self.assertEqual(vardrsec.invoke_runner(args).returncode, 0)
+            report.assert_called_once_with(self.observer, record, report=True, desktop_link=True)
+            dispatch.assert_called_once_with("vardrsec-contact-" + connection._binding_digest(record["binding"]), command)
+            registry.CreateKey.assert_not_called()
+            registry.SetValueEx.assert_not_called()
+            registry.DeleteKey.assert_not_called()
+            compose.assert_not_called()
+        self.assertEqual(set(self.root.iterdir()), files)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux desktop registration layout")
+    def test_linux_verify_only_never_creates_file_or_updates_desktop_database(self):
+        helper = self.root / "runner_connection.py"
+        helper.write_text("# inert fixture")
+        record = {"schema_version": 2, "stage": "active", "binding": connection.binding_for_observer(self.observer)}
+        directory = self.root / "applications"
+        scheme = "vardrsec-contact-" + connection._binding_digest(record["binding"])
+        path = directory / (scheme + ".desktop")
+        contents = ("[Desktop Entry]\nType=Application\nName=VardrSec installation contact\n"
+                    f'Exec="{Path(sys.executable).absolute()}" -E -s "{helper}" %u\nTerminal=true\nNoDisplay=true\n'
+                    f"MimeType=x-scheme-handler/{scheme};\n").encode()
+        with patch.dict(os.environ, {"XDG_DATA_HOME": str(self.root)}), \
+                patch.object(connection.subprocess, "run") as run, \
+                patch.object(connection, "_linux_desktop_dispatch", return_value=True) as dispatch:
+            self.assertFalse(connection.verify_registered_contact_link(self.root, record))
+            self.assertFalse(directory.exists())
+            dispatch.assert_not_called()
+            directory.mkdir()
+            path.write_bytes(contents)
+            self.assertTrue(connection.verify_registered_contact_link(self.root, record))
+            dispatch.assert_called_once_with(scheme, path, contents)
+            self.assertEqual(path.read_bytes(), contents)
+            run.assert_not_called()
+
+    def test_refresh_reports_without_capability_if_desktop_proof_fails(self):
+        record = {"schema_version": 2, "stage": "active"}
+        with patch.object(connection, "inspect_connection", return_value=record), \
+                patch.object(connection, "contact_link", side_effect=[True, subprocess.TimeoutExpired("fixture", 5)]) as register, \
+                patch.object(connection, "check_contact") as report, \
+                patch.object(vardrsec.sys, "stderr", io.StringIO()):
+            vardrsec.refresh_contact_link(self.observer)
+            report.assert_called_with(self.observer, record, report=True, desktop_link=True)
+            vardrsec.refresh_contact_link(self.observer)
+            report.assert_called_with(self.observer, record, report=True, desktop_link=False)
+            register.assert_called_with(vardrsec.ROOT, record, verify_desktop=True)
+
+    def test_linux_dispatch_requires_active_graphical_session_and_exact_default(self):
+        path = self.root / "fixture.desktop"
+        contents = b"verified desktop entry"
+        path.write_bytes(contents)
+        session = SimpleNamespace(stdout="Active=yes\nRemote=no\nType=wayland\nUser=1000\n")
+        default = SimpleNamespace(stdout=path.name + "\n")
+
+        with patch.object(connection.os, "geteuid", return_value=1000, create=True), \
+                patch.dict(connection.os.environ, {"WAYLAND_DISPLAY": "wayland-0"}, clear=True), \
+                patch.object(connection.subprocess, "run", side_effect=[session, default]) as run:
+            self.assertTrue(connection._linux_desktop_dispatch("fixture", path, contents))
+            self.assertEqual(run.call_args.args[0], ["/usr/bin/xdg-mime", "query", "default", "x-scheme-handler/fixture"])
+            default.stdout = "unrelated.desktop\n"
+            run.side_effect = [session, default]
+            self.assertFalse(connection._linux_desktop_dispatch("fixture", path, contents))
+            default.stdout = path.name + "\n"
+            run.side_effect = [session, default]
+            path.write_bytes(b"changed desktop entry")
+            self.assertFalse(connection._linux_desktop_dispatch("fixture", path, contents))
+            session.stdout = session.stdout.replace("Active=yes", "Active=no")
+            run.reset_mock(side_effect=True)
+            run.return_value = session
+            self.assertFalse(connection._linux_desktop_dispatch("fixture", path, contents))
+            run.assert_called_once()
+
+        for env in ({}, {"WAYLAND_DISPLAY": "wayland-0", "SSH_CONNECTION": "fixture"}):
+            with self.subTest(env=env), patch.object(connection.os, "geteuid", return_value=1000, create=True), \
+                    patch.dict(connection.os.environ, env, clear=True), patch.object(connection.subprocess, "run") as run:
+                self.assertFalse(connection._linux_desktop_dispatch("fixture", path, contents))
+                run.assert_not_called()
+
+    def test_windows_dispatch_requires_visible_station_and_exact_shell_command(self):
+        import ctypes
+
+        expected = '"local-python" -E -s "local-helper" "%1"'
+        visible = False
+        selected_command = expected
+        association_status = 0
+        user32 = Mock()
+        user32.GetProcessWindowStation.return_value = 42
+
+        def station_flags(station, selector, output, size, needed):
+            self.assertEqual((station, selector), (42, 1))
+            output._obj.flags = int(visible)
+            return True
+
+        def default_command(flags, selector, scheme, verb, output, length):
+            self.assertEqual((flags, selector, scheme, verb), (0x1020, 1, "fixture", None))
+            output.value = selected_command
+            return association_status
+
+        user32.GetUserObjectInformationW.side_effect = station_flags
+        shell = Mock()
+        shell.AssocQueryStringW.side_effect = default_command
+        with patch.object(ctypes, "WinDLL", side_effect=lambda name, **kwargs: {
+            "user32": user32, "shlwapi": shell,
+        }[name], create=True):
+            self.assertFalse(connection._windows_desktop_dispatch("fixture", expected))
+            shell.AssocQueryStringW.assert_not_called()
+            visible = True
+            self.assertTrue(connection._windows_desktop_dispatch("fixture", expected))
+            association_status = 0x80004003  # E_POINTER, including an insufficient buffer.
+            self.assertFalse(connection._windows_desktop_dispatch("fixture", expected))
+            association_status = 0
+            selected_command = "unrelated command"
+            self.assertFalse(connection._windows_desktop_dispatch("fixture", expected))
 
     def test_protocol_handler_preserves_another_applications_registration(self):
         record = {"schema_version": 2, "binding": connection.binding_for_observer(self.observer)}
