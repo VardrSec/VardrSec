@@ -193,12 +193,22 @@ jobs:
               tls_version='3.5.7-1~deb13u3+vardr2'
               tls_hashes=qualification/openssl-runtime-SHA256SUMS
               if [ "$service" != web ]; then packages+=(openssl); fi
-              if [ "$service" = db ]; then
-                packages+=(libc-l10n locales)
-                tls_version='3.5.7-1~deb13u3+vardr3'
-                tls_hashes=db/openssl/qualified-libraries.sha256
+              if [ "$service" = runner ]; then
+                tls_version='3.5.10-1~deb13u1+vardr1'
+                # Runner's requalified packages also change the bytes of nsenter.
+                {
+                  awk '$2 == "usr/bin/nsenter" { count++; next } { print } END { exit (count != 1) }' \
+                    qualification/native-runtime-SHA256SUMS
+                  cat qualification/runner-runtime-SHA256SUMS
+                } > "$evidence/expected.sha256"
+              else
+                if [ "$service" = db ]; then
+                  packages+=(libc-l10n locales)
+                  tls_version='3.5.7-1~deb13u3+vardr3'
+                  tls_hashes=db/openssl/qualified-libraries.sha256
+                fi
+                cat qualification/native-runtime-SHA256SUMS "$tls_hashes" > "$evidence/expected.sha256"
               fi
-              cat qualification/native-runtime-SHA256SUMS "$tls_hashes" > "$evidence/expected.sha256"
               docker run --rm --network none --read-only --entrypoint dpkg-query "$digest" \
                 -W '-f=${Package} ${db:Status-Abbrev} ${Version}\n' "${packages[@]}" > "$evidence/versions.txt"
               for pkg in "${packages[@]}"; do
