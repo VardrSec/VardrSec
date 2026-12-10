@@ -334,36 +334,103 @@ class ConnectionTests(unittest.TestCase):
         self.assertEqual(self.store.values, saved)
 
     def test_recovery_link_checks_owner_and_closes_session_before_export(self):
-        job, attempt, engagement = (str(connection.uuid.uuid4()) for _ in range(3))
+        job, attempt, engagement, key = (str(connection.uuid.uuid4()) for _ in range(4))
         binding = connection.binding_for_observer(self.observer)
-        record = {"schema_version": 2, "binding": binding, "owner": "local:fixture"}
+        record = {"schema_version": 2, "stage": "active", "binding": binding,
+                  "owner": "local:fixture", "key_id": key}
         digest = connection._binding_digest(binding)
         link = f"vardrsec-contact-{digest}:recover/{job}/{attempt}"
-        recovery = {"installations": [digest], "engagement_id": engagement, "association_sha256": "a"*64}
+        recovery = {"installations": [digest], "engagement_id": engagement, "association_sha256": "a" * 64}
+        receipt = {"job_id": job, "managed_attempt_id": attempt, "origin": binding["backend"],
+                   "state": "uncertain", "journal_recovery": recovery}
         owner = Mock()
         owner.owner_id.return_value = record["owner"]
-        owner.execution_receipt.return_value = {"job_id": job, "managed_attempt_id": attempt,
-                                               "origin": binding["backend"], "journal_recovery": recovery}
+        owner.owned_contact.return_value = {**connection._identity(record), "revoked": False}
+        owner.execution_receipt.return_value = receipt
+        owner.execution_receipt.side_effect = [
+            receipt,
+            {**receipt, "journal_recovery": {**recovery, "installations": ["b" * 64, digest]}},
+        ]
         client = MagicMock()
         client.owner_session.return_value.__enter__.return_value = owner
+
         def offline(args, *, receipt_match):
-            client.owner_session.return_value.__exit__.assert_called()
-            self.assertEqual(receipt_match, (job, engagement, binding["backend"], "a"*64))
+            client.owner_session.return_value.__exit__.assert_called_once()
+            self.assertEqual(receipt_match, (job, engagement, binding["backend"], "a" * 64))
             self.assertEqual(args.runner_args, ["audit", "export-run", attempt, "--output", "/exports/evidence"])
-        with self.session(), patch.object(connection, "inspect_connection", return_value=record), \
-                patch.object(connection, "contact_client", return_value=client), \
-                patch.object(connection, "get_store", side_effect=AssertionError("keyring accessed")), \
-                patch.object(vardrsec, "invoke_runner", side_effect=offline) as export, \
-                patch("builtins.input", side_effect=["user", "yes", "user", "no", "user", "user"]):
+
+        with (self.session(), patch.object(connection, "inspect_connection", return_value=record),
+              patch.object(connection, "contact_client", return_value=client),
+              patch.object(connection, "get_store", side_effect=AssertionError("keyring accessed")),
+              patch.object(vardrsec, "invoke_runner", side_effect=offline) as export,
+              patch("builtins.input", side_effect=["user", "yes", "user", "no", "user", "user"])):
             connection.open_contact_link(self.root, link)
+            client.owner_session.assert_called_once_with("user", KEY, expected_transport=client._owner_transport())
+            self.assertEqual(owner.execution_receipt.call_count, 2)
+            self.assertEqual(owner.owned_contact.call_count, 2)
+            owner.execution_receipt.side_effect = None
             connection.open_contact_link(self.root, link)
-            owner.execution_receipt.return_value["managed_attempt_id"] = job
+            self.assertEqual(owner.execution_receipt.call_count, 3)
+            self.assertEqual(owner.owned_contact.call_count, 3)
+            owner.execution_receipt.return_value = {**receipt, "managed_attempt_id": job}
             with self.assertRaises(connection.ConnectionError):
                 connection.open_contact_link(self.root, link)
             owner.owner_id.return_value = "local:other"
             with self.assertRaises(connection.ConnectionError):
                 connection.open_contact_link(self.root, link)
             export.assert_called_once()
+
+    def test_managed_recovery_holds_when_consent_outlives_contact_or_receipt(self):
+        job, attempt, engagement, key = (str(connection.uuid.uuid4()) for _ in range(4))
+        binding = connection.binding_for_observer(self.observer)
+        digest = connection._binding_digest(binding)
+        link = f"vardrsec-contact-{digest}:recover/{job}/{attempt}"
+        record = {"schema_version": 2, "stage": "active", "binding": binding,
+                  "owner": "local:fixture", "key_id": key}
+        contact = {**connection._identity(record), "revoked": False}
+        recovery = {"installations": [digest], "engagement_id": engagement, "association_sha256": "a" * 64}
+        receipt = {"job_id": job, "managed_attempt_id": attempt, "origin": binding["backend"],
+                   "state": "cancel_requested", "journal_recovery": recovery}
+        scenarios = {
+            "revoked contact": ({"owned_contact": {**contact, "revoked": True}}, record),
+            "rotated contact": ({"owned_contact": {**contact, "id": attempt}}, record),
+            "changed local contact": ({}, {**record, "key_id": attempt}),
+            "new uncertain state": ({"execution_receipt": {**receipt, "state": "uncertain"}}, record),
+            "changed attempt": ({"execution_receipt": {**receipt, "managed_attempt_id": job}}, record),
+            "changed association": ({"execution_receipt": {**receipt, "journal_recovery": {
+                **recovery, "association_sha256": "b" * 64,
+            }}}, record),
+            "lost installation eligibility": ({"execution_receipt": {**receipt, "journal_recovery": {
+                **recovery, "installations": ["b" * 64],
+            }}}, record),
+            "missing fresh receipt": ({"execution_receipt": None}, record),
+        }
+        for name, (changes, current_record) in scenarios.items():
+            with self.subTest(name=name):
+                client = MagicMock()
+                owner = client.owner_session.return_value.__enter__.return_value
+                owner.owner_id.return_value = record["owner"]
+                owner.owned_contact.return_value = contact
+                owner.execution_receipt.return_value = receipt
+
+                def confirm(message):
+                    if message == "Local Map username: ":
+                        return "user"
+                    self.assertIn("Export this terminal run's evidence?", message)
+                    for method, result in changes.items():
+                        getattr(owner, method).return_value = result
+                    stored.return_value = current_record
+                    return "yes"
+
+                with (self.session(),
+                      patch.object(connection, "inspect_connection", return_value=record) as stored,
+                      patch.object(connection, "contact_client", return_value=client),
+                      patch.object(connection, "get_store", side_effect=AssertionError("keyring accessed")),
+                      patch.object(vardrsec, "invoke_runner") as export,
+                      patch("builtins.input", side_effect=confirm)):
+                    with self.assertRaises(connection.ConnectionError):
+                        connection.open_contact_link(self.root, link)
+                    export.assert_not_called()
 
     def test_unsigned_link_only_reaches_the_existing_review_for_the_exact_active_owner(self):
         import uuid

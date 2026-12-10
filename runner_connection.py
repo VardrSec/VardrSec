@@ -720,7 +720,7 @@ def open_contact_link(root, link):
             password = getpass.getpass("Local Map password: ")
         try:
             options = {"expected_transport": client._owner_transport()} if action in (
-                "review", "ordinary-review", "ordinary-pair", "ordinary-recover", "context",
+                "review", "ordinary-review", "ordinary-pair", "recover", "ordinary-recover", "context",
                 "diagnostic", "diagnostic-recover", "diagnostic-check",
             ) else {}
             with client.owner_session(username, password, **options) as session:
@@ -794,13 +794,24 @@ def open_contact_link(root, link):
                     ) != ordinary:
                         raise ConnectionError("The retained recovery receipt changed. Refresh Jobs and review it again.")
                 else:
-                    if session.owner_id() != record["owner"]:
-                        raise ConnectionError("Sign in as the owner of this installation.")
-                    receipt = session.execution_receipt(subject)
-                    _validate_managed_recovery(receipt, subject, selection, binding, record)
-                    recovery = receipt["journal_recovery"]
-                    engagement = recovery["engagement_id"]
-                    job = subject
+                    if not active_desktop_contact(record):
+                        raise ConnectionError("Finish contact renewal before recovering evidence.")
+                    require_active_owned_contact(session, record)
+                    managed = _validate_managed_recovery(
+                        session.execution_receipt(subject), subject, selection, binding, record,
+                    )
+                    output = Path.home() / ("vardr-evidence-" + selection)
+                    print(f"Job {subject}, managed attempt {selection}. Export destination: {output}")
+                    if input("Export this terminal run's evidence? [y/N] ").strip().lower() not in ("y", "yes"):
+                        return
+                    if inspect_connection(root) != record:
+                        raise ConnectionError("Installation contact changed. Reopen Jobs.")
+                    require_active_owned_contact(session, record)
+                    fresh = _validate_managed_recovery(
+                        session.execution_receipt(subject), subject, selection, binding, record,
+                    )
+                    if fresh != managed:
+                        raise ConnectionError("The retained Managed recovery receipt changed. Refresh Jobs and review it again.")
         finally:
             password = None
 
@@ -817,14 +828,11 @@ def open_contact_link(root, link):
             )
             return
 
-        output = Path.home() / ("vardr-evidence-" + selection)
-        print(f"Job {job}, managed attempt {selection}. Export destination: {output}")
-        if input("Export this terminal run's evidence? [y/N] ").strip().lower() not in ("y", "yes"):
-            return
+        engagement, origin, association, _ = managed
         vardrsec.invoke_runner(
             Namespace(runner_args=["audit", "export-run", selection, "--output", "/exports/evidence"],
                       output_directory=output),
-            receipt_match=(job, engagement, receipt["origin"], recovery["association_sha256"]),
+            receipt_match=(subject, engagement, origin, association),
         )
 
 
@@ -870,6 +878,10 @@ def ordinary_recovery_receipt(receipt, job, engagement, binding, origin):
 
 
 def _validate_managed_recovery(receipt, job, selection, binding, record):
+    # Keep a server-side hold visible while the offline exporter checks exact local termination.
+    states = ("active", "cancel_requested", "uncertain", "completed", "failed", "cancelled")
+    if not isinstance(receipt, dict) or receipt.get("state") not in states:
+        raise ConnectionError("Local recovery is unavailable for this receipt.")
     recovery = receipt.get("journal_recovery")
     if (not isinstance(recovery, dict) or not isinstance(recovery.get("installations"), list)
             or not isinstance(recovery.get("association_sha256"), str)):
@@ -881,6 +893,7 @@ def _validate_managed_recovery(receipt, job, selection, binding, record):
             or not isinstance(engagement, str) or str(uuid.UUID(engagement)) != engagement
             or not re.fullmatch(r"[0-9a-f]{64}", recovery.get("association_sha256", ""))):
         raise ConnectionError("The selected receipt does not match this installation and owner.")
+    return engagement, receipt["origin"], recovery["association_sha256"], receipt["state"]
 
 
 def _windows_desktop_dispatch(scheme, command):

@@ -5,6 +5,8 @@ PostgreSQL and a local HTTPS proxy. For the CLI-only alternative, follow the
 [Mapless walkthrough](mapless.md) instead. Do not run both installers in the same
 checkout. Neither mode is a published Community release.
 
+Install Full once. The local queue and the optional worker for signed Gate assessments share the same VardrMap Jobs page. The worker uses a separate execution credential and requires approval for each job.
+
 The database source build uses a disposable QEMU/TCG guest inside the Docker
 build stage to run the unchanged Debian Kerberos tests under ordinary guest
 kernel policy. No host VM configuration, devices or security-policy changes are
