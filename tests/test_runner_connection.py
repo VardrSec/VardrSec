@@ -527,6 +527,8 @@ class ConnectionTests(unittest.TestCase):
               patch.object(vardrsec, "invoke_runner", side_effect=AssertionError("unexpected Runner operation")),
               patch.object(connection, "get_store", side_effect=AssertionError("unexpected keyring access")),
               patch("builtins.input", side_effect=["owner", "", "owner", "yes", "owner", "yes", "owner"])):
+            with self.assertRaisesRegex(connection.ConnectionError, "does not match"):
+                connection.open_contact_link(self.root, link.replace(digest, "f" * 64))
             connection.open_contact_link(self.root, link)
             self.assertIn("Local review declined.", output.getvalue())
             connection.open_contact_link(self.root, link)
@@ -538,6 +540,62 @@ class ConnectionTests(unittest.TestCase):
                 connection.open_contact_link(self.root, link)
         self.assertEqual(owner.ordinary_run_review.call_count, 5)
         owner.ordinary_run_review.assert_called_with(job, engagement, digest)
+
+    def test_ordinary_queue_evidence_is_public_and_bound_to_the_verified_grant(self):
+        job = str(connection.uuid.uuid4())
+        binding = connection.binding_for_observer(self.observer)
+        grant = self.root / "selected-grant.json"
+        grant.write_text(json.dumps({"job_id": job, "destinations": []}))
+        with (patch.object(connection, "observe", return_value=self.observer) as observe,
+              patch.object(connection, "get_store", side_effect=AssertionError("credential access"))):
+            self.assertEqual(connection.ordinary_queue_evidence(self.root, grant),
+                             {"job_id": job, "origin": binding["backend"],
+                              "installation_hint": connection._binding_digest(binding)})
+            observe.assert_called_once_with(self.root)
+            observe.reset_mock()
+            grant.write_text(json.dumps({"job_id": job.upper(), "destinations": []}))
+            self.assertIsNone(connection.ordinary_queue_evidence(self.root, grant))
+            observe.assert_not_called()
+            grant.write_text(json.dumps({"job_id": job, "destinations": []}))
+            observe.side_effect = connection.ConnectionError("wrong installation")
+            self.assertIsNone(connection.ordinary_queue_evidence(self.root, grant))
+
+    def test_plain_ordinary_receipt_requires_canonical_request_and_no_stop_inference(self):
+        job, engagement = (str(connection.uuid.uuid4()) for _ in range(2))
+        binding = "a" * 64
+        origin = "https://vardrsec.localhost:8443/backend"
+        association = {"run_id": "b" * 32, "association_sha256": "c" * 64, "job_id": job,
+                       "engagement_id": engagement, "binding": binding, "observed_at": "", "expires_at": ""}
+        legacy = {"job_id": job, "origin": origin, "state": "failed", "termination_confirmed": False,
+                  "ordinary_journal_recovery": association}
+        request = str(connection.uuid.uuid5(connection.uuid.NAMESPACE_URL, f"urn:vardrmap:job-run-request:{job}"))
+        plain = {**legacy, "ordinary_claim_observed": True, "ordinary_request_id": request,
+                 "ordinary_run_id": association["run_id"]}
+        args = job, engagement, binding, origin
+        self.assertEqual(connection.ordinary_recovery_receipt(legacy, *args), ("b"*32, "c"*64, "failed"))
+        controlled = {**legacy, "ordinary_request_id": request}
+        self.assertEqual(connection.ordinary_recovery_receipt(controlled, *args),
+                         ("b"*32, "c"*64, "failed", request))
+        marker = {"ordinary_evidence_verification": "local-journal-v1"}
+        self.assertEqual(connection.ordinary_recovery_receipt({**plain, **marker}, *args),
+                         ("b"*32, "c"*64, "failed", request, "local-journal-v1"))
+        for invalid in (
+            plain,
+            {**legacy, **marker},
+            {**controlled, **marker},
+            {**plain, "ordinary_evidence_verification": "unrecognized"},
+            {**plain, "ordinary_evidence_verification": None},
+            {**plain, **marker, "ordinary_run_id": "d" * 32},
+            {**legacy, "ordinary_claim_observed": True},
+            {**legacy, "ordinary_request_id": engagement},
+            {**plain, "ordinary_request_id": engagement},
+            {**plain, "ordinary_run_id": "d" * 32},
+            {**plain, "ordinary_run_id": None},
+            {**plain, "ordinary_claim_observed": 1},
+            {**plain, "state": "cancelled", "termination_confirmed": True},
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(connection.ConnectionError):
+                connection.ordinary_recovery_receipt(invalid, *args)
 
     def test_ordinary_recovery_exports_only_after_consent_and_a_fresh_terminal_receipt(self):
         job, engagement, key = (str(connection.uuid.uuid4()) for _ in range(3))
@@ -577,6 +635,43 @@ class ConnectionTests(unittest.TestCase):
             with self.assertRaises(connection.ConnectionError):
                 connection.open_contact_link(self.root, link)
         export.assert_called_once()
+
+    def test_delayed_ordinary_recovery_requires_local_verification_before_consent(self):
+        job, engagement, key = (str(connection.uuid.uuid4()) for _ in range(3))
+        binding = connection.binding_for_observer(self.observer)
+        digest = connection._binding_digest(binding)
+        record = {"schema_version": 2, "stage": "active", "binding": binding, "owner": "local:fixture", "key_id": key}
+        link = f"vardrsec-contact-{digest}:ordinary-recover/{engagement}/{job}"
+        client = MagicMock()
+        session = client.owner_session.return_value.__enter__.return_value
+        session.owner_id.return_value = record["owner"]
+        session.owned_contact.return_value = {**connection._identity(record), "revoked": False}
+        run, association = "1" * 32, "2" * 64
+        request = str(connection.uuid.uuid5(connection.uuid.NAMESPACE_URL, f"urn:vardrmap:job-run-request:{job}"))
+        session.execution_receipt.return_value = {
+            "job_id": job, "origin": binding["backend"], "state": "failed", "termination_confirmed": False,
+            "ordinary_claim_observed": True, "ordinary_run_id": run, "ordinary_request_id": request,
+            "ordinary_evidence_verification": "local-journal-v1",
+            "ordinary_journal_recovery": {"job_id": job, "engagement_id": engagement, "binding": digest,
+                                          "run_id": run, "association_sha256": association,
+                                          "observed_at": "fixture", "expires_at": "fixture"},
+        }
+        with (self.session(),
+              patch.object(connection, "inspect_connection", return_value=record),
+              patch.object(connection, "contact_client", return_value=client),
+              patch.object(vardrsec, "verify_ordinary_witness") as verify,
+              patch.object(vardrsec, "invoke_runner") as export,
+              patch("builtins.input", side_effect=["owner", "owner", "yes"]) as prompt):
+            verify.side_effect = ValueError("Local evidence could not be verified.")
+            with self.assertRaisesRegex(ValueError, "could not be verified"):
+                connection.open_contact_link(self.root, link)
+            self.assertEqual(prompt.call_count, 1)
+            export.assert_not_called()
+            verify.side_effect = None
+            connection.open_contact_link(self.root, link)
+            expected_match = (job, engagement, binding["backend"], digest, association, "failed", request)
+            verify.assert_called_with(run, expected_match)
+            self.assertEqual(export.call_args.kwargs["ordinary_receipt_match"], (*expected_match, "local-journal-v1"))
 
     def test_context_reply_requires_exact_job_engagement_binding_and_status(self):
         from worker_host import HostRefused, OwnerSession

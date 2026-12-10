@@ -784,10 +784,23 @@ def open_contact_link(root, link):
                     ordinary = ordinary_recovery_receipt(
                         session.execution_receipt(selection), selection, subject, binding, record["binding"]["backend"],
                     )
+                    if ordinary[-1] == "local-journal-v1":
+                        from vardrsec import verify_ordinary_witness
+
+                        verify_ordinary_witness(
+                            ordinary[0], (selection, subject, record["binding"]["backend"], binding,
+                                          ordinary[1], ordinary[2], ordinary[3]),
+                        )
                     output = Path.home() / ("vardr-evidence-" + ordinary[0])
                     print(f"Job {selection} in engagement {subject}. Run {ordinary[0]}. Export destination: {output}")
+                    if len(ordinary) == 5:
+                        print(f"Map observed the claim for request {ordinary[3]}. Stop confirmation is separate.")
+                    elif len(ordinary) == 4:
+                        print(f"Reviewed request {ordinary[3]}.")
                     if input("Export this terminal run's evidence? [y/N] ").strip().lower() not in ("y", "yes"):
                         return
+                    if ordinary[-1] == "local-journal-v1" and inspect_connection(root) != record:
+                        raise ConnectionError("Installation contact changed. Reopen Jobs.")
                     require_active_owned_contact(session, record)
                     if ordinary_recovery_receipt(
                         session.execution_receipt(selection), selection, subject, binding, record["binding"]["backend"],
@@ -820,11 +833,12 @@ def open_contact_link(root, link):
         import vardrsec
 
         if action == "ordinary-recover":
-            run_id, association, state = ordinary
+            run_id, association, state, *request_info = ordinary
             vardrsec.invoke_runner(
                 Namespace(runner_args=["audit", "export-run", run_id, "--output", "/exports/evidence"],
                           output_directory=output),
-                ordinary_receipt_match=(selection, subject, record["binding"]["backend"], binding, association, state),
+                ordinary_receipt_match=(selection, subject, record["binding"]["backend"], binding, association, state,
+                                        *request_info),
             )
             return
 
@@ -859,6 +873,20 @@ def prepare_ordinary_recovery(root, observer, record, job, engagement):
     return destination
 
 
+
+def ordinary_queue_evidence(root, staged_grant):
+    """Read public installation metadata for the already-selected grant job."""
+    try:
+        grant = json.loads(_read(staged_grant, limit=65536), object_pairs_hook=_object)
+        job = grant["job_id"]
+        if type(job) is str and str(uuid.UUID(job)) == job:
+            binding = binding_for_observer(observe(root))
+            return {"job_id": job, "origin": binding["backend"], "installation_hint": _binding_digest(binding)}
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        pass
+    return None
+
+
 def ordinary_recovery_receipt(receipt, job, engagement, binding, origin):
     association = receipt.get("ordinary_journal_recovery") if isinstance(receipt, dict) else None
     state = receipt.get("state") if isinstance(receipt, dict) else None
@@ -874,7 +902,21 @@ def ordinary_recovery_receipt(receipt, job, engagement, binding, origin):
             or not isinstance(association["association_sha256"], str)
             or not re.fullmatch(r"[0-9a-f]{64}", association["association_sha256"])):
         raise ConnectionError("The verified terminal Ordinary recovery receipt is unavailable.")
-    return association["run_id"], association["association_sha256"], state
+    result = (association["run_id"], association["association_sha256"], state)
+    verification = receipt.get("ordinary_evidence_verification")
+    if "ordinary_evidence_verification" in receipt and verification != "local-journal-v1":
+        raise ConnectionError("Unsupported Ordinary evidence verification.")
+    if "ordinary_claim_observed" not in receipt and "ordinary_request_id" not in receipt and verification is None:
+        return result
+    request_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"urn:vardrmap:job-run-request:{job}"))
+    if receipt.get("ordinary_request_id") != request_id:
+        raise ConnectionError("The Ordinary receipt does not match this request.")
+    if "ordinary_claim_observed" not in receipt and verification is None:
+        return (*result, request_id)
+    if (verification != "local-journal-v1" or receipt.get("ordinary_claim_observed") is not True
+            or receipt.get("ordinary_run_id") != association["run_id"] or state not in ("completed", "failed")):
+        raise ConnectionError("The observed Ordinary claim does not match this request.")
+    return (*result, request_id, verification)
 
 
 def _validate_managed_recovery(receipt, job, selection, binding, record):

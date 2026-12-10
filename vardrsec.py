@@ -1407,9 +1407,9 @@ def local_journal_command(mode, command):
             and command[1] in ("list", "show", "export-run"))
 
 
-def journal_installation():
+def journal_installation(*, expected_binding=None):
     from distribution_health import Observer, ObservationError
-    from runner_connection import inspect_connection
+    from runner_connection import _binding_digest, active_desktop_contact, inspect_connection
     from uninstall import exported_ca
 
     observer = Observer(ROOT)
@@ -1418,6 +1418,10 @@ def journal_installation():
             raise ValueError("Journal recovery requires a verified frozen Full installation.")
         observer.engine_and_model()
         contact = inspect_connection(ROOT)
+        if expected_binding is not None and (
+            not active_desktop_contact(contact) or _binding_digest(contact["binding"]) != expected_binding
+        ):
+            raise ValueError("The original installation contact is unavailable for Ordinary evidence.")
         if contact:
             ca = exported_ca(ROOT)
             endpoint = observer.model["services"]["runner"]["environment"]["VARDRMAP_URL"]
@@ -1437,11 +1441,13 @@ def journal_installation():
 # journal; even a read-only SQLite WAL connection may need writable sidecars.
 # Give Runner a private view of run metadata. Original files stay mounted read-only.
 JOURNAL_READ_SOURCE = r'''
+import json
 from pathlib import Path
 import sqlite3
 import stat
 import sys
 from tempfile import TemporaryDirectory
+from uuid import NAMESPACE_URL, uuid5
 from typer.main import get_command
 from vardrrunner import config
 from vardrrunner.cli import audit_app
@@ -1450,11 +1456,17 @@ from vardrrunner.journal import SCHEMA_VERSION
 verb, *args = sys.argv[1:]
 receipt_match = None
 ordinary_receipt_match = None
-if verb == "--match-ordinary-receipt":
-    job, engagement, origin, binding, association, state, verb, *args = args
+verify_witness_only = verb == "--check-ordinary-local-witness"
+if verb in ("--match-ordinary-receipt", "--match-ordinary-controlled-request",
+            "--match-ordinary-local-witness", "--check-ordinary-local-witness"):
+    witness_required = verb in ("--match-ordinary-local-witness", "--check-ordinary-local-witness")
+    match_request = verb != "--match-ordinary-receipt"
+    job, engagement, origin, binding, association, state, *args = args
+    request_id = args.pop(0) if match_request else None
+    verb, *args = args
     if verb != "export-run":
         sys.exit("An Ordinary receipt selects only a single-run export.")
-    ordinary_receipt_match = (job, engagement, origin, binding, association, state)
+    ordinary_receipt_match = (job, engagement, origin, binding, association, state, request_id, witness_required)
 if verb == "--match-receipt":
     job, engagement, origin, association, verb, *args = args
     if verb != "export-run":
@@ -1462,9 +1474,10 @@ if verb == "--match-receipt":
     receipt_match = (job, engagement, origin, association)
 if verb not in ("list", "show", "export-run"):
     sys.exit("Unsupported local audit operation.")
-cmd = get_command(audit_app).commands[verb]
-# Keep Runner's option validation, help and exit handling around the local read.
-audit_callback = cmd.callback
+if not verify_witness_only:
+    cmd = get_command(audit_app).commands[verb]
+    # Keep Runner's option validation, help and exit handling around the local read.
+    audit_callback = cmd.callback
 
 def recover(**params):
     state = Path("/home/runner/.vardrmap")
@@ -1492,6 +1505,7 @@ def recover(**params):
     with sqlite3.connect(config.JOURNAL_FILE, uri=True) as view:
         view.execute("PRAGMA trusted_schema=OFF")
         view.execute("ATTACH DATABASE ? AS retained", (uri,))
+        view.execute("BEGIN")
         if (view.execute("PRAGMA retained.user_version").fetchone()[0] != SCHEMA_VERSION or
                 view.execute("SELECT type FROM retained.sqlite_schema WHERE name='runs'").fetchone() != ("table",)):
             sys.exit("Unsupported retained journal schema.")
@@ -1521,9 +1535,9 @@ def recover(**params):
             if view.execute("SELECT type FROM retained.sqlite_schema WHERE name='ordinary_recovery'").fetchone() != ("table",):
                 print("No Ordinary recovery association is retained.", file=sys.stderr)
                 sys.exit(43)
-            job, engagement, origin, binding, association, map_state = ordinary_receipt_match
+            job, engagement, origin, binding, association, map_state, request_id, witness_required = ordinary_receipt_match
             matches = view.execute("""
-                SELECT r.phase, r.pid, r.status FROM retained.runs r
+                SELECT r.phase, r.pid, r.status, r.command_profile FROM retained.runs r
                 JOIN retained.ordinary_recovery a ON a.run_id = r.run_id
                 WHERE r.run_id = ? AND r.job_id = ? AND r.engagement_id = ? AND r.backend_url = ?
                   AND a.installation_binding = ? AND a.association_sha256 = ?
@@ -1533,10 +1547,68 @@ def recover(**params):
                 sys.exit(43)
             expected = {"completed": ("done", "done"), "failed": ("failed", "failed"),
                         "cancelled": ("interrupted", "cancelled")}.get(map_state)
-            phase, pid, status = matches[0]
+            phase, pid, status, command_profile = matches[0]
             if pid is not None or (phase, status) != expected:
                 print("Evidence is held until the exact terminal outcomes agree.", file=sys.stderr)
                 sys.exit(42)
+            try:
+                profile = json.loads(command_profile)
+                if type(profile) is not dict:
+                    raise ValueError
+                if witness_required:
+                    if profile.get("ordinary_evidence_verification") != "local-journal-v1":
+                        raise ValueError
+                elif "ordinary_evidence_verification" in profile:
+                    raise ValueError
+                canonical_request = str(uuid5(NAMESPACE_URL, f"urn:vardrmap:job-run-request:{job}"))
+                if request_id is not None and request_id != canonical_request:
+                    raise ValueError
+                provenance = {
+                    "request_id": request_id, "installation_binding": binding,
+                    "association_sha256": association,
+                }
+                if witness_required:
+                    if (request_id is None or map_state not in ("completed", "failed")
+                            or "controlled" in profile or profile.get("claim_token_required") is not True
+                            or profile.get("ordinary_evidence") != provenance):
+                        raise ValueError
+                elif ("ordinary_evidence" in profile
+                      and (request_id is None or profile.get("controlled") is not True
+                           or profile["ordinary_evidence"] != provenance)):
+                    raise ValueError
+                if witness_required:
+                    from hashlib import sha256
+                    from hmac import compare_digest
+                    from re import fullmatch
+
+                    table = view.execute(
+                        "SELECT type FROM retained.sqlite_schema WHERE name='ordinary_claim_witness'"
+                    ).fetchone()
+                    if table != ("table",):
+                        raise ValueError
+                    witnesses = view.execute(
+                        "SELECT nonce FROM retained.ordinary_claim_witness WHERE run_id=? LIMIT 2",
+                        (params["run_id"],),
+                    ).fetchall()
+                    if len(witnesses) != 1 or not fullmatch(r"[0-9a-f]{64}", witnesses[0][0]):
+                        raise ValueError
+                    commitment = json.dumps(
+                        ["vardrsec-ordinary-claim-evidence-v1", request_id, job, engagement, origin, binding,
+                         params["run_id"], witnesses[0][0]],
+                        ensure_ascii=True, separators=(",", ":"),
+                    ).encode("ascii")
+                    if not compare_digest(sha256(commitment).hexdigest(), association):
+                        raise ValueError
+            except (sqlite3.Error, TypeError, ValueError):
+                print("The retained Ordinary run does not match the observed request.", file=sys.stderr)
+                sys.exit(43)
+            if params.get("verify_witness_only"):
+                if not witness_required or snapshot() != original:
+                    sys.exit("Ordinary evidence verification did not complete.")
+                return
+            view.execute("CREATE TABLE ordinary_recovery (run_id TEXT PRIMARY KEY, "
+                         "installation_binding TEXT NOT NULL, association_sha256 TEXT NOT NULL)")
+            view.execute("INSERT INTO ordinary_recovery VALUES (?, ?, ?)", (params["run_id"], binding, association))
         query = "CREATE TABLE runs AS SELECT * FROM retained.runs"
         if verb == "list":
             engagement = params["engagement_id"]
@@ -1561,9 +1633,33 @@ def recover(**params):
         sys.exit("Journal changed during export. The copy was not transferred.")
 
 with TemporaryDirectory() as scratch:
-    cmd.callback = recover
-    cmd.main(args=args, prog_name="vardrrunner audit " + verb)
+    if verify_witness_only:
+        run_id, = args
+        recover(run_id=run_id, verify_witness_only=True)
+    else:
+        cmd.callback = recover
+        cmd.main(args=args, prog_name="vardrrunner audit " + verb)
 '''
+
+
+def run_local_journal(installation, retention, flags, arguments, *, capture_output=False):
+    return run(*installation.docker, "run", *retention, "--pull", "never", "--network", "none",
+               "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
+               "--user", "10001:10001", "--tmpfs", "/tmp:rw,nosuid,nodev,noexec,mode=1777",
+               "--env", "HOME=/tmp", "--mount",
+               f"type=volume,src={installation.state_volume},dst=/home/runner/.vardrmap,readonly,volume-nocopy",
+               *flags, "--entrypoint", "/usr/local/bin/python", installation.images["runner"],
+               "-I", "-B", "-c", JOURNAL_READ_SOURCE, *arguments, check=False, capture_output=capture_output)
+
+
+def verify_ordinary_witness(run_id, match):
+    installation = journal_installation(expected_binding=match[3])
+    result = run_local_journal(
+        installation, ["--rm"], [], ("--check-ordinary-local-witness", *match, "export-run", run_id),
+        capture_output=True,
+    )
+    if result.returncode:
+        raise ValueError("Local evidence for this Ordinary request could not be verified.")
 
 
 def invoke_runner(args, *, receipt_match=None, ordinary_receipt_match=None):
@@ -1603,6 +1699,18 @@ def invoke_runner(args, *, receipt_match=None, ordinary_receipt_match=None):
     offline = local_journal_command(read_mode(ROOT), command)
     if receipt_match is not None and ordinary_receipt_match is not None:
         raise ValueError("Choose one recovery receipt.")
+    ordinary_arguments = ()
+    expected_ordinary_binding = None
+    if ordinary_receipt_match is not None:
+        if len(ordinary_receipt_match) == 6:
+            ordinary_arguments = ("--match-ordinary-receipt", *ordinary_receipt_match)
+        elif len(ordinary_receipt_match) == 7:
+            ordinary_arguments = ("--match-ordinary-controlled-request", *ordinary_receipt_match)
+        elif len(ordinary_receipt_match) == 8 and ordinary_receipt_match[-1] == "local-journal-v1":
+            ordinary_arguments = ("--match-ordinary-local-witness", *ordinary_receipt_match[:-1])
+            expected_ordinary_binding = ordinary_receipt_match[3]
+        else:
+            raise ValueError("Invalid Ordinary recovery receipt")
     if (receipt_match is not None or ordinary_receipt_match is not None) and not (
             offline and command[:2] == ["audit", "export-run"] and output):
         raise ValueError("A recovery receipt requires a local single-run export.")
@@ -1612,7 +1720,7 @@ def invoke_runner(args, *, receipt_match=None, ordinary_receipt_match=None):
             raise ValueError("Local journal recovery accepts no environment, inputs, authority or network grants.")
         if not any(arg in ("--help", "-h") for arg in command) and (command[1] == "export-run") != bool(output):
             raise ValueError("Use --output-directory only with a single-run journal export.")
-        installation = journal_installation()
+        installation = journal_installation(expected_binding=expected_ordinary_binding)
         docker = installation.docker
     connection = None
     # Help, the local console and standalone workspace operations retain their
@@ -1645,6 +1753,22 @@ def invoke_runner(args, *, receipt_match=None, ordinary_receipt_match=None):
             staged_grant = Path(private) / "network-grant.json"
             stage_network_grant(grant, staged_grant)
             flags += ["--volume", f"{staged_grant}:/run/vardr-egress/grant.json:ro"]
+            if not wants_recovery and not any(
+                option.partition("=")[0] in {"--controlled", "--yes", "-y", "--help", "-h"} for option in command[2:]
+            ):
+                from runner_connection import ordinary_queue_evidence
+
+                evidence_document = ordinary_queue_evidence(ROOT, staged_grant)
+                if evidence_document is not None:
+                    evidence = Path(private) / "ordinary.json"
+                    try:
+                        with evidence.open("x", encoding="ascii") as evidence_file:
+                            json.dump(evidence_document, evidence_file, separators=(",", ":"))
+                        evidence.chmod(0o444)
+                    except (OSError, ValueError, subprocess.SubprocessError):
+                        print("Local evidence correlation is unavailable for this request.", file=sys.stderr)
+                    else:
+                        flags += ["--volume", f"{evidence}:/run/vardr-evidence/ordinary.json:ro"]
         if inputs is not None:
             inputs = inputs.expanduser().resolve(strict=True)
             if not inputs.is_dir():
@@ -1696,17 +1820,9 @@ def invoke_runner(args, *, receipt_match=None, ordinary_receipt_match=None):
         if connection and not name:
             retention += ["--name", connection_name]
         if offline:
-            result = run(*docker, "run", *retention, "--pull", "never", "--network", "none",
-                         "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
-                         "--user", "10001:10001", "--tmpfs", "/tmp:rw,nosuid,nodev,noexec,mode=1777",
-                         "--env", "HOME=/tmp", "--mount",
-                         f"type=volume,src={installation.state_volume},dst=/home/runner/.vardrmap,readonly,volume-nocopy",
-                         *flags, "--entrypoint", "/usr/local/bin/python", installation.images["runner"],
-                         "-I", "-B", "-c", JOURNAL_READ_SOURCE,
-                         *(("--match-receipt", *receipt_match) if receipt_match is not None else ()),
-                         *(("--match-ordinary-receipt", *ordinary_receipt_match)
-                           if ordinary_receipt_match is not None else ()),
-                         *command[1:], check=False)
+            managed_arguments = ("--match-receipt", *receipt_match) if receipt_match is not None else ()
+            result = run_local_journal(installation, retention, flags,
+                                       (*managed_arguments, *ordinary_arguments, *command[1:]))
         elif queue:
             result = guarded_queue_run(private, retention, flags, command, environment_names,
                                        export_volume=export_volume, target_network=target_network,
