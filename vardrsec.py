@@ -1449,6 +1449,12 @@ from vardrrunner.journal import SCHEMA_VERSION
 
 verb, *args = sys.argv[1:]
 receipt_match = None
+ordinary_receipt_match = None
+if verb == "--match-ordinary-receipt":
+    job, engagement, origin, binding, association, state, verb, *args = args
+    if verb != "export-run":
+        sys.exit("An Ordinary receipt selects only a single-run export.")
+    ordinary_receipt_match = (job, engagement, origin, binding, association, state)
 if verb == "--match-receipt":
     job, engagement, origin, association, verb, *args = args
     if verb != "export-run":
@@ -1511,6 +1517,26 @@ def recover(**params):
             if phase not in {p.value for p in TERMINAL_PHASES} or pid is not None:
                 print("Evidence is held until Runner records a terminal outcome.", file=sys.stderr)
                 sys.exit(42)
+        if ordinary_receipt_match:
+            if view.execute("SELECT type FROM retained.sqlite_schema WHERE name='ordinary_recovery'").fetchone() != ("table",):
+                print("No Ordinary recovery association is retained.", file=sys.stderr)
+                sys.exit(43)
+            job, engagement, origin, binding, association, map_state = ordinary_receipt_match
+            matches = view.execute("""
+                SELECT r.phase, r.pid, r.status FROM retained.runs r
+                JOIN retained.ordinary_recovery a ON a.run_id = r.run_id
+                WHERE r.run_id = ? AND r.job_id = ? AND r.engagement_id = ? AND r.backend_url = ?
+                  AND a.installation_binding = ? AND a.association_sha256 = ?
+                LIMIT 2""", (params["run_id"], job, engagement, origin, binding, association)).fetchall()
+            if len(matches) != 1:
+                print("No unique retained run matches this Ordinary receipt.", file=sys.stderr)
+                sys.exit(43)
+            expected = {"completed": ("done", "done"), "failed": ("failed", "failed"),
+                        "cancelled": ("interrupted", "cancelled")}.get(map_state)
+            phase, pid, status = matches[0]
+            if pid is not None or (phase, status) != expected:
+                print("Evidence is held until the exact terminal outcomes agree.", file=sys.stderr)
+                sys.exit(42)
         query = "CREATE TABLE runs AS SELECT * FROM retained.runs"
         if verb == "list":
             engagement = params["engagement_id"]
@@ -1540,7 +1566,7 @@ with TemporaryDirectory() as scratch:
 '''
 
 
-def invoke_runner(args, *, receipt_match=None):
+def invoke_runner(args, *, receipt_match=None, ordinary_receipt_match=None):
     """Transfer selected files without exposing a host home or private issuer to tools."""
     flags, command = runner_invocation(args.runner_args)
     component_cli = getattr(args, "component_cli", False)
@@ -1554,6 +1580,11 @@ def invoke_runner(args, *, receipt_match=None):
     authority = getattr(args, "authority_volume", None)
     grant = getattr(args, "network_grant", None)
     target_network = getattr(args, "target_network", None)
+    wants_recovery = queue and "--ordinary-recovery" in command and not any(
+        flag in command for flag in ("--help", "-h")
+    )
+    if wants_recovery and (not inputs or not grant or "--controlled" not in command):
+        raise ValueError("Ordinary evidence association needs local review and the existing guarded selected-job controls.")
     if grant and (controlled or command[:2] != ["jobs", "run"] or read_mode(ROOT) != "full"):
         raise ValueError("--network-grant requires an ordinary Full queue invocation")
     if target_network and (not grant or controlled or not queue):
@@ -1570,8 +1601,11 @@ def invoke_runner(args, *, receipt_match=None):
         if os.path.lexists(output) or not output.parent.is_dir():
             raise ValueError("Export destination must be new with an existing parent; execution was not started")
     offline = local_journal_command(read_mode(ROOT), command)
-    if receipt_match is not None and not (offline and command[:2] == ["audit", "export-run"] and output):
-        raise ValueError("A managed receipt requires a local single-run export.")
+    if receipt_match is not None and ordinary_receipt_match is not None:
+        raise ValueError("Choose one recovery receipt.")
+    if (receipt_match is not None or ordinary_receipt_match is not None) and not (
+            offline and command[:2] == ["audit", "export-run"] and output):
+        raise ValueError("A recovery receipt requires a local single-run export.")
     docker = ("docker",)
     if offline:
         if flags or inputs or authority or controlled or grant or target_network:
@@ -1632,6 +1666,22 @@ def invoke_runner(args, *, receipt_match=None):
                 destination = staged / source.name
                 destination.write_bytes(source.read_bytes())
                 destination.chmod(0o644)
+            if wants_recovery:
+                from runner_connection import binding_for_observer, observe, _binding_digest
+
+                # Use the trusted checkout and CA identity, not a value supplied by the caller.
+                try:
+                    proof_file = staged / "ordinary-recovery.json"
+                    with proof_file.open("rb") as proof:
+                        document = json.loads(proof.read(4097))
+                    if proof_file.stat().st_size > 4096:
+                        raise ValueError
+                    local_binding = binding_for_observer(observe(ROOT))
+                    if (document["installation"]["binding"] != _binding_digest(local_binding)
+                            or document["origin"] != local_binding["backend"]):
+                        raise ValueError
+                except (OSError, KeyError, TypeError, ValueError):
+                    raise ValueError("Ordinary evidence association belongs to a different or unavailable installation.") from None
             # The 0700 host parent protects these copies from other host users.
             # Only its child is mounted, read-only; source permissions stay intact.
             flags += ["--volume", f"{staged}:{'/run/vardr-local' if controlled else '/inputs'}:ro"]
@@ -1654,6 +1704,8 @@ def invoke_runner(args, *, receipt_match=None):
                          *flags, "--entrypoint", "/usr/local/bin/python", installation.images["runner"],
                          "-I", "-B", "-c", JOURNAL_READ_SOURCE,
                          *(("--match-receipt", *receipt_match) if receipt_match is not None else ()),
+                         *(("--match-ordinary-receipt", *ordinary_receipt_match)
+                           if ordinary_receipt_match is not None else ()),
                          *command[1:], check=False)
         elif queue:
             result = guarded_queue_run(private, retention, flags, command, environment_names,
@@ -1685,7 +1737,7 @@ def invoke_runner(args, *, receipt_match=None):
                     *flags, "runner", *runner_command,
                     **({"controlled": True} if controlled else {}), check=False,
                 )
-        if receipt_match is not None and result.returncode in (42, 43):
+        if (receipt_match is not None or ordinary_receipt_match is not None) and result.returncode in (42, 43):
             # These refusals occur before the exporter creates any evidence.
             run(*docker, "rm", name)
             run(*docker, "volume", "rm", export_volume)

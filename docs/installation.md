@@ -275,6 +275,15 @@ cross-host database transport. Application-network subnet 172.30.248.0/24 reserv
 APPLICATION_SUBNET, APPLICATION_IP_RANGE and PROXY_IP in `.env` before first startup. If HTTPS_PORT changes,
 rebuild the frontend. Bindings remain loopback-only.
 
+### Ordinary run request review
+
+In Full Jobs, **Request run** records the selected pending request. If the
+installation's desktop reader is current, **Review run request on installation**
+opens the exact engagement and job in a private terminal. Sign in as the
+installation owner, verify the selection, and confirm or decline local review.
+The terminal checks the request and contact again after confirmation. Continue
+with the existing local approval and guarded launch process when authorized.
+
 ### Optional local Jobs status
 
 Full installations can set `VARDRMAP_LOCAL_JOB_STATUS=1` in their checkout's

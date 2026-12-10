@@ -439,6 +439,78 @@ class ConnectionTests(unittest.TestCase):
                 connection.open_contact_link(self.root, link)
             session.job_context.assert_called_once_with(job, engagement, digest)
 
+    def test_ordinary_review_rechecks_selected_request_after_local_confirmation(self):
+        job, engagement, key = (str(connection.uuid.uuid4()) for _ in range(3))
+        binding = connection.binding_for_observer(self.observer)
+        digest = connection._binding_digest(binding)
+        record = {"schema_version": 2, "stage": "active", "binding": binding, "owner": "local:fixture", "key_id": key}
+        link = f"vardrsec-contact-{digest}:ordinary-review/{engagement}/{job}"
+        client = MagicMock()
+        owner = client.owner_session.return_value.__enter__.return_value
+        owner.owner_id.return_value = record["owner"]
+        owner.owned_contact.return_value = {**connection._identity(record), "revoked": False}
+        receipt = {"job_id": job, "engagement_id": engagement, "binding": digest,
+                   "requested_at": "2026-12-09T12:00:00+00:00", "tool": "httpx", "target_source": "scope"}
+        owner.ordinary_run_review.side_effect = [
+            receipt, receipt, receipt, receipt, {**receipt, "target_source": "recon"},
+        ]
+        with (self.session() as (output, _, _),
+              patch.object(connection, "inspect_connection", return_value=record),
+              patch.object(connection, "contact_client", return_value=client),
+              patch.object(vardrsec, "invoke_runner", side_effect=AssertionError("unexpected Runner operation")),
+              patch.object(connection, "get_store", side_effect=AssertionError("unexpected keyring access")),
+              patch("builtins.input", side_effect=["owner", "", "owner", "yes", "owner", "yes", "owner"])):
+            connection.open_contact_link(self.root, link)
+            self.assertIn("Local review declined.", output.getvalue())
+            connection.open_contact_link(self.root, link)
+            self.assertIn("Local review confirmed.", output.getvalue())
+            with self.assertRaisesRegex(connection.ConnectionError, "selected run request changed"):
+                connection.open_contact_link(self.root, link)
+            owner.owned_contact.return_value["revoked"] = True
+            with self.assertRaises(connection.ConnectionError):
+                connection.open_contact_link(self.root, link)
+        self.assertEqual(owner.ordinary_run_review.call_count, 5)
+        owner.ordinary_run_review.assert_called_with(job, engagement, digest)
+
+    def test_ordinary_recovery_exports_only_after_consent_and_a_fresh_terminal_receipt(self):
+        job, engagement, key = (str(connection.uuid.uuid4()) for _ in range(3))
+        binding = connection.binding_for_observer(self.observer)
+        digest = connection._binding_digest(binding)
+        record = {"schema_version": 2, "stage": "active", "binding": binding, "owner": "local:fixture", "key_id": key}
+        link = f"vardrsec-contact-{digest}:ordinary-recover/{engagement}/{job}"
+        client = MagicMock()
+        session = client.owner_session.return_value.__enter__.return_value
+        session.owner_id.return_value = record["owner"]
+        session.owned_contact.return_value = {**connection._identity(record), "revoked": False}
+        association = {"job_id": job, "engagement_id": engagement, "binding": digest, "run_id": "1" * 32,
+                       "association_sha256": "2" * 64, "observed_at": "fixture", "expires_at": "fixture"}
+        receipt = {"job_id": job, "origin": binding["backend"], "state": "failed",
+                   "termination_confirmed": False, "ordinary_journal_recovery": association}
+        session.execution_receipt.side_effect = [
+            receipt, receipt, receipt, receipt, {**receipt, "state": "uncertain"},
+        ]
+
+        def export_after_owner_session(args, *, ordinary_receipt_match):
+            self.assertEqual(client.owner_session.return_value.__exit__.call_count, 2)
+            self.assertEqual(ordinary_receipt_match, (job, engagement, binding["backend"], digest, "2" * 64, "failed"))
+            self.assertEqual(args.runner_args[:3], ["audit", "export-run", "1" * 32])
+
+        with (self.session(),
+              patch.object(connection, "inspect_connection", return_value=record),
+              patch.object(connection, "contact_client", return_value=client),
+              patch.object(connection, "get_store", side_effect=AssertionError("unexpected keyring access")),
+              patch.object(vardrsec, "invoke_runner", side_effect=export_after_owner_session) as export,
+              patch("builtins.input", side_effect=["owner", "", "owner", "yes", "owner", "yes", "owner"])):
+            connection.open_contact_link(self.root, link)
+            export.assert_not_called()
+            connection.open_contact_link(self.root, link)
+            with self.assertRaisesRegex(connection.ConnectionError, "verified terminal Ordinary"):
+                connection.open_contact_link(self.root, link)
+            session.owned_contact.return_value["revoked"] = True
+            with self.assertRaises(connection.ConnectionError):
+                connection.open_contact_link(self.root, link)
+        export.assert_called_once()
+
     def test_context_reply_requires_exact_job_engagement_binding_and_status(self):
         from worker_host import HostRefused, OwnerSession
 

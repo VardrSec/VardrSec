@@ -56,6 +56,11 @@ is held for inspection rather than silently renewed.
 
 ## Review one job and explicitly start
 
+Jobs displays unsigned review, local signing, registration, and deliberate
+worker action as separate stages. The registration stage reports Map's last
+check of the signed approval. Signing and deliberate worker action stay on the
+installation under their existing controls.
+
 In Map, create the engagement scope, written authorization and reviewed Gate
 case. Select the Gate-only managed authorization option when queueing the case.
 In Full Jobs, select the pending job and choose **Open unsigned review** on your
