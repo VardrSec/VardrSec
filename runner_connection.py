@@ -342,6 +342,10 @@ def check_contact(observer, record, *, report=False, desktop_link=False):
         if (desktop_link and report and active_desktop_contact(record)
                 and inspect_connection(observer.root) == record):
             options["desktop_link"] = True
+            if (Path(observer.root) / ".managed-worker.json").is_file():
+                from diagnostic_handoff import available
+                if available(observer.root, record, client):
+                    options["local_diagnostic"] = True
         reply = client.installation_contact(key, report=report, identity=_identity(record), **options)
     except StoreError as error:
         raise ConnectionError(str(error), reason="storage") from None
@@ -680,12 +684,12 @@ def open_contact_link(root, link):
 
     identifier = r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}"
     match = re.fullmatch(
-        rf"vardrsec-contact-([0-9a-f]{{64}}):(?:(review|ordinary-review|ordinary-pair|recover|ordinary-recover|context)/({identifier})/)?({identifier})", link,
+        rf"vardrsec-contact-([0-9a-f]{{64}}):(?:(review|ordinary-review|ordinary-pair|recover|ordinary-recover|context|diagnostic|diagnostic-recover|diagnostic-check)/({identifier})/)?({identifier})", link,
     )
     if not match or not sys.stdin.isatty() or not sys.stdout.isatty():
         raise ConnectionError("Open the installation link in a private terminal on its owning computer.")
     binding, action, subject, selection = match.groups()
-    with operation_guard(root, "start") if action == "review" else installation_lock(root):
+    with operation_guard(root, "start") if action in ("review", "diagnostic") else installation_lock(root):
         record = inspect_connection(root)
         if not record or record["schema_version"] != 2 or _binding_digest(record["binding"]) != binding:
             raise ConnectionError("The link does not match this enrolled installation.")
@@ -701,6 +705,9 @@ def open_contact_link(root, link):
             "ordinary-review": "Ordinary run request review",
             "ordinary-pair": "Prepare Ordinary evidence association",
             "context": "Local job status",
+            "diagnostic": "Approve a fixed local diagnostic",
+            "diagnostic-recover": "Recover the original local diagnostic",
+            "diagnostic-check": "Check local diagnostic availability",
         }[action]
         print(f"{label} at {client.origin} for installation {binding[:12]}.")
         if action == "context":
@@ -712,10 +719,25 @@ def open_contact_link(root, link):
             warnings.simplefilter("error", getpass.GetPassWarning)
             password = getpass.getpass("Local Map password: ")
         try:
-            options = {"expected_transport": client._owner_transport()} if action in ("review", "ordinary-review", "ordinary-pair", "ordinary-recover", "context") else {}
+            options = {"expected_transport": client._owner_transport()} if action in (
+                "review", "ordinary-review", "ordinary-pair", "ordinary-recover", "context",
+                "diagnostic", "diagnostic-recover", "diagnostic-check",
+            ) else {}
             with client.owner_session(username, password, **options) as session:
                 if action is None:
                     replace_contact(observer, get_store(record["provider"], for_enrollment=True), session, selection)
+                    return
+                if action in ("diagnostic", "diagnostic-recover", "diagnostic-check"):
+                    from diagnostic_handoff import handoff
+                    require_active_owned_contact(session, record)
+                    if action == "diagnostic-check":
+                        if selection != subject or not verify_registered_contact_link(root, record):
+                            raise ConnectionError("Verify the handler on the owning desktop.")
+                        check_contact(observer, record, report=True, desktop_link=True)
+                        print("Installation checked. Refresh Jobs to see its available actions.")
+                        return
+                    handoff(root, client, record, session, subject, selection,
+                            recover=action == "diagnostic-recover")
                     return
                 if action == "review":
                     require_active_owned_contact(session, record)

@@ -372,7 +372,8 @@ class HostClient:
         versions = [value for key, value in headers if key.lower() == "x-vardr-selected-job-admission"]
         require(versions == ["1"])
 
-    def installation_contact(self, key, *, report=False, operation=None, identity=None, desktop_link=False):
+    def installation_contact(self, key, *, report=False, operation=None, identity=None, desktop_link=False,
+                             local_diagnostic=False):
         require(type(key) is str and re.fullmatch(r"vmct_[A-Za-z0-9_-]{43}", key))
         headers = {"Authorization": "Bearer " + key}
         if identity is not None:
@@ -384,7 +385,19 @@ class HostClient:
             require(report and operation is None and identity is not None)
             headers["X-Contact-Desktop-Link"] = "job-context-v1"
             headers["X-Contact-Ordinary-Review"] = "ordinary-review-v1"
+        if local_diagnostic:
+            require(desktop_link)
+            headers["X-Contact-Local-Diagnostic"] = "local-diagnostic-v1"
         return self._request("POST" if report else "GET", "/installation/contact", headers=headers)[0]
+
+    def diagnostic_contact(self, key, identity, engagement, request_id, observation=None):
+        require(type(key) is str and re.fullmatch(r"vmct_[A-Za-z0-9_-]{43}", key))
+        path = f"/engagements/{_uuid(engagement)}/local-diagnostics/{_uuid(request_id)}"
+        headers = {"Authorization": "Bearer " + key,
+                   "X-Contact-Identity": f"{_uuid(identity['id'])}:{_hash(identity['binding'])}"}
+        if observation is None:
+            return self._request("GET", path + "/host", headers=headers)[0]
+        return self._request("POST", path + "/observation", observation, headers)[0]
 
     def _owner_transport(self):
         # Bind both the durable public pin and the actual in-memory route/TLS
@@ -692,6 +705,10 @@ class OwnerSession:
 
     def execution_receipt(self, job):
         return self._owner_call("GET", "/jobs/" + _uuid(job) + "/execution")
+
+    def diagnostic_request(self, engagement, request_id):
+        path = f"/engagements/{_uuid(engagement)}/local-diagnostics/{_uuid(request_id)}"
+        return self._owner_call("GET", path)
 
     def ordinary_run_review(self, job, engagement, binding):
         identity = {"job_id": _uuid(job), "engagement_id": _uuid(engagement), "binding": _hash(binding)}
