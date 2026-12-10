@@ -506,7 +506,7 @@ class ConnectionTests(unittest.TestCase):
                 connection.open_contact_link(self.root, link)
             session.job_context.assert_called_once_with(job, engagement, digest)
 
-    def test_ordinary_review_rechecks_selected_request_after_local_confirmation(self):
+    def test_ordinary_review_routes_exact_request_and_rejects_changes_before_runner(self):
         job, engagement, key = (str(connection.uuid.uuid4()) for _ in range(3))
         binding = connection.binding_for_observer(self.observer)
         digest = connection._binding_digest(binding)
@@ -524,20 +524,23 @@ class ConnectionTests(unittest.TestCase):
         with (self.session() as (output, _, _),
               patch.object(connection, "inspect_connection", return_value=record),
               patch.object(connection, "contact_client", return_value=client),
-              patch.object(vardrsec, "invoke_runner", side_effect=AssertionError("unexpected Runner operation")),
+              patch.object(vardrsec, "open_ordinary_request") as launch,
               patch.object(connection, "get_store", side_effect=AssertionError("unexpected keyring access")),
-              patch("builtins.input", side_effect=["owner", "", "owner", "yes", "owner", "yes", "owner"])):
+              patch("builtins.input", return_value="owner"),
+              patch.object(connection.getpass, "getpass", side_effect=["pw", "", "pw", KEY, "pw", KEY, "pw"])):
             with self.assertRaisesRegex(connection.ConnectionError, "does not match"):
                 connection.open_contact_link(self.root, link.replace(digest, "f" * 64))
             connection.open_contact_link(self.root, link)
-            self.assertIn("Local review declined.", output.getvalue())
+            launch.assert_not_called()
             connection.open_contact_link(self.root, link)
-            self.assertIn("Local review confirmed.", output.getvalue())
+            launch.assert_called_once_with(self.observer, receipt, KEY)
+            self.assertIn(f"Job {job} in engagement {engagement}.", output.getvalue())
             with self.assertRaisesRegex(connection.ConnectionError, "selected run request changed"):
                 connection.open_contact_link(self.root, link)
             owner.owned_contact.return_value["revoked"] = True
             with self.assertRaises(connection.ConnectionError):
                 connection.open_contact_link(self.root, link)
+        self.assertEqual(launch.call_count, 1)
         self.assertEqual(owner.ordinary_run_review.call_count, 5)
         owner.ordinary_run_review.assert_called_with(job, engagement, digest)
 

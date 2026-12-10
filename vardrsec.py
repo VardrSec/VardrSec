@@ -1294,8 +1294,10 @@ def _queue_target_network(docker, model, name):
 def guarded_queue_run(private, retention, mounts, command, environment_names, *, export_volume=None,
                       target_network=None, has_grant=False, connection=None):
     """Start only the fixed firewall bootstrap using the selected local Runner image."""
-    if read_mode(ROOT) != "full" or command[:2] != ["jobs", "run"]:
-        raise ValueError("The queue network bootstrap is restricted to Full jobs run")
+    if read_mode(ROOT) != "full" or command[:2] not in (["jobs", "run"], ["jobs", "run-request"]):
+        raise ValueError("The queue network bootstrap requires a Full queue invocation")
+    if command[1] == "run-request" and (not connection or has_grant or target_network or environment_names):
+        raise ValueError("An exact request requires the installation's private local handoff")
     if target_network and not has_grant:
         raise ValueError("A target network requires an exact job network grant")
     job_options = {
@@ -1660,6 +1662,26 @@ def verify_ordinary_witness(run_id, match):
     )
     if result.returncode:
         raise ValueError("Local evidence for this Ordinary request could not be verified.")
+
+
+def open_ordinary_request(observer, request, key):
+    """Open the verified Full request using a separately supplied Runner key."""
+    from connection_runtime import KEY
+    from runner_connection import _binding_digest, binding_for_observer
+
+    if (Path(observer.root) != ROOT or _binding_digest(binding_for_observer(observer)) != request["binding"]
+            or not KEY.fullmatch(key)):
+        raise ValueError("The request or Runner key does not match this installation.")
+    command = ["jobs", "run-request", request["job_id"], request["engagement_id"],
+               request["binding"], request["requested_at"]]
+    retention = ["--rm", "--name", "vardrsec-connection-" + uuid.uuid4().hex]
+    with tempfile.TemporaryDirectory(prefix="vardrsec-request-") as private:
+        result = guarded_queue_run(
+            private, retention, [], command, [],
+            connection=(observer, key, hashlib.sha256(observer.ca).hexdigest()),
+        )
+    if result.returncode:
+        raise ValueError("Runner did not complete the local request. Review the terminal message.")
 
 
 def invoke_runner(args, *, receipt_match=None, ordinary_receipt_match=None):

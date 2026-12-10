@@ -689,7 +689,7 @@ def open_contact_link(root, link):
     if not match or not sys.stdin.isatty() or not sys.stdout.isatty():
         raise ConnectionError("Open the installation link in a private terminal on its owning computer.")
     binding, action, subject, selection = match.groups()
-    with operation_guard(root, "start") if action in ("review", "diagnostic") else installation_lock(root):
+    with operation_guard(root, "start") if action in ("review", "ordinary-review", "diagnostic") else installation_lock(root):
         record = inspect_connection(root)
         if not record or record["schema_version"] != 2 or _binding_digest(record["binding"]) != binding:
             raise ConnectionError("The link does not match this enrolled installation.")
@@ -724,6 +724,7 @@ def open_contact_link(root, link):
                 "diagnostic", "diagnostic-recover", "diagnostic-check",
             ) else {}
             with client.owner_session(username, password, **options) as session:
+                password = None
                 if action is None:
                     replace_contact(observer, get_store(record["provider"], for_enrollment=True), session, selection)
                     return
@@ -760,17 +761,32 @@ def open_contact_link(root, link):
                     request = session.ordinary_run_review(selection, subject, binding)
                     print(f"Job {selection} in engagement {subject}.")
                     print(f"Requested {request['requested_at']}. Tool {request['tool']}. Target source {request['target_source']}.")
-                    prompt = ("Prepare a recovery association for this exact request? [y/N] "
-                              if action == "ordinary-pair" else "Confirm local review of this request? [y/N] ")
-                    if input(prompt).strip().lower() not in ("y", "yes"):
+                    if action == "ordinary-review":
+                        with warnings.catch_warnings():
+                            warnings.simplefilter("error", getpass.GetPassWarning)
+                            key = getpass.getpass("Existing Runner API key for this installation (blank to cancel): ")
+                        if not key:
+                            return
+                        try:
+                            if inspect_connection(root) != record:
+                                raise ConnectionError("Installation contact changed. Reopen Jobs.")
+                            require_active_owned_contact(session, record)
+                            if session.ordinary_run_review(selection, subject, binding) != request:
+                                raise ConnectionError("The selected run request changed. Refresh Jobs and reopen it.")
+                            from vardrsec import open_ordinary_request
+
+                            open_ordinary_request(observer, request, key)
+                        finally:
+                            key = None
+                        return
+                    if input("Prepare a recovery association for this exact request? [y/N] ").strip().lower() not in ("y", "yes"):
                         print("Local review declined.")
                         return
                     require_active_owned_contact(session, record)
                     if session.ordinary_run_review(selection, subject, binding) != request:
                         raise ConnectionError("The selected run request changed. Refresh Jobs and review it again.")
-                    if action == "ordinary-pair":
-                        destination = prepare_ordinary_recovery(root, observer, record, selection, subject)
-                        print(f"Recovery metadata prepared in {destination}. It expires after five minutes.")
+                    destination = prepare_ordinary_recovery(root, observer, record, selection, subject)
+                    print(f"Recovery metadata prepared in {destination}. It expires after five minutes.")
                     print("Local review confirmed. Use the existing local operator workflow for any authorization or launch.")
                     return
                 if action == "context":

@@ -281,10 +281,13 @@ rebuild the frontend. Bindings remain loopback-only.
 
 In Full Jobs, **Request run** records the selected pending request. If the
 installation's desktop reader is current, **Review run request on installation**
-opens the exact engagement and job in a private terminal. Sign in as the
-installation owner, verify the selection, and confirm or decline local review.
-The terminal checks the request and contact again after confirmation. Continue
-with the existing local approval and guarded launch process when authorized.
+opens a private terminal for the exact request, engagement, and installation.
+Sign in as the installation owner and supply an existing Runner-scoped API key
+at the hidden prompt. Runner shows the targets and asks for its usual local
+confirmation. Opening, declining, or closing the prompt creates no approvals,
+claims, or runs. Runner checks that the request is still current after
+confirmation and Map checks it again when claiming. This route uses the default
+Full network restrictions.
 
 ### Optional local Jobs status
 
