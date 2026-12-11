@@ -47,6 +47,7 @@ REPORTING_HELPERS = ("distribution_health.py", "distribution_version.py", "distr
 REPORTING_FILES = REPORTING_HELPERS + ("VERSION",)
 CONNECTION_FILES = ("credential_store.py", "runner_connection.py", "connection_runtime.py", "connection_transport.py")
 ONBOARDING_FILES = ("worker_prepare.py", "worker_job.py", "worker_build.py")
+DIAGNOSTIC_FILES = ("diagnostic_handoff.py", "diagnostic_runtime.py")
 TRUST_HELPERS = ("windows_trust.py", "ubuntu_trust.py")
 UNINSTALL_FILES = ("uninstall.py", "uninstall_docker.py", "uninstall_files.py", "uninstall_trust.py")
 VOLUMES = {
@@ -439,6 +440,13 @@ def onboarding_files(root):
         (root / name).is_symlink() or not (root / name).is_file() for name in present
     )):
         raise ValueError("Managed onboarding helpers must be a complete regular-file set")
+    diagnostic = tuple(name for name in DIAGNOSTIC_FILES if os.path.lexists(root / name))
+    if diagnostic:
+        if diagnostic != DIAGNOSTIC_FILES or present != ONBOARDING_FILES:
+            raise ValueError("Full diagnostic helpers require complete managed onboarding helpers")
+        for name in diagnostic:
+            _reporting_file(root / name)
+        present += diagnostic
     for name in TRUST_HELPERS:
         try:
             info = (root / name).lstat()
@@ -673,6 +681,10 @@ def snapshot_files(version, *, metadata=None):
         if version != 5 or not set(ONBOARDING_FILES).issubset(recorded):
             raise ValueError("Snapshot managed onboarding helpers must be complete")
         scripts += ONBOARDING_FILES
+    if recorded.intersection(DIAGNOSTIC_FILES):
+        if version != 5 or not set(DIAGNOSTIC_FILES + ONBOARDING_FILES).issubset(recorded):
+            raise ValueError("Snapshot Full diagnostic helpers must be complete")
+        scripts += DIAGNOSTIC_FILES
     if recorded.intersection(TRUST_HELPERS):
         if version != 5:
             raise ValueError("Trust helpers belong to a Full snapshot")

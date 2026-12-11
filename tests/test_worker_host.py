@@ -615,6 +615,7 @@ class TransportTests(unittest.TestCase):
                 "Authorization": "Bearer " + key,
                 "X-Contact-Identity": f"{identity['id']}:{identity['binding']}",
                 "X-Contact-Desktop-Link": "job-context-v1",
+                "X-Contact-Ordinary-Review": "ordinary-review-v1",
             }
             request.assert_called_once_with("POST", "/installation/contact", headers=expected_headers)
             self.assertEqual(client.installation_contact(key, report=True, identity=identity), identity)

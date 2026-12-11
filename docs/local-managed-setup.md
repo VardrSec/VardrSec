@@ -54,7 +54,29 @@ approve jobs. An unbound preexisting connection is refused rather than replaced.
 Subsequent configuration reuses the exact binding; revoked or uncertain state
 is held for inspection rather than silently renewed.
 
+## Run the built-in local diagnostic from Jobs
+
+On a prepared Full installation with diagnostic support, open the engagement's
+**Jobs** tab. Under **Local diagnostic**, select the installation. If its last
+availability check has expired, choose **Check installation availability** and
+sign in on that desktop. Choose **Request local diagnostic**, then **Approve on
+installation**. The private terminal shows the request ID, engagement, and
+installation. Enter `APPROVE` there to start one run. Press Enter to decline.
+
+The diagnostic starts one child to check a fixed SHA-256 result. It accepts
+no target or command and runs with networking disabled. Jobs displays the last
+observed state. **Stop diagnostic** requests termination. A confirmed result
+shows how many children started and how many were reaped. If contact is lost,
+the outcome remains uncertain until the installation can verify it. Reconnect,
+return to the original request, and choose **Recover original result**. This
+reads the retained attempt and leaves its approval spent.
+
 ## Review one job and explicitly start
+
+Jobs displays unsigned review, local signing, registration, and deliberate
+worker action as separate stages. The registration stage reports Map's last
+check of the signed approval. Signing and deliberate worker action stay on the
+installation under their existing controls.
 
 In Map, create the engagement scope, written authorization and reviewed Gate
 case. Select the Gate-only managed authorization option when queueing the case.

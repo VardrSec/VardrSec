@@ -8,6 +8,7 @@ Docker identities have been verified; it is never written into Runner state.
 import getpass
 from datetime import datetime, timezone
 import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
@@ -17,6 +18,7 @@ import ssl
 import stat
 import subprocess
 import sys
+import tempfile
 import uuid
 import warnings
 
@@ -340,6 +342,10 @@ def check_contact(observer, record, *, report=False, desktop_link=False):
         if (desktop_link and report and active_desktop_contact(record)
                 and inspect_connection(observer.root) == record):
             options["desktop_link"] = True
+            if (Path(observer.root) / ".managed-worker.json").is_file():
+                from diagnostic_handoff import available
+                if available(observer.root, record, client):
+                    options["local_diagnostic"] = True
         reply = client.installation_contact(key, report=report, identity=_identity(record), **options)
     except StoreError as error:
         raise ConnectionError(str(error), reason="storage") from None
@@ -678,12 +684,12 @@ def open_contact_link(root, link):
 
     identifier = r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}"
     match = re.fullmatch(
-        rf"vardrsec-contact-([0-9a-f]{{64}}):(?:(review|recover|context)/({identifier})/)?({identifier})", link,
+        rf"vardrsec-contact-([0-9a-f]{{64}}):(?:(review|ordinary-review|ordinary-pair|recover|ordinary-recover|context|diagnostic|diagnostic-recover|diagnostic-check)/({identifier})/)?({identifier})", link,
     )
     if not match or not sys.stdin.isatty() or not sys.stdout.isatty():
         raise ConnectionError("Open the installation link in a private terminal on its owning computer.")
     binding, action, subject, selection = match.groups()
-    with operation_guard(root, "start") if action == "review" else installation_lock(root):
+    with operation_guard(root, "start") if action in ("review", "ordinary-review", "diagnostic") else installation_lock(root):
         record = inspect_connection(root)
         if not record or record["schema_version"] != 2 or _binding_digest(record["binding"]) != binding:
             raise ConnectionError("The link does not match this enrolled installation.")
@@ -694,8 +700,14 @@ def open_contact_link(root, link):
         label = {
             None: "Map contact management",
             "recover": "Local evidence recovery",
+            "ordinary-recover": "Ordinary local evidence recovery",
             "review": "Unsigned local job review",
+            "ordinary-review": "Ordinary run request review",
+            "ordinary-pair": "Prepare Ordinary evidence association",
             "context": "Local job status",
+            "diagnostic": "Approve a fixed local diagnostic",
+            "diagnostic-recover": "Recover the original local diagnostic",
+            "diagnostic-check": "Check local diagnostic availability",
         }[action]
         print(f"{label} at {client.origin} for installation {binding[:12]}.")
         if action == "context":
@@ -707,10 +719,26 @@ def open_contact_link(root, link):
             warnings.simplefilter("error", getpass.GetPassWarning)
             password = getpass.getpass("Local Map password: ")
         try:
-            options = {"expected_transport": client._owner_transport()} if action in ("review", "context") else {}
+            options = {"expected_transport": client._owner_transport()} if action in (
+                "review", "ordinary-review", "ordinary-pair", "recover", "ordinary-recover", "context",
+                "diagnostic", "diagnostic-recover", "diagnostic-check",
+            ) else {}
             with client.owner_session(username, password, **options) as session:
+                password = None
                 if action is None:
                     replace_contact(observer, get_store(record["provider"], for_enrollment=True), session, selection)
+                    return
+                if action in ("diagnostic", "diagnostic-recover", "diagnostic-check"):
+                    from diagnostic_handoff import handoff
+                    require_active_owned_contact(session, record)
+                    if action == "diagnostic-check":
+                        if selection != subject or not verify_registered_contact_link(root, record):
+                            raise ConnectionError("Verify the handler on the owning desktop.")
+                        check_contact(observer, record, report=True, desktop_link=True)
+                        print("Installation checked. Refresh Jobs to see its available actions.")
+                        return
+                    handoff(root, client, record, session, subject, selection,
+                            recover=action == "diagnostic-recover")
                     return
                 if action == "review":
                     require_active_owned_contact(session, record)
@@ -728,43 +756,202 @@ def open_contact_link(root, link):
                     if result["state"] == "held_missing_credential_references":
                         print("Missing prepared credential references:", json.dumps(result["credential_names"]))
                     return
+                if action in ("ordinary-review", "ordinary-pair"):
+                    require_active_owned_contact(session, record)
+                    request = session.ordinary_run_review(selection, subject, binding)
+                    print(f"Job {selection} in engagement {subject}.")
+                    print(f"Requested {request['requested_at']}. Tool {request['tool']}. Target source {request['target_source']}.")
+                    if action == "ordinary-review":
+                        with warnings.catch_warnings():
+                            warnings.simplefilter("error", getpass.GetPassWarning)
+                            key = getpass.getpass("Existing Runner API key for this installation (blank to cancel): ")
+                        if not key:
+                            return
+                        try:
+                            if inspect_connection(root) != record:
+                                raise ConnectionError("Installation contact changed. Reopen Jobs.")
+                            require_active_owned_contact(session, record)
+                            if session.ordinary_run_review(selection, subject, binding) != request:
+                                raise ConnectionError("The selected run request changed. Refresh Jobs and reopen it.")
+                            from vardrsec import open_ordinary_request
+
+                            open_ordinary_request(observer, request, key)
+                        finally:
+                            key = None
+                        return
+                    if input("Prepare a recovery association for this exact request? [y/N] ").strip().lower() not in ("y", "yes"):
+                        print("Local review declined.")
+                        return
+                    require_active_owned_contact(session, record)
+                    if session.ordinary_run_review(selection, subject, binding) != request:
+                        raise ConnectionError("The selected run request changed. Refresh Jobs and review it again.")
+                    destination = prepare_ordinary_recovery(root, observer, record, selection, subject)
+                    print(f"Recovery metadata prepared in {destination}. It expires after five minutes.")
+                    print("Local review confirmed. Use the existing local operator workflow for any authorization or launch.")
+                    return
                 if action == "context":
                     require_active_owned_contact(session, record)
                     status = session.job_context(selection, subject, binding)
                     print(f"Map approval status: {status}.")
                     print("Local operator authorization and worker checks are still required.")
                     return
-                if session.owner_id() != record["owner"]:
-                    raise ConnectionError("Sign in as the owner of this installation.")
-                job = subject
-                receipt = session.execution_receipt(job)
-                recovery = receipt.get("journal_recovery")
-                if (not isinstance(recovery, dict) or not isinstance(recovery.get("installations"), list)
-                        or not isinstance(recovery.get("association_sha256"), str)):
-                    raise ConnectionError("Local recovery is unavailable for this receipt.")
-                engagement = recovery.get("engagement_id")
-                if (receipt.get("job_id") != job or receipt.get("managed_attempt_id") != selection
-                        or receipt.get("origin") != record["binding"]["backend"]
-                        or binding not in recovery.get("installations", [])
-                        or not isinstance(engagement, str) or str(uuid.UUID(engagement)) != engagement
-                        or not re.fullmatch(r"[0-9a-f]{64}", recovery.get("association_sha256", ""))):
-                    raise ConnectionError("The selected receipt does not match this installation and owner.")
+                if action == "ordinary-recover":
+                    require_active_owned_contact(session, record)
+                    ordinary = ordinary_recovery_receipt(
+                        session.execution_receipt(selection), selection, subject, binding, record["binding"]["backend"],
+                    )
+                    if ordinary[-1] == "local-journal-v1":
+                        from vardrsec import verify_ordinary_witness
+
+                        verify_ordinary_witness(
+                            ordinary[0], (selection, subject, record["binding"]["backend"], binding,
+                                          ordinary[1], ordinary[2], ordinary[3]),
+                        )
+                    output = Path.home() / ("vardr-evidence-" + ordinary[0])
+                    print(f"Job {selection} in engagement {subject}. Run {ordinary[0]}. Export destination: {output}")
+                    if len(ordinary) == 5:
+                        print(f"Map observed the claim for request {ordinary[3]}. Stop confirmation is separate.")
+                    elif len(ordinary) == 4:
+                        print(f"Reviewed request {ordinary[3]}.")
+                    if input("Export this terminal run's evidence? [y/N] ").strip().lower() not in ("y", "yes"):
+                        return
+                    if ordinary[-1] == "local-journal-v1" and inspect_connection(root) != record:
+                        raise ConnectionError("Installation contact changed. Reopen Jobs.")
+                    require_active_owned_contact(session, record)
+                    if ordinary_recovery_receipt(
+                        session.execution_receipt(selection), selection, subject, binding, record["binding"]["backend"],
+                    ) != ordinary:
+                        raise ConnectionError("The retained recovery receipt changed. Refresh Jobs and review it again.")
+                else:
+                    if not active_desktop_contact(record):
+                        raise ConnectionError("Finish contact renewal before recovering evidence.")
+                    require_active_owned_contact(session, record)
+                    managed = _validate_managed_recovery(
+                        session.execution_receipt(subject), subject, selection, binding, record,
+                    )
+                    output = Path.home() / ("vardr-evidence-" + selection)
+                    print(f"Job {subject}, managed attempt {selection}. Export destination: {output}")
+                    if input("Export this terminal run's evidence? [y/N] ").strip().lower() not in ("y", "yes"):
+                        return
+                    if inspect_connection(root) != record:
+                        raise ConnectionError("Installation contact changed. Reopen Jobs.")
+                    require_active_owned_contact(session, record)
+                    fresh = _validate_managed_recovery(
+                        session.execution_receipt(subject), subject, selection, binding, record,
+                    )
+                    if fresh != managed:
+                        raise ConnectionError("The retained Managed recovery receipt changed. Refresh Jobs and review it again.")
         finally:
             password = None
 
-        # Only public receipt fields cross into the offline launcher.
+        # Only exact association fields cross into the offline exporter.
         from argparse import Namespace
         import vardrsec
 
-        output = Path.home() / ("vardr-evidence-" + selection)
-        print(f"Job {job}, managed attempt {selection}. Export destination: {output}")
-        if input("Export this terminal run's evidence? [y/N] ").strip().lower() not in ("y", "yes"):
+        if action == "ordinary-recover":
+            run_id, association, state, *request_info = ordinary
+            vardrsec.invoke_runner(
+                Namespace(runner_args=["audit", "export-run", run_id, "--output", "/exports/evidence"],
+                          output_directory=output),
+                ordinary_receipt_match=(selection, subject, record["binding"]["backend"], binding, association, state,
+                                        *request_info),
+            )
             return
+
+        engagement, origin, association, _ = managed
         vardrsec.invoke_runner(
             Namespace(runner_args=["audit", "export-run", selection, "--output", "/exports/evidence"],
                       output_directory=output),
-            receipt_match=(job, engagement, receipt["origin"], recovery["association_sha256"]),
+            receipt_match=(subject, engagement, origin, association),
         )
+
+
+def prepare_ordinary_recovery(root, observer, record, job, engagement):
+    """Write only an exact-job recovery proof, leaving both credentials in their current stores."""
+    import recovery
+
+    if not active_desktop_contact(record) or inspect_connection(root) != record:
+        raise ConnectionError("Finish contact renewal before preparing a recovery association.")
+    identity = _identity(record)
+    origin = binding_for_observer(observer)["backend"]
+    expires_at = int(datetime.now(timezone.utc).timestamp()) + 300
+    message = json.dumps([
+        "vardrsec-ordinary-recovery-v1", identity["id"], identity["binding"], identity["owner"],
+        origin, engagement, job, expires_at,
+    ], ensure_ascii=True, separators=(",", ":")).encode("ascii")
+    key = _stored_key(record, get_store(record["provider"]))
+    mac = hmac.digest(hashlib.sha256(key.encode("ascii")).digest(), message, "sha256").hex()
+    data = {"job_id": job, "engagement_id": engagement, "origin": origin,
+            "installation": {"key_id": identity["id"], "binding": identity["binding"],
+                             "expires_at": expires_at, "mac": mac}}
+    destination = Path(tempfile.mkdtemp(prefix="vardrsec-ordinary-recovery-"))
+    recovery.json_write(destination / "ordinary-recovery.json", data)
+    return destination
+
+
+
+def ordinary_queue_evidence(root, staged_grant):
+    """Read public installation metadata for the already-selected grant job."""
+    try:
+        grant = json.loads(_read(staged_grant, limit=65536), object_pairs_hook=_object)
+        job = grant["job_id"]
+        if type(job) is str and str(uuid.UUID(job)) == job:
+            binding = binding_for_observer(observe(root))
+            return {"job_id": job, "origin": binding["backend"], "installation_hint": _binding_digest(binding)}
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def ordinary_recovery_receipt(receipt, job, engagement, binding, origin):
+    association = receipt.get("ordinary_journal_recovery") if isinstance(receipt, dict) else None
+    state = receipt.get("state") if isinstance(receipt, dict) else None
+    if (state not in ("completed", "failed", "cancelled")
+            or receipt.get("termination_confirmed") is not (state == "cancelled")
+            or receipt.get("job_id") != job or receipt.get("origin") != origin
+            or not isinstance(association, dict)
+            or set(association) != {"run_id", "association_sha256", "job_id", "engagement_id", "binding",
+                                     "observed_at", "expires_at"}
+            or association["job_id"] != job or association["engagement_id"] != engagement
+            or association["binding"] != binding
+            or not isinstance(association["run_id"], str) or not re.fullmatch(r"[0-9a-f]{32}", association["run_id"])
+            or not isinstance(association["association_sha256"], str)
+            or not re.fullmatch(r"[0-9a-f]{64}", association["association_sha256"])):
+        raise ConnectionError("The verified terminal Ordinary recovery receipt is unavailable.")
+    result = (association["run_id"], association["association_sha256"], state)
+    verification = receipt.get("ordinary_evidence_verification")
+    if "ordinary_evidence_verification" in receipt and verification != "local-journal-v1":
+        raise ConnectionError("Unsupported Ordinary evidence verification.")
+    if "ordinary_claim_observed" not in receipt and "ordinary_request_id" not in receipt and verification is None:
+        return result
+    request_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"urn:vardrmap:job-run-request:{job}"))
+    if receipt.get("ordinary_request_id") != request_id:
+        raise ConnectionError("The Ordinary receipt does not match this request.")
+    if "ordinary_claim_observed" not in receipt and verification is None:
+        return (*result, request_id)
+    if (verification != "local-journal-v1" or receipt.get("ordinary_claim_observed") is not True
+            or receipt.get("ordinary_run_id") != association["run_id"] or state not in ("completed", "failed")):
+        raise ConnectionError("The observed Ordinary claim does not match this request.")
+    return (*result, request_id, verification)
+
+
+def _validate_managed_recovery(receipt, job, selection, binding, record):
+    # Keep a server-side hold visible while the offline exporter checks exact local termination.
+    states = ("active", "cancel_requested", "uncertain", "completed", "failed", "cancelled")
+    if not isinstance(receipt, dict) or receipt.get("state") not in states:
+        raise ConnectionError("Local recovery is unavailable for this receipt.")
+    recovery = receipt.get("journal_recovery")
+    if (not isinstance(recovery, dict) or not isinstance(recovery.get("installations"), list)
+            or not isinstance(recovery.get("association_sha256"), str)):
+        raise ConnectionError("Local recovery is unavailable for this receipt.")
+    engagement = recovery.get("engagement_id")
+    if (receipt.get("job_id") != job or receipt.get("managed_attempt_id") != selection
+            or receipt.get("origin") != record["binding"]["backend"]
+            or binding not in recovery.get("installations", [])
+            or not isinstance(engagement, str) or str(uuid.UUID(engagement)) != engagement
+            or not re.fullmatch(r"[0-9a-f]{64}", recovery.get("association_sha256", ""))):
+        raise ConnectionError("The selected receipt does not match this installation and owner.")
+    return engagement, receipt["origin"], recovery["association_sha256"], receipt["state"]
 
 
 def _windows_desktop_dispatch(scheme, command):

@@ -40,6 +40,165 @@ class LocalJournalRouting(unittest.TestCase):
         self.assertIn(observer.images["runner"], argv)
         self.assertEqual(argv[-2:], ("show", "run"))
 
+    def test_delayed_check_uses_read_only_local_runtime_without_exports(self):
+        from types import SimpleNamespace
+
+        run_id = "a" * 32
+        match = ("job", "engagement", "https://fixture.invalid/backend", "b" * 64, "c" * 64, "failed", "request")
+        installation = SimpleNamespace(docker=("docker", "--context", "fixture"), state_volume="fixture_runner-state",
+                                       images={"runner": "sha256:" + "1" * 64})
+        with (patch.object(vardrsec, "journal_installation", return_value=installation) as inspect,
+              patch.object(vardrsec, "run", return_value=SimpleNamespace(returncode=0)) as run):
+            vardrsec.verify_ordinary_witness(run_id, match)
+        inspect.assert_called_once_with(expected_binding=match[3])
+        argv = run.call_args.args
+        self.assertEqual(argv[:5], (*installation.docker, "run", "--rm"))
+        self.assertEqual(argv[argv.index("--network") + 1], "none")
+        self.assertIn("type=volume,src=fixture_runner-state,dst=/home/runner/.vardrmap,readonly,volume-nocopy", argv)
+        self.assertNotIn("--volume", argv)
+        self.assertEqual(argv[-10:], ("--check-ordinary-local-witness", *match, "export-run", run_id))
+        self.assertTrue(run.call_args.kwargs["capture_output"])
+
+    def test_exact_ordinary_request_provenance_guards_offline_export(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        import sqlite3
+        import stat
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        job, engagement = (str(uuid.uuid4()) for _ in range(2))
+        origin, binding, association = "https://fixture.invalid/backend", "a" * 64, "b" * 64
+        request = str(uuid.uuid5(uuid.NAMESPACE_URL, f"urn:vardrmap:job-run-request:{job}"))
+        provenance = {"request_id": request, "installation_binding": binding, "association_sha256": association}
+        run = "c" * 32
+        body = vardrsec.JOURNAL_READ_SOURCE.split("def recover(**params):", 1)[1].split(
+            "with TemporaryDirectory() as scratch:", 1
+        )[0]
+        with tempfile.TemporaryDirectory() as directory:
+            private = Path(directory)
+            state = private / "state"
+            state.mkdir()
+            journal = state / "runner-journal.sqlite3"
+            audit = Mock()
+            opened = []
+
+            def connect(*args, **kwargs):
+                handle = sqlite3.connect(*args, **kwargs)
+                opened.append(handle)
+                return handle
+
+            globals_for_audit = {
+                "state": state, "scratch": private, "Path": Path, "stat": stat,
+                "sqlite3": SimpleNamespace(connect=connect, Error=sqlite3.Error),
+                "json": json, "sys": sys, "uuid5": uuid.uuid5, "NAMESPACE_URL": uuid.NAMESPACE_URL,
+                "config": SimpleNamespace(), "SCHEMA_VERSION": 3, "verb": "export-run",
+                "receipt_match": None, "audit_callback": audit,
+            }
+            # Use the existing offline guard against disposable SQLite data only.
+            body = body.replace('    state = Path("/home/runner/.vardrmap")' + "\n", "")
+            exec("def recover(**params):" + body, globals_for_audit)
+            cases = [
+                (request, False, None, "failed", None, None),
+                (None, False, None, "failed", None, None),
+                (request, True, None, "failed", None, 43),
+                (None, False, provenance, "failed", None, 43),
+                (request, False, provenance, "failed", None, 43),
+                (request, False, {**provenance, "controlled": True}, "failed", None, None),
+                (request, True, {**provenance, "controlled": True}, "failed", None, 43),
+                (None, False, {**provenance, "controlled": True}, "failed", None, 43),
+                (request, False, {**provenance, "controlled": True, "request_id": job}, "failed", None, 43),
+                (job, False, None, "failed", None, 43),
+                (request, True, {**provenance, "request_id": job}, "failed", None, 43),
+                (request, True, {**provenance, "installation_binding": "d" * 64}, "failed", None, 43),
+                (request, True, {**provenance, "association_sha256": "d" * 64}, "failed", None, 43),
+                (request, True, provenance, "executing", None, 42),
+                (request, True, provenance, "failed", 121, 42),
+            ]
+            delayed = "local-journal-v1"
+            nonce = "e" * 64
+            association_with_witness = hashlib.sha256(json.dumps(
+                ["vardrsec-ordinary-claim-evidence-v1", request, job, engagement, origin, binding, run, nonce],
+                ensure_ascii=True, separators=(",", ":"),
+            ).encode("ascii")).hexdigest()
+            witnessed = {**provenance, "association_sha256": association_with_witness}
+            cases += [
+                (request, delayed, {**witnessed, "verification": delayed, "nonces": [nonce]}, "failed", None, None),
+                (request, delayed, {**witnessed, "verification": delayed, "nonces": []}, "failed", None, 43),
+                (request, delayed, {**witnessed, "verification": delayed, "nonces": [nonce, nonce]}, "failed", None, 43),
+                (request, delayed, {**witnessed, "verification": delayed, "nonces": ["f" * 64]}, "failed", None, 43),
+                (request, delayed, {**witnessed, "verification": None, "nonces": [nonce]}, "failed", None, 43),
+                (request, False, {**witnessed, "verification": delayed, "nonces": [nonce]}, "failed", None, 43),
+            ]
+            for identifier, plain, marker, phase, pid, error in cases:
+                with self.subTest(identifier=identifier, plain=plain, marker=marker, phase=phase, pid=pid):
+                    journal.unlink(missing_ok=True)
+                    (private / "journal.sqlite3").unlink(missing_ok=True)
+                    evidence_digest = marker["association_sha256"] if marker and "nonces" in marker else association
+                    con = sqlite3.connect(journal)
+                    with con:
+                        con.execute("PRAGMA user_version=3")
+                        con.execute("CREATE TABLE runs (run_id, job_id, engagement_id, backend_url, "
+                                    "phase, pid, status, command_profile, run_dir)")
+                        con.execute("CREATE TABLE ordinary_recovery (run_id, installation_binding, association_sha256)")
+                        profile = {}
+                        if marker is not None:
+                            marker = marker.copy()
+                            if marker.pop("controlled", False):
+                                profile["controlled"] = True
+                            else:
+                                profile["claim_token_required"] = True
+                            if marker.get("verification"):
+                                profile["ordinary_evidence_verification"] = marker["verification"]
+                            marker.pop("verification", None)
+                            if "nonces" in marker:
+                                con.execute("CREATE TABLE ordinary_claim_witness (run_id, nonce)")
+                                con.executemany("INSERT INTO ordinary_claim_witness VALUES (?, ?)",
+                                                [(run, value) for value in marker.pop("nonces")])
+                            profile["ordinary_evidence"] = marker
+                        con.execute("INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                    (run, job, engagement, origin, phase, pid, "failed", json.dumps(profile),
+                                     str(state / "runs" / run)))
+                        con.execute("INSERT INTO ordinary_recovery VALUES (?, ?, ?)", (run, binding, evidence_digest))
+                        con.execute("INSERT INTO ordinary_recovery VALUES (?, ?, ?)", ("f" * 32, "e" * 64, "d" * 64))
+                    con.close()
+                    globals_for_audit["ordinary_receipt_match"] = (
+                        job, engagement, origin, binding, evidence_digest, "failed", identifier, bool(plain)
+                    )
+                    audit.reset_mock()
+                    kwargs = {"run_id": run, "output": Path("/exports/result")}
+                    try:
+                        with redirect_stderr(StringIO()):
+                            if error is not None:
+                                with self.assertRaises(SystemExit) as refused:
+                                    globals_for_audit["recover"](**kwargs)
+                                self.assertEqual(refused.exception.code, error)
+                                audit.assert_not_called()
+                            else:
+                                if plain == delayed:
+                                    globals_for_audit["recover"](run_id=run, verify_witness_only=True)
+                                    audit.assert_not_called()
+                                    with sqlite3.connect(private / "journal.sqlite3") as check:
+                                        self.assertEqual(check.execute("SELECT name FROM sqlite_schema").fetchall(), [])
+                                    check.close()
+                                    for handle in opened:
+                                        handle.close()
+                                    opened.clear()
+                                    (private / "journal.sqlite3").unlink()
+                                globals_for_audit["recover"](**kwargs)
+                                audit.assert_called_once_with(**kwargs)
+                                with sqlite3.connect(private / "journal.sqlite3") as scratch:
+                                    self.assertEqual(scratch.execute("SELECT * FROM ordinary_recovery").fetchall(),
+                                                     [(run, binding, evidence_digest)])
+                                    self.assertIsNone(scratch.execute(
+                                        "SELECT name FROM sqlite_schema WHERE name='ordinary_claim_witness'"
+                                    ).fetchone())
+                                scratch.close()
+                    finally:
+                        for handle in opened:
+                            handle.close()
+                        opened.clear()
+
     def test_rejects_environment_and_mount_overrides_before_docker(self):
         from argparse import Namespace
 
