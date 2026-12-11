@@ -178,7 +178,7 @@ RUN chmod 0644 /out/source/* && cd /out/source && sha256sum ./* > SHA256SUMS
 FROM scratch AS sqlite-source-delivery
 COPY --from=sqlite-build /out/source/ /
 
-FROM postgres@sha256:edb0c08dc33befd0262ab3b5cf1c4f3f8cfd8b09e88c05b45adee29d6761ddb6 AS libxml2-backport
+FROM postgres@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e AS libxml2-backport
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential debhelper liblzma-dev zlib1g-dev pkg-config rename ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
@@ -276,7 +276,7 @@ RUN --network=none dpkg-source --no-check -x libseccomp_2.6.2-1.dsc source \
 COPY Dockerfile /out/source/Dockerfile
 RUN cd /out/source && sha256sum ./* > SHA256SUMS
 
-FROM postgres@sha256:edb0c08dc33befd0262ab3b5cf1c4f3f8cfd8b09e88c05b45adee29d6761ddb6
+FROM postgres@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
 RUN apt-get update \
     && apt-get install -y --no-install-recommends --only-upgrade apt libapt-pkg7.0 zlib1g \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' apt)" ge 3.0.4 \
