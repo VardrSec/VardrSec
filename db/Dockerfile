@@ -255,10 +255,10 @@ RUN apt-get -o Acquire::Retries=2 -o APT::Update::Error-Mode=any update \
     && apt-get install -y --no-install-recommends build-essential fakeroot debhelper linux-libc-dev dh-python python3-all-dev libpython3-all-dev cython3 python3-setuptools gperf \
     && rm -rf /var/lib/apt/lists/* && useradd -m builduser
 WORKDIR /work
-ADD --checksum=sha256:4778ad60e2265dfccd6860e96ce1b8a65327cdee4c075f880aa1aab63ec67d55 https://deb.debian.org/debian/pool/main/libs/libseccomp/libseccomp_2.6.2-1.dsc ./
-ADD --checksum=sha256:6b845d352c6d7887d8d134c43d86850d40f5dcee11ad1675c18197ae4d869d42 https://deb.debian.org/debian/pool/main/libs/libseccomp/libseccomp_2.6.2.orig.tar.gz ./
-ADD --checksum=sha256:178e8177ce5ac4131473d8f329098e4eb212fa4bbee0bacd50e21fedf2df3c22 https://deb.debian.org/debian/pool/main/libs/libseccomp/libseccomp_2.6.2.orig.tar.gz.asc ./
-ADD --checksum=sha256:e571b7a8042620e805274320ccabf54828f21f84e23b35f8532f7123eead5857 https://deb.debian.org/debian/pool/main/libs/libseccomp/libseccomp_2.6.2-1.debian.tar.xz ./
+ADD --checksum=sha256:4778ad60e2265dfccd6860e96ce1b8a65327cdee4c075f880aa1aab63ec67d55 https://snapshot.debian.org/file/86f237d4904f429e30d6103b137ba4417cefd567 ./libseccomp_2.6.2-1.dsc
+ADD --checksum=sha256:6b845d352c6d7887d8d134c43d86850d40f5dcee11ad1675c18197ae4d869d42 https://snapshot.debian.org/file/b53d832d1c9cf984cc581ab1a592c6baf8a3c4d5 ./libseccomp_2.6.2.orig.tar.gz
+ADD --checksum=sha256:178e8177ce5ac4131473d8f329098e4eb212fa4bbee0bacd50e21fedf2df3c22 https://snapshot.debian.org/file/6a5e1c3fedbb150d7c694abfe49d3d4ae23b3f55 ./libseccomp_2.6.2.orig.tar.gz.asc
+ADD --checksum=sha256:e571b7a8042620e805274320ccabf54828f21f84e23b35f8532f7123eead5857 https://snapshot.debian.org/file/82f7cd1cccfe55123b3cecf6395a347c2107e0c1 ./libseccomp_2.6.2-1.debian.tar.xz
 RUN mkdir -p /out/source /out/packages && chown -R builduser:builduser /work /out
 USER builduser
 RUN --network=none dpkg-source --no-check -x libseccomp_2.6.2-1.dsc source \
