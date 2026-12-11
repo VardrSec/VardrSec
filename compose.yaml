@@ -27,6 +27,7 @@ services:
       BACKEND_JWT_SECRET: ${BACKEND_JWT_SECRET:?Run configuration setup first}
       ENV: production
       VARDRMAP_AUTH_METHODS: local
+      VARDRMAP_LOCAL_JOB_STATUS: "${VARDRMAP_LOCAL_JOB_STATUS:-0}"
       ALLOWED_ORIGINS: https://localhost:${HTTPS_PORT:-8443}
       FORWARDED_ALLOW_IPS: ${PROXY_IP:-172.30.248.2}
     networks: [database, application]

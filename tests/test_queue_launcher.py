@@ -115,6 +115,42 @@ class NoContactAcceptanceTests(unittest.TestCase):
 
 
 class QueueLauncherTests(unittest.TestCase):
+    def test_optional_evidence_only_reaches_original_interactive_grant(self):
+        import runner_connection
+
+        proof = {"job_id": "evidence-fixture"}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            grant = root / "grant.json"
+            grant.write_text("{}")
+
+            def route(_private, _retention, mounts, command, _environment, **_options):
+                evidence = [mount for mount in mounts if mount.endswith(":/run/vardr-evidence/ordinary.json:ro")]
+                grant_mount = [mount for mount in mounts if mount.endswith(":/run/vardr-egress/grant.json:ro")]
+                if command == ["jobs", "run"]:
+                    self.assertEqual(len(evidence), 1)
+                    self.assertEqual(json.loads(Path(evidence[0].rsplit(":", 2)[0]).read_text()), proof)
+                else:
+                    self.assertEqual(evidence, [])
+                self.assertEqual(len(grant_mount), 1)
+                return subprocess.CompletedProcess([], 0)
+
+            with (patch.object(vardrsec, "ROOT", root), patch.object(vardrsec, "read_mode", return_value="full"),
+                  patch.object(vardrsec, "guarded_queue_run", side_effect=route) as guarded,
+                  patch.object(runner_connection, "ordinary_queue_evidence", return_value=proof) as optional):
+                for options in ([], ["--yes"], ["-y"], ["--controlled"], ["--help"]):
+                    vardrsec.invoke_runner(argparse.Namespace(runner_args=["jobs", "run", *options],
+                                                            network_grant=grant))
+                optional.assert_called_once()
+                self.assertEqual(guarded.call_count, 5)
+                (root / ".runner-connection.json").touch()
+                with patch.object(runner_connection, "for_runner",
+                                  side_effect=runner_connection.ConnectionError("contact-only")):
+                    with self.assertRaisesRegex(runner_connection.ConnectionError, "contact-only"):
+                        vardrsec.invoke_runner(argparse.Namespace(runner_args=["jobs", "run"], network_grant=grant))
+                optional.assert_called_once()
+                self.assertEqual(guarded.call_count, 5)
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)

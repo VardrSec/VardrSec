@@ -5,6 +5,8 @@ PostgreSQL and a local HTTPS proxy. For the CLI-only alternative, follow the
 [Mapless walkthrough](mapless.md) instead. Do not run both installers in the same
 checkout. Neither mode is a published Community release.
 
+Install Full once. The local queue and the optional worker for signed Gate assessments share the same VardrMap Jobs page. The worker uses a separate execution credential and requires approval for each job.
+
 The database source build uses a disposable QEMU/TCG guest inside the Docker
 build stage to run the unchanged Debian Kerberos tests under ordinary guest
 kernel policy. No host VM configuration, devices or security-policy changes are
@@ -274,6 +276,27 @@ cross-host database transport. Application-network subnet 172.30.248.0/24 reserv
 172.30.248.2 for the proxy; if this overlaps a host/VPN network, change
 APPLICATION_SUBNET, APPLICATION_IP_RANGE and PROXY_IP in `.env` before first startup. If HTTPS_PORT changes,
 rebuild the frontend. Bindings remain loopback-only.
+
+### Ordinary run request review
+
+In Full Jobs, **Request run** records the selected pending request. If the
+installation's desktop reader is current, **Review run request on installation**
+opens a private terminal for the exact request, engagement, and installation.
+Sign in as the installation owner and supply an existing Runner-scoped API key
+at the hidden prompt. Runner shows the targets and asks for its usual local
+confirmation. Opening, declining, or closing the prompt creates no approvals,
+claims, or runs. Runner checks that the request is still current after
+confirmation and Map checks it again when claiming. This route uses the default
+Full network restrictions.
+
+### Optional local Jobs status
+
+Full installations can set `VARDRMAP_LOCAL_JOB_STATUS=1` in their checkout's
+`.env` and run `vardrsec start` to apply it. The setting defaults to off. It lets
+the owner read the registered approval status of a pending job through the
+verified installation helper. The link appears only for a currently verified
+installation. The copied job ID remains available. This setting grants no
+execution or approval authority.
 
 ## Explicit certificate trust
 
