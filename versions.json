@@ -7,14 +7,14 @@
   "components": {
     "map": {
       "repository": "VardrSec/VardrMap",
-      "commit": "90f68a1d4b3b0f0b72f076015da90fc050bdb4bf",
-      "review": "https://github.com/VardrSec/VardrMap/pull/223",
+      "commit": "64bcc6eaffd18c329cec2a143c630420bf3e276e",
+      "review": "https://github.com/VardrSec/VardrMap/pull/224",
       "readiness_contract": 1
     },
     "runner": {
       "repository": "VardrSec/VardrRunner",
-      "commit": "f81d376b143464e23499dd82ce9c649e8cb5046e",
-      "review": "https://github.com/VardrSec/VardrRunner/pull/166",
+      "commit": "be84ecb21bf9b07d237c0a3f172ec40a3ba24143",
+      "review": "https://github.com/VardrSec/VardrRunner/pull/167",
       "readiness_contract": 1
     },
     "gate": {
