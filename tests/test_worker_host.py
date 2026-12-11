@@ -603,6 +603,66 @@ class HostTests(unittest.TestCase):
 
 
 class TransportTests(unittest.TestCase):
+    def test_desktop_link_is_optional_and_only_sent_on_exact_contact_report(self):
+        client = object.__new__(host.HostClient)
+        key = "vmct_" + "a" * 43
+        identity = {"id": str(uuid.uuid4()), "binding": "b" * 64, "owner": "local:fixture", "scope": "contact"}
+        operation = str(uuid.uuid4())
+        with patch.object(client, "_request", return_value=(identity, [])) as request:
+            self.assertEqual(client.installation_contact(key, report=True, identity=identity, desktop_link=True),
+                             identity)
+            expected_headers = {
+                "Authorization": "Bearer " + key,
+                "X-Contact-Identity": f"{identity['id']}:{identity['binding']}",
+                "X-Contact-Desktop-Link": "job-context-v1",
+            }
+            request.assert_called_once_with("POST", "/installation/contact", headers=expected_headers)
+            self.assertEqual(client.installation_contact(key, report=True, identity=identity), identity)
+            self.assertNotIn("X-Contact-Desktop-Link", request.call_args.kwargs["headers"])
+            request.reset_mock()
+            for options in ({"identity": identity}, {"report": True},
+                            {"report": True, "identity": identity, "operation": operation}):
+                with self.subTest(options=options), self.assertRaises(host.HostRefused):
+                    client.installation_contact(key, desktop_link=True, **options)
+            request.assert_not_called()
+
+    def test_job_context_uses_exact_get_and_refuses_older_map(self):
+        client = object.__new__(host.HostClient)
+        client.origin, client.host, client.port, client.prefix = (
+            "https://localhost:8443/backend", "localhost", 8443, "/backend",
+        )
+        client._tls = Mock()
+        session = host.OwnerSession(client, "synthetic-owner-cookie", "f" * 64)
+        job, engagement = str(uuid.uuid4()), str(uuid.uuid4())
+        binding = "a" * 64
+        body = host.canonical({
+            "job_id": job, "engagement_id": engagement, "binding": binding,
+            "approval_state": "registered",
+        })
+        response = Mock(status=200)
+        response.getheader.side_effect = {
+            "Content-Type": "application/json", "Content-Length": str(len(body)),
+        }.get
+        response.read1.side_effect = [body, b""]
+        connection = Mock()
+        connection.getresponse.return_value = response
+        with (
+            patch.object(host, "_addresses", return_value=[(2, 1, 6, "", ("127.0.0.1", 8443))]),
+            patch.object(host.socket, "socket"),
+            patch.object(host.http.client, "HTTPConnection", return_value=connection),
+        ):
+            self.assertEqual(session.job_context(job, engagement, binding), "registered")
+            connection.request.assert_called_once()
+            self.assertEqual(
+                connection.request.call_args.args,
+                ("GET", f"/backend/engagements/{engagement}/jobs/{job}/local-context/{binding}"),
+            )
+            self.assertIsNone(connection.request.call_args.kwargs["body"])
+            response.status = 404
+            with self.assertRaises(host.HostRefused) as refused:
+                session.job_context(job, engagement, binding)
+            self.assertEqual(refused.exception.registration_failure["http_status"], 404)
+
     def test_authorization_array_opt_in_preserves_strict_record_parsing(self):
         raw = b'[{"id":"a"}]'
         self.assertEqual(host._json(raw, array=True), [{"id": "a"}])

@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -180,6 +181,64 @@ class ConnectionTests(unittest.TestCase):
             connection.disconnect(self.root, quiet=True)
             self.assertEqual(self.store.values, {})
 
+    def test_contact_diagnostic_reports_revocation_only_for_an_exact_identity_check(self):
+        import worker_host
+
+        owner = Mock()
+        owner.owner_id.return_value = "local:fixture"
+        owner.register_contact.side_effect = lambda key, binding, *_: {
+            "id": key, "binding": binding, "scope": "contact", "owner": "local:fixture"}
+        client = worker_host.HostClient.__new__(worker_host.HostClient)
+        with self.session(), patch.object(connection, "contact_client", return_value=client), patch.object(client, "_request") as send:
+            with patch.object(connection, "check_contact"):
+                connection.enroll_contact(self.observer, self.store, owner)
+            record = connection.inspect_connection(self.root)
+            identity = connection._identity(record)
+            for status, reason in ((410, "revoked"), (401, "rejected"), (503, None)):
+                send.side_effect = worker_host.HostRefused(registration_failure={
+                    "checkpoint": "request", "request_stage": "status", "http_status": status})
+                with self.subTest(status=status), self.assertRaises(connection.ConnectionError) as caught:
+                    connection.check_contact(self.observer, record)
+                self.assertEqual(caught.exception.reason, reason)
+                self.assertEqual(send.call_args.kwargs["headers"]["X-Contact-Identity"],
+                                 f"{identity['id']}:{identity['binding']}")
+                self.assertNotIn("vmct_", str(caught.exception))
+
+    def test_manual_reconnect_resumes_only_the_registered_candidate_without_new_consent(self):
+        import uuid
+        from worker_host import HostRefused
+
+        owner = Mock()
+        owner.owner_id.return_value = "local:fixture"
+        binding = connection.binding_for_observer(self.observer)
+        revoked = {"owner": "local:fixture", "id": str(uuid.uuid4()), "binding": connection._binding_digest(binding),
+                   "scope": "contact", "revoked": True}
+        owner.owned_contact.return_value = revoked
+        owner.register_contact.side_effect = HostRefused()
+        with self.session(), patch.object(connection, "contact_client") as transport, patch.object(connection, "contact_link"):
+            with self.assertRaisesRegex(connection.ConnectionError, "unconfirmed"):
+                connection.enroll_contact(self.observer, self.store, owner, reconnect=True)
+            pending = connection.inspect_connection(self.root)
+            self.assertEqual(pending["predecessor"], revoked["id"])
+            with self.assertRaisesRegex(connection.ConnectionError, "--reconnect"):
+                connection.enroll_contact(self.observer, self.store, owner)
+            owner.register_contact.assert_called_once()
+            with self.assertRaisesRegex(connection.ConnectionError, "unconfirmed"):
+                connection.enroll_contact(self.observer, self.store, owner, reconnect=True)
+            fresh = connection.inspect_connection(self.root)
+            self.assertEqual(fresh["predecessor"], revoked["id"])
+            self.assertNotEqual(fresh["key_id"], pending["key_id"])
+            self.assertNotIn(pending["reference"], self.store.values)
+
+            identity = connection._identity(fresh)
+            owner.owned_contact.return_value = {**identity, "revoked": False}
+            transport.return_value.installation_contact.return_value = identity
+            owner.register_contact.reset_mock()
+            connection.enroll_contact(self.observer, self.store, owner)
+            owner.register_contact.assert_not_called()
+            self.assertEqual(connection.inspect_connection(self.root), {**fresh, "stage": "active"})
+            connection.observe.assert_called_with(self.root, expected_contact=fresh)
+
     def test_rotation_reuses_the_activated_slot_after_lost_reply_and_failed_cleanup(self):
         import uuid
         from worker_host import HostRefused
@@ -343,6 +402,59 @@ class ConnectionTests(unittest.TestCase):
                     connection.open_contact_link(self.root, link.replace(":review/", ":" + action + "/"))
             review.assert_called_once()
 
+    def test_context_link_confirms_and_reads_only_the_selected_job(self):
+        key_id, engagement, job = (str(connection.uuid.uuid4()) for _ in range(3))
+        installation = connection.binding_for_observer(self.observer)
+        digest = connection._binding_digest(installation)
+        record = {"schema_version": 2, "stage": "active", "binding": installation,
+                  "owner": "local:fixture", "key_id": key_id}
+        link = f"vardrsec-contact-{digest}:context/{engagement}/{job}"
+        client = MagicMock()
+        session = client.owner_session.return_value.__enter__.return_value
+        session.owner_id.return_value = record["owner"]
+        session.owned_contact.return_value = {**connection._identity(record), "revoked": False}
+        session.job_context.return_value = "registered"
+
+        with (self.session() as (output, _, _),
+              patch.object(connection, "inspect_connection", return_value=record),
+              patch.object(connection, "contact_client", return_value=client),
+              patch.object(connection, "get_store", side_effect=AssertionError("unexpected keyring access")),
+              patch.object(vardrsec, "invoke_runner", side_effect=AssertionError("unexpected Runner operation")),
+              patch("builtins.input", side_effect=["no", "yes", "user", "yes", "user", "yes", "user"])):
+            connection.open_contact_link(self.root, link)
+            client.owner_session.assert_not_called()
+            connection.open_contact_link(self.root, link)
+            self.assertIn(f"Selected job {job} in engagement {engagement}.", output.getvalue())
+            self.assertIn("Map approval status: registered.", output.getvalue())
+            client.owner_session.assert_called_once_with("user", KEY, expected_transport=client._owner_transport())
+            session.job_context.assert_called_once_with(job, engagement, digest)
+
+            with self.assertRaises(connection.ConnectionError):
+                connection.open_contact_link(self.root, link.replace(digest, "b" * 64))
+            session.owned_contact.return_value["revoked"] = True
+            with self.assertRaises(connection.ConnectionError):
+                connection.open_contact_link(self.root, link)
+            session.owner_id.return_value = "local:other"
+            with self.assertRaises(connection.ConnectionError):
+                connection.open_contact_link(self.root, link)
+            session.job_context.assert_called_once_with(job, engagement, digest)
+
+    def test_context_reply_requires_exact_job_engagement_binding_and_status(self):
+        from worker_host import HostRefused, OwnerSession
+
+        job, engagement = (str(connection.uuid.uuid4()) for _ in range(2))
+        digest = "a" * 64
+        session = OwnerSession(Mock(), "owner-cookie", "csrf")
+        exact = {"job_id": job, "engagement_id": engagement, "binding": digest, "approval_state": "registered"}
+        with patch.object(session, "_owner_call", return_value=exact) as request:
+            self.assertEqual(session.job_context(job, engagement, digest), "registered")
+            request.assert_called_once_with("GET", f"/engagements/{engagement}/jobs/{job}/local-context/{digest}")
+            for changed in ({"job_id": engagement}, {"engagement_id": job}, {"binding": "b" * 64},
+                            {"approval_state": "unexpected"}, {"credential": "unexpected"}):
+                request.return_value = {**exact, **changed}
+                with self.subTest(changed=changed), self.assertRaises(HostRefused):
+                    session.job_context(job, engagement, digest)
+
     def test_managed_setup_preserves_contact_and_legacy_execution_custody(self):
         import worker_cli
 
@@ -386,6 +498,174 @@ class ConnectionTests(unittest.TestCase):
                 connection.require_active_owned_contact(owner, contact)
             owner.owned_contact.assert_not_called()
         self.assertEqual((self.root / connection.CONNECTION_FILE).read_bytes(), before)
+
+    def test_desktop_report_requires_exact_active_local_contact(self):
+        record = {"schema_version": 2, "stage": "active", "binding": connection.binding_for_observer(self.observer),
+                  "owner": "local:fixture", "key_id": str(connection.uuid.uuid4()), "provider": self.store.name}
+        client = Mock()
+        key = "vmct_" + "a" * 43
+        with patch.object(connection, "contact_client", return_value=client), \
+                patch.object(connection, "_stored_key", return_value=key), \
+                patch.object(connection, "get_store", return_value=self.store), \
+                patch.object(connection, "inspect_connection", return_value=record) as inspect:
+            for selected, current, report, expected in (
+                (record, record, True, {"desktop_link": True}),
+                (record, None, True, {}),
+                (record, record, False, {}),
+                ({**record, "stage": "pending"}, record, True, {}),
+                ({**record, "replacement": {}}, record, True, {}),
+            ):
+                with self.subTest(stage=selected["stage"], expected=expected):
+                    identity = connection._identity(selected)
+                    inspect.return_value = current
+                    client.installation_contact.return_value = identity
+                    connection.check_contact(self.observer, selected, report=report, desktop_link=True)
+                    client.installation_contact.assert_called_with(key, report=report, identity=identity, **expected)
+
+    def test_contact_heartbeat_only_verifies_existing_windows_registration(self):
+        (self.root / connection.CONNECTION_FILE).write_text("fixture")
+        helper = self.root / "runner_connection.py"
+        helper.write_text("# inert fixture")
+        record = {"schema_version": 2, "stage": "active", "binding": connection.binding_for_observer(self.observer)}
+        command = f'"{Path(sys.executable).absolute()}" -E -s "{helper}" "%1"'
+        registry = Mock()
+        registry.REG_SZ = 1
+        registry.OpenKey.side_effect = FileNotFoundError
+        args = argparse.Namespace(runner_args=["heartbeat"])
+        files = set(self.root.iterdir())
+        with patch.object(vardrsec, "ROOT", self.root), \
+                patch.object(connection, "inspect_connection", return_value=record), \
+                patch.object(connection, "observe", return_value=self.observer), \
+                patch.object(connection, "check_contact") as report, \
+                patch.object(connection, "_windows_desktop_dispatch", return_value=True) as dispatch, \
+                patch.object(connection.sys, "platform", "win32"), \
+                patch.dict(sys.modules, {"winreg": registry}), \
+                patch.object(vardrsec, "compose") as compose, \
+                redirect_stdout(io.StringIO()):
+            self.assertEqual(vardrsec.invoke_runner(args).returncode, 0)
+            report.assert_called_once_with(self.observer, record, report=True, desktop_link=False)
+            dispatch.assert_not_called()
+
+            registry.OpenKey.side_effect = None
+            registry.OpenKey.return_value = MagicMock()
+            registry.QueryInfoKey.side_effect = [(1, 2), (1, 0), (1, 0), (0, 1)]
+            registry.QueryValueEx.side_effect = [
+                ("URL:VardrSec installation contact", registry.REG_SZ),
+                ("", registry.REG_SZ),
+                (command, registry.REG_SZ),
+            ]
+            report.reset_mock()
+            self.assertEqual(vardrsec.invoke_runner(args).returncode, 0)
+            report.assert_called_once_with(self.observer, record, report=True, desktop_link=True)
+            dispatch.assert_called_once_with("vardrsec-contact-" + connection._binding_digest(record["binding"]), command)
+            registry.CreateKey.assert_not_called()
+            registry.SetValueEx.assert_not_called()
+            registry.DeleteKey.assert_not_called()
+            compose.assert_not_called()
+        self.assertEqual(set(self.root.iterdir()), files)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux desktop registration layout")
+    def test_linux_verify_only_never_creates_file_or_updates_desktop_database(self):
+        helper = self.root / "runner_connection.py"
+        helper.write_text("# inert fixture")
+        record = {"schema_version": 2, "stage": "active", "binding": connection.binding_for_observer(self.observer)}
+        directory = self.root / "applications"
+        scheme = "vardrsec-contact-" + connection._binding_digest(record["binding"])
+        path = directory / (scheme + ".desktop")
+        contents = ("[Desktop Entry]\nType=Application\nName=VardrSec installation contact\n"
+                    f'Exec="{Path(sys.executable).absolute()}" -E -s "{helper}" %u\nTerminal=true\nNoDisplay=true\n'
+                    f"MimeType=x-scheme-handler/{scheme};\n").encode()
+        with patch.dict(os.environ, {"XDG_DATA_HOME": str(self.root)}), \
+                patch.object(connection.subprocess, "run") as run, \
+                patch.object(connection, "_linux_desktop_dispatch", return_value=True) as dispatch:
+            self.assertFalse(connection.verify_registered_contact_link(self.root, record))
+            self.assertFalse(directory.exists())
+            dispatch.assert_not_called()
+            directory.mkdir()
+            path.write_bytes(contents)
+            self.assertTrue(connection.verify_registered_contact_link(self.root, record))
+            dispatch.assert_called_once_with(scheme, path, contents)
+            self.assertEqual(path.read_bytes(), contents)
+            run.assert_not_called()
+
+    def test_refresh_reports_without_capability_if_desktop_proof_fails(self):
+        record = {"schema_version": 2, "stage": "active"}
+        with patch.object(connection, "inspect_connection", return_value=record), \
+                patch.object(connection, "contact_link", side_effect=[True, subprocess.TimeoutExpired("fixture", 5)]) as register, \
+                patch.object(connection, "check_contact") as report, \
+                patch.object(vardrsec.sys, "stderr", io.StringIO()):
+            vardrsec.refresh_contact_link(self.observer)
+            report.assert_called_with(self.observer, record, report=True, desktop_link=True)
+            vardrsec.refresh_contact_link(self.observer)
+            report.assert_called_with(self.observer, record, report=True, desktop_link=False)
+            register.assert_called_with(vardrsec.ROOT, record, verify_desktop=True)
+
+    def test_linux_dispatch_requires_active_graphical_session_and_exact_default(self):
+        path = self.root / "fixture.desktop"
+        contents = b"verified desktop entry"
+        path.write_bytes(contents)
+        session = SimpleNamespace(stdout="Active=yes\nRemote=no\nType=wayland\nUser=1000\n")
+        default = SimpleNamespace(stdout=path.name + "\n")
+
+        with patch.object(connection.os, "geteuid", return_value=1000, create=True), \
+                patch.dict(connection.os.environ, {"WAYLAND_DISPLAY": "wayland-0"}, clear=True), \
+                patch.object(connection.subprocess, "run", side_effect=[session, default]) as run:
+            self.assertTrue(connection._linux_desktop_dispatch("fixture", path, contents))
+            self.assertEqual(run.call_args.args[0], ["/usr/bin/xdg-mime", "query", "default", "x-scheme-handler/fixture"])
+            default.stdout = "unrelated.desktop\n"
+            run.side_effect = [session, default]
+            self.assertFalse(connection._linux_desktop_dispatch("fixture", path, contents))
+            default.stdout = path.name + "\n"
+            run.side_effect = [session, default]
+            path.write_bytes(b"changed desktop entry")
+            self.assertFalse(connection._linux_desktop_dispatch("fixture", path, contents))
+            session.stdout = session.stdout.replace("Active=yes", "Active=no")
+            run.reset_mock(side_effect=True)
+            run.return_value = session
+            self.assertFalse(connection._linux_desktop_dispatch("fixture", path, contents))
+            run.assert_called_once()
+
+        for env in ({}, {"WAYLAND_DISPLAY": "wayland-0", "SSH_CONNECTION": "fixture"}):
+            with self.subTest(env=env), patch.object(connection.os, "geteuid", return_value=1000, create=True), \
+                    patch.dict(connection.os.environ, env, clear=True), patch.object(connection.subprocess, "run") as run:
+                self.assertFalse(connection._linux_desktop_dispatch("fixture", path, contents))
+                run.assert_not_called()
+
+    def test_windows_dispatch_requires_visible_station_and_exact_shell_command(self):
+        import ctypes
+
+        expected = '"local-python" -E -s "local-helper" "%1"'
+        visible = False
+        selected_command = expected
+        association_status = 0
+        user32 = Mock()
+        user32.GetProcessWindowStation.return_value = 42
+
+        def station_flags(station, selector, output, size, needed):
+            self.assertEqual((station, selector), (42, 1))
+            output._obj.flags = int(visible)
+            return True
+
+        def default_command(flags, selector, scheme, verb, output, length):
+            self.assertEqual((flags, selector, scheme, verb), (0x1020, 1, "fixture", None))
+            output.value = selected_command
+            return association_status
+
+        user32.GetUserObjectInformationW.side_effect = station_flags
+        shell = Mock()
+        shell.AssocQueryStringW.side_effect = default_command
+        with patch.object(ctypes, "WinDLL", side_effect=lambda name, **kwargs: {
+            "user32": user32, "shlwapi": shell,
+        }[name], create=True):
+            self.assertFalse(connection._windows_desktop_dispatch("fixture", expected))
+            shell.AssocQueryStringW.assert_not_called()
+            visible = True
+            self.assertTrue(connection._windows_desktop_dispatch("fixture", expected))
+            association_status = 0x80004003  # E_POINTER, including an insufficient buffer.
+            self.assertFalse(connection._windows_desktop_dispatch("fixture", expected))
+            association_status = 0
+            selected_command = "unrelated command"
+            self.assertFalse(connection._windows_desktop_dispatch("fixture", expected))
 
     def test_protocol_handler_preserves_another_applications_registration(self):
         record = {"schema_version": 2, "binding": connection.binding_for_observer(self.observer)}

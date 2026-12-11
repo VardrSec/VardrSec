@@ -8,6 +8,8 @@
 
 ## Unreleased
 
+- Let a local owner restrict a Full managed worker launch to one signed job.
+
 - Improve the VardrSec CLI help with grouped commands, scoped options, examples,
   and consistent command branding without changing invocation syntax.
 
@@ -19,8 +21,9 @@
   Existing installations can enable it with `.\install.ps1 --register-command`.
 
 - Add `vardrsec.py uninstall` to remove a Full or Mapless installation, including
-  its Docker data and local certificate trust. Shared native tools, Runner
-  profiles, and clean sibling component repositories require explicit opt-in.
+  its Docker data. Host CA trust is preserved by default; removing the verified
+  CA requires `--remove-ca-trust`. Shared native tools, Runner profiles, and
+  clean sibling component repositories require explicit opt-in.
 
 - The bundled `vardrgate coverage` reports how many cases are defined, executed
   and conclusive for each OpenAPI operation when given saved Gate results.

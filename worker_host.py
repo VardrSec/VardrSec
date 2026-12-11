@@ -366,12 +366,23 @@ class HostClient:
             "ca_sha256": self.ca_sha256,
         }
 
-    def installation_contact(self, key, *, report=False, operation=None):
+    def require_selected_job_admission(self):
+        document, headers = self._request("GET", "/ready")
+        require(document.get("status") == "ready")
+        versions = [value for key, value in headers if key.lower() == "x-vardr-selected-job-admission"]
+        require(versions == ["1"])
+
+    def installation_contact(self, key, *, report=False, operation=None, identity=None, desktop_link=False):
         require(type(key) is str and re.fullmatch(r"vmct_[A-Za-z0-9_-]{43}", key))
         headers = {"Authorization": "Bearer " + key}
+        if identity is not None:
+            headers["X-Contact-Identity"] = f"{_uuid(identity['id'])}:{_hash(identity['binding'])}"
         if operation is not None:
             require(report)
             headers["X-Contact-Operation"] = _uuid(operation)
+        if desktop_link:
+            require(report and operation is None and identity is not None)
+            headers["X-Contact-Desktop-Link"] = "job-context-v1"
         return self._request("POST" if report else "GET", "/installation/contact", headers=headers)[0]
 
     def _owner_transport(self):
@@ -680,6 +691,17 @@ class OwnerSession:
 
     def execution_receipt(self, job):
         return self._owner_call("GET", "/jobs/" + _uuid(job) + "/execution")
+
+    def job_context(self, job, engagement, binding):
+        identity = {"job_id": _uuid(job), "engagement_id": _uuid(engagement), "binding": _hash(binding)}
+        reply = self._owner_call(
+            "GET", f"/engagements/{engagement}/jobs/{job}/local-context/{binding}",
+        )
+        require(isinstance(reply, dict) and set(reply) == set(identity) | {"approval_state"})
+        require(all(reply[key] == value for key, value in identity.items()))
+        state = reply["approval_state"]
+        require(state in ("registered", "revoked", "expired", "upcoming", "issued", "consumed", "unavailable"))
+        return state
 
     def contact_operation(self, operation):
         return self._owner_call("GET", "/auth/apikeys/contact-operations/" + _uuid(operation))

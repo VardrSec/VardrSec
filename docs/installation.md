@@ -54,8 +54,9 @@ Windows PowerShell:
 ```
 
 After a successful installation, the installer displays the primary command
-help automatically. Certificate trust, first account setup or Runner connection
-may still be pending; follow the remaining setup instructions. Type
+help automatically. Certificate trust, first account setup or installation contact
+may still be pending. Follow the remaining setup instructions or resume with
+`vardrsec finish-setup`. Type
 `vardrsec --help` to see the distribution's installation,
 management and maintenance commands again. For additional setup,
 component access and recovery commands, use `vardrsec advanced --help`.
@@ -198,7 +199,9 @@ These steps save records in Map. Execution requires separate authorization.
    **Import** to save the new items. If you have no CSV, use **Add In-Scope Asset**
    or **Add Out-of-Scope Asset** to record assets individually.
 
-## 5. Connect Runner and perform the first assessment
+<a id="5-connect-runner-and-perform-the-first-assessment"></a>
+
+## 5. Verify installation contact and prepare for the first assessment
 
 Fresh setup establishes installation contact automatically. See
 [bootstrap and diagnostics](#bootstrap-and-diagnostics) to check the connection, then follow the
@@ -412,7 +415,13 @@ enrolled, Settings can still manage this contact credential independently.
 If the host link is unavailable, `vardrsec start` or `vardrsec finish-setup` registers
 the link for the desktop user. For manual recovery of a revoked credential, use
 `vardrsec finish-setup --reconnect`. If a restored host lost its key and Map still
-shows it active, revoke that exact key first.
+shows it active, revoke that exact key first. If manual reconnection is interrupted,
+ordinary finish-setup can verify a replacement Map already registered. If the
+predecessor is still revoked, run `vardrsec finish-setup --reconnect` and sign
+in again to authorize a fresh replacement. `vardrsec status` shows local contact
+configuration or an unfinished change. Use `vardrsec doctor` to verify current
+access. When Map recognizes the saved credential and binding as revoked,
+doctor reports revocation. Refresh Settings for the owner's current view.
 
 For advanced manual Runner access or recovery, sign in and open Settings →
 Connect Runner → Generate Runner Key. Then use the existing recovery commands:
@@ -609,10 +618,12 @@ already selected Runner image with image pulling disabled. That process uses UID
 with all capabilities dropped and no new privileges. It checks bundled tool
 files and their receipts, state access and the diagnostic process's containment
 prerequisites. It creates no workspace or journal, invokes no assessment tool,
-and does not repair or migrate retained state. Full also verifies the configured
-Runner-only key against the selected local API; that authenticated request updates
-the key's normal last-used timestamp in Map. Key values are never included in the
-report.
+and does not repair or migrate retained state. In Full, `doctor` verifies the
+automatically enrolled installation contact with a read-only request. The
+contact's last-used timestamp changes when the host sends a contact report, such
+as during successful `vardrsec finish-setup`. If `doctor` checks a manual Runner
+connection, Map records normal use of that Runner key. The diagnostic report omits
+key values.
 
 Each invocation collects its own observations. `status` deliberately leaves
 unperformed toolkit and authentication checks **UNKNOWN**, even after an earlier
@@ -624,18 +635,19 @@ remain part of the reviewed execution workflow.
 ### Interpreting the result
 
 The report's `healthy` field covers required **installation** checks. Its `ready`
-field covers **all required prerequisites**, including configuration, connection
-and toolkit observations. Thus a freshly installed Full system can report
-`healthy: true`, `ready: false` and `status: "setup_incomplete"` because the Runner
-key has not been supplied. The missing key is one Runner-connection prerequisite;
-it is not three separate installation faults.
+field covers **all required diagnostic prerequisites**, including configuration,
+connection and toolkit observations. Full can be healthy while certificate trust,
+the first account or installation contact still needs setup. A successful contact
+check confirms communication with Map using the installation's credential.
+Execution readiness requires separate checks for the chosen workflow and valid
+authorization for the work.
 
 | Check state | Meaning |
 |---|---|
 | `ok` | This check has a current successful observation. |
 | `warn` | A condition needs attention but does not by itself block readiness. |
 | `fail` | An observed requirement failed, such as a missing frozen image or stopped Full service. |
-| `needs_setup` | An applicable setup prerequisite is incomplete, such as first account, host CA enrollment or Runner connection. |
+| `needs_setup` | An applicable setup prerequisite is incomplete, such as first account, host CA enrollment or installation contact. |
 | `unknown` | Required evidence is missing, unavailable, stale or unsupported; it is not treated as success. |
 | `not_applicable` | The check is not required for this mode or current state. |
 
@@ -735,8 +747,7 @@ The command also removes the Git checkout when it can verify that it is a
 clean clone with no unpublished commits or local files outside the removal plan.
 
 Run `vardrsec uninstall --dry-run` to see the list before deleting anything.
-Omit `-y` to review the same list and confirm it interactively. Windows
-may still ask you to approve removing the certificate from your account.
+Omit `-y` to review the same list and confirm it interactively.
 
 Native tools and sibling repositories can be shared by independent projects
 and are **preserved by default**. For deliberate legacy/development cleanup,
@@ -767,9 +778,29 @@ uninstaller and add `--installation "PATH-TO-THE-OLD-INSTALLATION"`.
 Use the same local Docker engine you used to install. If uninstall stops midway,
 correct the reported problem and rerun the command from the same installation.
 
-Full uninstall removes this installation’s public CA from the host trust store
-before deleting its proxy data. Windows or the system trust utility may ask for
-permission. If you previously removed the proxy and its volume, supply the SHA-256
+Full uninstall preserves host CA trust by default. Original and restored
+installations can share the same CA, so removing either installation must not
+remove trust needed by the other. The selected installation's local certificate
+export and proxy data are still removed. The preview and completion output
+report that host trust was left unchanged, including the CA fingerprint when
+available.
+
+If you intend to remove trust for that CA from the host, first confirm that no
+remaining installation needs it, then explicitly select certificate removal:
+
+```powershell
+vardrsec uninstall --remove-ca-trust --dry-run
+vardrsec uninstall --remove-ca-trust
+```
+
+This removes only the verified CA before deleting the proxy data. On Windows,
+the removal includes matching certificates in both the current-user and
+local-machine Root stores; Windows may request confirmation or elevation.
+Ubuntu system trust and macOS system keychain removal may require administrator
+permission. Other installations sharing that CA can lose HTTPS trust.
+`--yes`, `--include-native`, and `--ca-sha256` do not select CA trust removal.
+
+If you previously removed the proxy and its volume, supply the SHA-256
 fingerprint recorded at install with `--ca-sha256 FINGERPRINT` to verify the
 remaining export. On Windows an export absent from both Windows Root stores
 can be deleted automatically without changing the trust stores.
@@ -778,7 +809,9 @@ skips the trust step. For a frozen installation, Docker cleanup still requires
 a matching project container, a verified project-volume CA matching the export,
 or this checkout’s uninstall receipt from the same Docker engine.
 Separately imported browser certificates require removal in
-that browser’s settings. A restored copy using the same CA shares its trust.
+that browser’s settings. If the installation has already been removed, use
+the host's certificate management tools and the recorded fingerprint to remove
+any retained CA trust when it is no longer needed.
 
 The preview reports separately installed component executables found on
 `PATH` that are outside its selected removal scope. Use the explicit native

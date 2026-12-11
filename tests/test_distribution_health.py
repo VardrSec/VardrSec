@@ -197,6 +197,34 @@ class DistributionHealthTests(unittest.TestCase):
         _, options = next((args, options) for args, options in docker.calls if "run" in args)
         self.assertIsNone(options["input"])
 
+    def test_verified_contact_with_managed_setup_leaves_execution_unverified(self):
+        self.fixture()
+        (self.root / ".managed-worker.json").write_text("unverified pointer")
+        self.connection_module.inspect_connection.return_value = {"schema_version": 2, "stage": "active"}
+
+        checks = {item["name"]: item for item in self.collect(diagnostic=True)["checks"]}
+        self.assertEqual(checks["Runner connection"]["status"], "ok")
+        self.assertEqual(checks["Execution authorization"]["status"], "unknown")
+        self.assertFalse(checks["Execution authorization"]["required"])
+        self.connection_module.key_for_observer.assert_not_called()
+
+    def test_status_distinguishes_local_contact_configuration_from_verification(self):
+        self.fixture()
+        (self.root / ".runner-connection.json").write_text("{}")
+        record = {"schema_version": 2, "stage": "active"}
+        self.connection_module.inspect_connection.return_value = record
+        for stage, replacement, detail in (("active", None, "configured locally"), ("pending", None, "pending locally"),
+                                           ("active", {"operation": "pending"}, "pending locally")):
+            with self.subTest(stage=stage, replacement=replacement):
+                record.update(stage=stage, replacement=replacement)
+                check = next(c for c in self.collect()["checks"] if c["name"] == "Runner connection")
+                self.assertEqual(check["status"], "unknown")
+                self.assertIn(detail, check["detail"])
+        self.connection_module.check_contact.assert_not_called()
+        check = next(c for c in self.collect(diagnostic=True)["checks"] if c["name"] == "Runner connection")
+        self.assertEqual(check["status"], "ok")
+        self.assertIn("pending on this host", check["detail"])
+
     def test_connected_full_and_idle_mapless_can_be_ready(self):
         for mode in ("full", "mapless"):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:

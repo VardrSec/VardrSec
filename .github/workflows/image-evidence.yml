@@ -32,6 +32,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Identify checked-out source tree
+        id: source-tree
+        run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
       - name: Load the verified component pins
         uses: ./.github/actions/component-sources
         with:
@@ -190,12 +193,22 @@ jobs:
               tls_version='3.5.7-1~deb13u3+vardr2'
               tls_hashes=qualification/openssl-runtime-SHA256SUMS
               if [ "$service" != web ]; then packages+=(openssl); fi
-              if [ "$service" = db ]; then
-                packages+=(libc-l10n locales)
-                tls_version='3.5.7-1~deb13u3+vardr3'
-                tls_hashes=db/openssl/qualified-libraries.sha256
+              if [ "$service" = runner ]; then
+                tls_version='3.5.10-1~deb13u1+vardr1'
+                # Runner's requalified packages also change the bytes of nsenter.
+                {
+                  awk '$2 == "usr/bin/nsenter" { count++; next } { print } END { exit (count != 1) }' \
+                    qualification/native-runtime-SHA256SUMS
+                  cat qualification/runner-runtime-SHA256SUMS
+                } > "$evidence/expected.sha256"
+              else
+                if [ "$service" = db ]; then
+                  packages+=(libc-l10n locales)
+                  tls_version='3.5.7-1~deb13u3+vardr3'
+                  tls_hashes=db/openssl/qualified-libraries.sha256
+                fi
+                cat qualification/native-runtime-SHA256SUMS "$tls_hashes" > "$evidence/expected.sha256"
               fi
-              cat qualification/native-runtime-SHA256SUMS "$tls_hashes" > "$evidence/expected.sha256"
               docker run --rm --network none --read-only --entrypoint dpkg-query "$digest" \
                 -W '-f=${Package} ${db:Status-Abbrev} ${Version}\n' "${packages[@]}" > "$evidence/versions.txt"
               for pkg in "${packages[@]}"; do
@@ -405,6 +418,14 @@ jobs:
           if test -f .env; then
             python -c "from pathlib import Path; import recovery; recovery.compose(Path.cwd(), '--profile', 'tools', 'down', '--volumes', '--remove-orphans', project='vardrsec-compose-review')"
           fi
+      - name: Verified full candidate tree ${{ steps.source-tree.outputs.tree }}
+        if: github.event_name == 'pull_request' && inputs.inspect && inputs.rehearse && success()
+        env:
+          SOURCE_TREE: ${{ steps.source-tree.outputs.tree }}
+        shell: bash
+        run: |
+          [[ "$SOURCE_TREE" =~ ^[0-9a-f]{40}$ ]]
+          test "$SOURCE_TREE" = "$(git rev-parse 'HEAD^{tree}')"
       - name: Export verified native layers from the installer's own builder
         id: native-export
         if: inputs.rehearse && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.native.outputs.export-key != ''

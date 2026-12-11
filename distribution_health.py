@@ -448,10 +448,16 @@ class Observer:
                         raise runner_connection.ConnectionError("Contact setup is pending. Resume finish-setup.", reason="pending")
                     runner_connection.check_contact(self, record)
                     connection_issue = {"status": "ok"}
-                    self.add("Runner connection", "ok", "Installation contact verified. Execution requires separate authorization.",
-                             category="connection")
-                    self.add("Execution authorization", "needs_setup", "The contact credential has no job permissions.",
-                             category="execution", required=False)
+                    detail = ("Installation contact verified. A credential change is pending on this host."
+                              if record.get("replacement") else "Installation contact verified. Execution requires separate authorization.")
+                    self.add("Runner connection", "ok", detail, category="connection")
+                    if os.path.lexists(self.root / ".managed-worker.json"):
+                        self.add("Execution authorization", "unknown",
+                                 "A managed setup record exists. Worker availability and per-job approval are unverified.",
+                                 category="execution", required=False)
+                    else:
+                        self.add("Execution authorization", "needs_setup", "The contact credential has no job permissions.",
+                                 category="execution", required=False)
                     network = "none"
                 else:
                     key = runner_connection.key_for_observer(self) or configured.get("VARDRMAP_API_KEY") or None
@@ -460,6 +466,7 @@ class Observer:
                 connection_issue = {"status": status}
                 detail = {"pending": "Installation contact setup is pending.",
                           "storage": "The protected credential is missing, locked or unavailable.",
+                          "revoked": "Map has revoked this installation contact.",
                           "rejected": "Map rejected this installation credential. Check for revocation in Settings."}
                 self.add("Runner connection", status,
                          detail.get(getattr(error, "reason", None), "The saved connection could not be verified."),
@@ -599,9 +606,20 @@ class Observer:
                 status = ("not_applicable" if self.mode == "mapless" else
                           "needs_setup" if not configured_key and not self.state_volume
                           and not os.path.lexists(self.root / ".runner-connection.json") else "unknown")
-                self.add("Runner connection", status,
-                         "Map authentication is not required." if self.mode == "mapless" else
-                         "Runner authentication has not been verified by this status observation.", category="connection",
+                detail = ("Map authentication is not required." if self.mode == "mapless" else
+                          "Runner authentication has not been verified by this status observation.")
+                if self.mode == "full" and os.path.lexists(self.root / ".runner-connection.json"):
+                    import runner_connection
+                    try:
+                        record = runner_connection.inspect_connection(self.root)
+                        if record and record["schema_version"] == 2:
+                            if record["stage"] == "pending" or record.get("replacement"):
+                                detail = "Installation contact change is pending locally. Check Settings for its server status."
+                            else:
+                                detail = "Installation contact is configured locally. Current access is unverified."
+                    except runner_connection.ConnectionError:
+                        detail = "The local connection record could not be verified."
+                self.add("Runner connection", status, detail, category="connection",
                          remediation="Run vardrsec doctor for connection verification." if self.mode == "full" else "")
                 self.add("toolkit diagnostics", "unknown", "Status does not start the toolkit diagnostic container.",
                          category="execution", remediation="Run vardrsec doctor to inspect required tools and retained state.")

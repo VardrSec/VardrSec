@@ -88,7 +88,7 @@ def _remove_windows(der):
     result = _windows_store(der)
     if result.returncode == 3:
         raise ValueError("Could not confirm removal of the current-user root certificate. "
-                         "Retry vardrsec uninstall in a local interactive PowerShell window "
+                         "Retry vardrsec uninstall --remove-ca-trust in a local interactive PowerShell window "
                          "and approve the Windows certificate prompt.")
     if result.returncode == 4:
         raise ValueError("Could not remove the machine-wide root certificate. "

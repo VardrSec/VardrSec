@@ -70,6 +70,22 @@ python vardrsec.py worker job-approve --review review-one/review.json --output a
 python vardrsec.py worker job-register --review review-one/review.json --approval approval-one/approval.json
 ```
 
+After registration, use **Check local job status on installation** in Full Jobs when
+this option is available. Confirm the selected job in the private terminal and
+sign in as the installation owner. The helper displays Map's current approval
+status for that exact job. Local authorization and worker launch are separate
+operator actions. If the link is unavailable, use the selected job ID with the
+existing local workflow. On Map versions that support desktop capability
+reports, this link is shown only for five minutes after the installation verifies
+its current desktop handler. Run `vardrsec runner -- heartbeat` from that
+installation's desktop session to verify the existing handler and refresh the
+link. Use `vardrsec start` or `vardrsec finish-setup` to register a missing
+handler.
+
+If you remove the handler locally without notifying Map, the link can remain
+visible for the rest of the five-minute lease. Map clears it immediately when
+the installation contact is revoked or replaced there.
+
 Review interactively selects the engagement and authorization, compiles the
 fixed plan with the actual worker's Gate binary and requests current backend
 context. If the case needs environment references absent from the prepared
@@ -104,6 +120,16 @@ stop; `--max-attempts` and `--idle-timeout-seconds` are optional finite-session
 controls. Subsequent start requires physical predecessor exit, Map retirement
 and original Runner reconciliation. A held result preserves state for inspection.
 Use the returned runtime ID with the existing [status/stop/report controls](managed-worker-operator.md).
+
+On compatible component versions, the local owner can restrict worker start to
+the job ID from the signed review with `worker start --job-id JOB_ID`. The
+restriction is part of the worker admission and permits at most one attempt.
+The host verifies support in the installed Map and exact worker image before
+creating a worker. An unavailable selection ends the invocation without
+claiming another job. Use the original worker's stop and report controls to
+retire the admission before starting a replacement.
+The Jobs run-request receipt is audit history. The selected job still needs
+its own signed approval and all existing local grants and worker checks.
 
 Inspect the completed job and evidence in Map, confirm findings yourself, then
 export the report through the existing research workflow.

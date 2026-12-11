@@ -69,11 +69,11 @@ The command lists what it will remove and asks for confirmation. See
 | `vardrsec doctor` | Distribution and toolkit prerequisites as JSON, using a bounded diagnostic container. No assessment is run. |
 | `vardrsec version` | Checkout version, required source pins and selected/observed image identities. Add `--json` for structured output. |
 
-Installation health and operational readiness are separate. A Full installation
-can be healthy while Runner connection still needs setup. A stopped idle Runner
-is normal in Mapless. `status` leaves toolkit and authentication checks it has not
-performed as **UNKNOWN**; use `doctor` for those observations. Neither command
-reuses an earlier green result or grants assessment authorization.
+Installation health covers the installed services and resources. Full setup also
+enrolls the host for installation contact with Map. `status` can report local contact
+configuration and leaves unverified contact and toolkit checks **UNKNOWN**. Use
+`doctor` to verify current contact and toolkit prerequisites. Execution requires
+separate authorization. A stopped idle Runner is normal in Mapless.
 
 Compatible update availability remains **UNKNOWN** offline. Required source pins
 and matching frozen image IDs do not attest the source inside an image. Continue

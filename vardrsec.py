@@ -387,8 +387,8 @@ def _component_sources(names, *, prepare):
 CLI_PRIMARY_GROUPS = (
     ("Setup", {
         "install": "Set up a new Full or Mapless installation in a separate checkout.",
-        "finish-setup": "Finish certificate trust and sign-in setup (Full only).",
-        "connect": "Verify and save the bundled Runner connection (Full only).",
+        "finish-setup": "Finish certificate trust, sign-in and installation contact setup (Full only).",
+        "connect": "Save a manually generated Runner key for advanced access or recovery (Full only).",
         "disconnect": "Remove this user's saved Runner connection (Full only).",
     }),
     ("Management", {
@@ -451,7 +451,7 @@ CLI_EXAMPLES = {
                "vardrsec status\nvardrsec status --details\nvardrsec status --json"),
     "doctor": ("Check installation health and run a fixed toolkit diagnostic.\n"
                "The selected image and existing state are inspected read-only; no assessment runs.\n"
-               "Full verifies Runner-only authentication; Map records normal key-use time.\n"
+               "Full verifies installation contact or the configured manual Runner key.\n"
                "Distribution JSON schema 1 is written to stdout; see docs/installation.md.\n"
                "Use vardrrunner doctor for the original component diagnostic contract.", "vardrsec doctor"),
     "version": ("Report source requirements separately from observed frozen image identities.\n"
@@ -464,7 +464,7 @@ CLI_EXAMPLES = {
                       "vardrsec database-role\nvardrsec database-role --backup backup-dir"),
     "export-ca": ("Full only. Exports the public CA, not the private key; does not enroll trust.", "vardrsec export-ca"),
     "finish-setup": ("Full only. Certificate enrollment requires explicit consent.", "vardrsec finish-setup"),
-    "connect": ("Full only. Generate a Runner key in Map Settings, then paste it at the hidden prompt.\n"
+    "connect": ("Full only, for advanced manual access or recovery. Generate a Runner key in Map Settings and paste it at the hidden prompt.\n"
                 "Verifies this installation and Runner scope before saving in your host credential store.\n"
                 "Windows uses Credential Manager; Ubuntu needs an unlocked Secret Service keyring.\n"
                 "No plaintext fallback, worker enrollment or assessment execution is performed.",
@@ -691,8 +691,9 @@ def cli_overview(*, advanced=False, mode=None):
         )
     if mode == "full":
         next_step = (
-            "Full: finish setup, generate a Runner key in Map Settings, then run vardrsec connect.\n"
-            "Run vardrsec doctor and continue in the VardrMap dashboard. See docs/installation.md for execution limits.\n"
+            "Full: run vardrsec finish-setup if certificate trust, sign-in or installation contact is pending.\n"
+            "Setup enrolls installation contact automatically. Run vardrsec doctor to verify it and continue in the VardrMap dashboard.\n"
+            "Execution requires separate authorization. See docs/installation.md.\n"
         )
     elif mode == "mapless":
         next_step = (
@@ -1599,7 +1600,9 @@ def invoke_runner(args, *, receipt_match=None):
             if record and record["schema_version"] == 2:
                 if record["stage"] != "active":
                     raise ValueError("Contact enrollment is pending. Resume finish-setup.")
-                runner_connection.check_contact(runner_connection.observe(ROOT, expected_contact=record), record, report=True)
+                observer = runner_connection.observe(ROOT, expected_contact=record)
+                desktop_link = runner_connection.verify_registered_contact_link(ROOT, record)
+                runner_connection.check_contact(observer, record, report=True, desktop_link=desktop_link)
                 print("Map acknowledged this installation's contact.")
                 return subprocess.CompletedProcess(command, 0)
         connection = runner_connection.for_runner(ROOT)
@@ -1868,13 +1871,31 @@ def bootstrap_account(username, *, generated=False):
             "init", "--username", username, *(["--generate-password"] if generated else []))
 
 
-def register_contact_link():
+def register_contact_link(record):
     import runner_connection as connection
 
     try:
-        connection.contact_link(ROOT, connection.inspect_connection(ROOT))
+        return connection.contact_link(
+            ROOT, record, verify_desktop=connection.active_desktop_contact(record),
+        ) is True
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(f"Settings host link unavailable: {error}", file=sys.stderr)
+        return False
+
+
+def refresh_contact_link(observer=None):
+    import runner_connection as connection
+
+    try:
+        record = connection.inspect_connection(ROOT)
+        if record is None or record["schema_version"] != 2:
+            return
+        desktop_link = register_contact_link(record)
+        if record["stage"] == "active":
+            current = observer if observer is not None else connection.observe(ROOT, expected_contact=record)
+            connection.check_contact(current, record, report=True, desktop_link=desktop_link)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"Installation contact could not be refreshed: {error}", file=sys.stderr)
 
 
 def finish_full_setup(offer_trust, browser_address, username, *, reconnect=False):
@@ -1892,10 +1913,11 @@ def finish_full_setup(offer_trust, browser_address, username, *, reconnect=False
     observer = connection.observe(ROOT, expected_contact=record)
     if observer.ca != consented_ca or browser_address != f"https://localhost:{observer.port}":
         raise ValueError("The installation identity changed after certificate consent.")
+    existing_active = record and record["schema_version"] == 2 and record["stage"] == "active" and not reconnect
     if record and record["schema_version"] == 1:
         connection.verify_and_report(observer, connection.key_for_observer(observer))
-    elif record and record["stage"] == "active" and not reconnect:
-        connection.check_contact(observer, record, report=True)
+    elif existing_active:
+        connection.check_contact(observer, record, report=True, desktop_link=register_contact_link(record))
     else:
         if observer.model["services"]["runner"].get("environment", {}).get("VARDRMAP_API_KEY"):
             raise ValueError("Clear the existing Runner environment credential before installation contact enrollment.")
@@ -1934,7 +1956,8 @@ def finish_full_setup(offer_trust, browser_address, username, *, reconnect=False
                 connection.enroll_contact(observer, store, session, reconnect=reconnect)
         finally:
             password = None
-    register_contact_link()
+    if not existing_active:
+        refresh_contact_link(observer)
     print("Installation contact verified. Execution requires separate authorization.")
     print(f"Sign in at {browser_address}", flush=True)
     if sys.platform == "win32" or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
@@ -2084,7 +2107,7 @@ def dispatch(args, parser):
             check_build_sources(os.environ.copy())
         image_flags = ("--no-build", "--pull", "never") if frozen else ()
         compose("up", "-d", *image_flags, "--wait", "--wait-timeout", "180", "db", "api", "web", "proxy")
-        register_contact_link()
+        refresh_contact_link()
         print(
             "Services started. Export/enroll the CA before signing in. No scans were started."
         )

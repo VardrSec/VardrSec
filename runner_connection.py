@@ -323,7 +323,12 @@ def require_active_owned_contact(session, record):
         raise ConnectionError("The installation contact must be active. Check Settings.")
 
 
-def check_contact(observer, record, *, report=False):
+def active_desktop_contact(record):
+    return bool(record and record["schema_version"] == 2 and record["stage"] == "active"
+                and "replacement" not in record)
+
+
+def check_contact(observer, record, *, report=False, desktop_link=False):
     from worker_host import HostRefused
 
     if binding_for_observer(observer) != record["binding"]:
@@ -331,11 +336,18 @@ def check_contact(observer, record, *, report=False):
     client = contact_client(observer)
     try:
         key = _stored_key(record, get_store(record["provider"]))
-        reply = client.installation_contact(key, report=report)
+        options = {}
+        if (desktop_link and report and active_desktop_contact(record)
+                and inspect_connection(observer.root) == record):
+            options["desktop_link"] = True
+        reply = client.installation_contact(key, report=report, identity=_identity(record), **options)
     except StoreError as error:
         raise ConnectionError(str(error), reason="storage") from None
     except HostRefused as error:
-        if (error.registration_failure or {}).get("http_status") in (401, 403):
+        status = (error.registration_failure or {}).get("http_status")
+        if status == 410:
+            raise ConnectionError("Map has revoked this installation contact. Reconnect as its owner.", reason="revoked") from None
+        if status in (401, 403):
             if record.get("replacement", {}).get("operation") == record["key_id"]:
                 previous = _other(record)
                 previous.pop("replacement")
@@ -355,23 +367,32 @@ def enroll_contact(observer, store, session, *, reconnect=False):
         raise ConnectionError("The local installation project could not be verified.")
     owner = session.owner_id()
     record = inspect_connection(root)
-    if record and (record["schema_version"] != 2 or record["binding"] != binding or record["owner"] != owner):
+    if record and (record["schema_version"] != 2 or record["binding"] != binding or record["owner"] != owner
+                   or record["provider"] != store.name):
         raise ConnectionError("Existing connection belongs to a different owner, binding or enrollment type.")
     if record and record.get("replacement") and not reconnect:
         raise ConnectionError("Resume the contact operation in Settings before changing this credential.")
     predecessor = None
-    if reconnect and not (record and record["stage"] == "pending" and record.get("predecessor")):
+    pending_predecessor = record.get("predecessor") if record and record["stage"] == "pending" else None
+    registered = False
+    if reconnect or pending_predecessor:
         digest = _binding_digest(binding)
         previous = session.owned_contact(digest)
-        if (previous.get("owner") != owner or previous.get("scope") != "contact"
-                or previous.get("binding") != digest or previous.get("revoked") is not True
-                or str(uuid.UUID(previous["id"])) != previous["id"]
-                or (record and previous["id"] not in (record["key_id"], record.get("replacement", {}).get("key_id")))):
-            raise ConnectionError("Reconnection requires the exact revoked contact key. Review this installation in Settings.")
-        predecessor = previous["id"]
-        if record:
-            disconnect(root, quiet=True)
-            record = None
+        registered = bool(record and record["stage"] == "pending"
+                          and previous == {**_identity(record), "revoked": False})
+        if not registered:
+            if not reconnect:
+                raise ConnectionError("Manual reconnection is pending. Review Settings and run finish-setup --reconnect.")
+            retained = (record["key_id"], record.get("replacement", {}).get("key_id"), pending_predecessor) if record else ()
+            if (previous.get("owner") != owner or previous.get("scope") != "contact"
+                    or previous.get("binding") != digest or previous.get("revoked") is not True
+                    or str(uuid.UUID(previous["id"])) != previous["id"]
+                    or (record and previous["id"] not in retained)):
+                raise ConnectionError("Reconnection requires the exact revoked contact key. Review this installation in Settings.")
+            predecessor = previous["id"]
+            if record:
+                disconnect(root, quiet=True)
+                record = None
     if record is None:
         record = {"schema_version": 2, "reference": uuid.uuid4().hex, "binding": binding,
                   "provider": store.name, "owner": owner, "key_id": str(uuid.uuid4()), "stage": "pending"}
@@ -380,7 +401,7 @@ def enroll_contact(observer, store, session, *, reconnect=False):
         if store.read(record["reference"]) is not None:
             raise ConnectionError("The proposed protected reference is already occupied.")
         _publish(root, record, None)
-    if record["stage"] == "pending":
+    if record["stage"] == "pending" and not registered:
         # Persist the candidate before registering its verifier. A lost response
         # can replay only this ID and verifier. Map retains revoked bindings.
         if store.read(record["reference"]) is None:
@@ -399,7 +420,7 @@ def enroll_contact(observer, store, session, *, reconnect=False):
             raise ConnectionError("Registration is unconfirmed. Resume finish-setup with the same owner.", "unknown") from None
         if received != identity:
             raise ConnectionError("Map did not confirm the bound contact credential.", "fail")
-    current = observe(root)
+    current = observe(root, expected_contact=record)
     if record["stage"] == "pending":
         check_contact(current, record)
         _publish(root, {**record, "stage": "active"}, record)
@@ -655,9 +676,11 @@ def replace_contact(observer, store, session, operation):
 def open_contact_link(root, link):
     from updater import installation_lock, operation_guard
 
-    match = re.fullmatch(r"vardrsec-contact-([0-9a-f]{64}):(?:(review|recover)/([0-9a-f-]{36})/)?([0-9a-f-]{36})", link)
-    if (not match or any(str(uuid.UUID(value)) != value for value in match.groups()[2:] if value)
-            or not sys.stdin.isatty() or not sys.stdout.isatty()):
+    identifier = r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}"
+    match = re.fullmatch(
+        rf"vardrsec-contact-([0-9a-f]{{64}}):(?:(review|recover|context)/({identifier})/)?({identifier})", link,
+    )
+    if not match or not sys.stdin.isatty() or not sys.stdout.isatty():
         raise ConnectionError("Open the installation link in a private terminal on its owning computer.")
     binding, action, subject, selection = match.groups()
     with operation_guard(root, "start") if action == "review" else installation_lock(root):
@@ -668,14 +691,23 @@ def open_contact_link(root, link):
         if record["binding"] != binding_for_observer(observer):
             raise ConnectionError("The link does not match this enrolled installation.")
         client = contact_client(observer)
-        label = {None: "Map contact management", "recover": "Local evidence recovery", "review": "Unsigned local job review"}[action]
+        label = {
+            None: "Map contact management",
+            "recover": "Local evidence recovery",
+            "review": "Unsigned local job review",
+            "context": "Local job status",
+        }[action]
         print(f"{label} at {client.origin} for installation {binding[:12]}.")
+        if action == "context":
+            print(f"Selected job {selection} in engagement {subject}.")
+            if input("Check this job's Map approval status? [y/N] ").strip().lower() not in ("y", "yes"):
+                return
         username = input("Local Map username: ").strip()
         with warnings.catch_warnings():
             warnings.simplefilter("error", getpass.GetPassWarning)
             password = getpass.getpass("Local Map password: ")
         try:
-            options = {"expected_transport": client._owner_transport()} if action == "review" else {}
+            options = {"expected_transport": client._owner_transport()} if action in ("review", "context") else {}
             with client.owner_session(username, password, **options) as session:
                 if action is None:
                     replace_contact(observer, get_store(record["provider"], for_enrollment=True), session, selection)
@@ -695,6 +727,12 @@ def open_contact_link(root, link):
                     result = worker_job.review(root, args, session, contact_binding=binding)
                     if result["state"] == "held_missing_credential_references":
                         print("Missing prepared credential references:", json.dumps(result["credential_names"]))
+                    return
+                if action == "context":
+                    require_active_owned_contact(session, record)
+                    status = session.job_context(selection, subject, binding)
+                    print(f"Map approval status: {status}.")
+                    print("Local operator authorization and worker checks are still required.")
                     return
                 if session.owner_id() != record["owner"]:
                     raise ConnectionError("Sign in as the owner of this installation.")
@@ -729,15 +767,87 @@ def open_contact_link(root, link):
         )
 
 
-def contact_link(root, record, *, remove=False):
-    """Register only this checkout's contact helper for the current desktop user."""
+def _windows_desktop_dispatch(scheme, command):
+    import ctypes
+    from ctypes import wintypes
+
+    class WindowStationFlags(ctypes.Structure):
+        _fields_ = [("inherit", wintypes.BOOL), ("reserved", wintypes.BOOL), ("flags", wintypes.DWORD)]
+
+    user32 = ctypes.WinDLL("user32", winmode=0x800)  # LOAD_LIBRARY_SEARCH_SYSTEM32
+    station = user32.GetProcessWindowStation
+    station.argtypes = ()
+    station.restype = wintypes.HANDLE
+    query = user32.GetUserObjectInformationW
+    query.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
+                      ctypes.POINTER(wintypes.DWORD))
+    query.restype = wintypes.BOOL
+    flags = WindowStationFlags()
+    if not query(station(), 1, ctypes.byref(flags), ctypes.sizeof(flags), None) or not flags.flags & 1:
+        return False  # UOI_FLAGS and WSF_VISIBLE
+
+    shell = ctypes.WinDLL("shlwapi", winmode=0x800)
+    association = shell.AssocQueryStringW
+    association.argtypes = (wintypes.DWORD, ctypes.c_int, wintypes.LPCWSTR, wintypes.LPCWSTR,
+                            wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD))
+    association.restype = ctypes.c_long
+    utf16_units = len(command.encode("utf-16-le")) // 2
+    result = ctypes.create_unicode_buffer(utf16_units + 1)
+    length = wintypes.DWORD(len(result))
+    # Query the shell's effective association and refuse truncated commands.
+    assocf_is_protocol, assocf_notruncate, assocstr_command = 0x1000, 0x20, 1
+    status = association(assocf_is_protocol | assocf_notruncate, assocstr_command, scheme, None,
+                         result, ctypes.byref(length))
+    return status == 0 and result.value == command
+
+
+def _linux_desktop_dispatch(scheme, path, contents):
+    uid = os.geteuid()
+    if not uid or any(os.environ.get(name) for name in ("SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY")):
+        return False
+    display_types = {
+        kind for kind, name in (("x11", "DISPLAY"), ("wayland", "WAYLAND_DISPLAY")) if os.environ.get(name)
+    }
+    if not display_types:
+        return False
+    session = subprocess.run(
+        ["/usr/bin/loginctl", "show-session", "auto", "--no-pager",
+         "--property=Active", "--property=Remote", "--property=Type", "--property=User"],
+        capture_output=True, text=True, check=True, timeout=5,
+    )
+    properties = set(session.stdout.splitlines())
+    if not any(properties == {"Active=yes", "Remote=no", f"User={uid}", f"Type={kind}"}
+               for kind in display_types):
+        return False
+    default = subprocess.run(
+        ["/usr/bin/xdg-mime", "query", "default", f"x-scheme-handler/{scheme}"],
+        env={**os.environ, "PATH": "/usr/bin:/bin"}, capture_output=True, text=True, check=True, timeout=5,
+    )
+    return default.stdout.strip() == path.name and not path.is_symlink() and _read(path, limit=16384) == contents
+
+
+def verify_registered_contact_link(root, record):
+    if not active_desktop_contact(record):
+        return False
+    try:
+        return contact_link(root, record, verify_only=True) is True
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+
+
+def contact_link(root, record, *, remove=False, verify_desktop=False, verify_only=False):
+    """Register, remove, or read back only this checkout's contact helper."""
     if not record or record["schema_version"] != 2:
         return
+    if remove and verify_only:
+        raise ValueError("Desktop link verification cannot remove a registration.")
     scheme = "vardrsec-contact-" + _binding_digest(record["binding"])
     helper = str(Path(root).resolve() / "runner_connection.py")
     python = str(Path(sys.executable).absolute())
     if any(ord(c) < 32 or c in '"%' for c in python + helper):
         raise ConnectionError("The installation path cannot be used in a desktop link.")
+    if verify_desktop or verify_only:
+        verify_desktop = Path(python).is_file() and Path(helper).is_file() and not Path(helper).is_symlink()
     if sys.platform == "win32":
         import winreg
 
@@ -748,14 +858,14 @@ def contact_link(root, record, *, remove=False):
         try:
             key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, base)
         except FileNotFoundError:
-            if remove:
+            if remove or verify_only:
                 return
             for suffix, name, value in fields:
                 path = base + ("\\" + suffix if suffix else "")
                 with winreg.CreateKey(winreg.HKEY_CURRENT_USER, path) as entry:
                     winreg.SetValueEx(entry, name, 0, winreg.REG_SZ, value)
-            return
-        key.Close()
+        else:
+            key.Close()
         layout = (("", 1, 2), (r"shell", 1, 0), (r"shell\open", 1, 0), (r"shell\open\command", 0, 1))
         try:
             for suffix, children, values in layout:
@@ -773,6 +883,8 @@ def contact_link(root, record, *, remove=False):
         if remove:
             for suffix in (r"\shell\open\command", r"\shell\open", r"\shell", ""):
                 winreg.DeleteKey(winreg.HKEY_CURRENT_USER, base + suffix)
+        elif verify_desktop:
+            return _windows_desktop_dispatch(scheme, command)
         return
     if sys.platform != "linux":
         raise ConnectionError("Installation links require a Windows or Linux desktop.")
@@ -794,17 +906,21 @@ def contact_link(root, record, *, remove=False):
             raise ConnectionError("Another application owns this installation link.")
         if remove:
             path.unlink()
-    elif remove:
+    elif remove or verify_only:
         return
     else:
         directory.mkdir(parents=True, exist_ok=True)
         with path.open("xb") as stream:
             stream.write(contents)
+    if verify_only:
+        return verify_desktop and _linux_desktop_dispatch(scheme, path, contents)
     updater = Path("/usr/bin/update-desktop-database")
     if updater.is_file():
         subprocess.run([str(updater), str(directory)], check=True, timeout=15)
     elif not remove:
         raise ConnectionError("Install desktop-file-utils to open installation links on this desktop.")
+    if verify_desktop and not remove:
+        return _linux_desktop_dispatch(scheme, path, contents)
 
 
 if __name__ == "__main__":

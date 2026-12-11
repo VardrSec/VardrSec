@@ -50,12 +50,12 @@ and files outside that volume are not exported. Restored records do not grant ne
 authority or authorize replay: original authorization and expiry checks still
 apply, and no worker, queued job or tool is started by backup or restore.
 
-Connections created with `vardrsec connect` are held in the owning host user's
-Credential Manager or Secret Service keyring. Those credentials and the nonsecret
-`.runner-connection.json` reference are excluded from the bundle. The connection
-helper code is included so a restored Full installation can run `vardrsec connect`
-again after verifying its own project and CA. A restore never silently rebinds the
-original installation's protected key. Mapless needs no Map connection.
+Installation-contact credentials and manual Runner keys are held in the owning
+host user's Credential Manager or Secret Service keyring. The bundle excludes
+those credentials and the nonsecret `.runner-connection.json` reference. Verify
+the restored Full installation's project and CA before setting up contact again.
+For a manual Runner connection, the included helper supports `vardrsec connect`.
+Mapless needs no Map connection.
 
 The bundle is **unencrypted** and includes CA private keys, account hashes and
 possibly Runner credentials. Store it on protected encrypted storage with access
@@ -106,10 +106,15 @@ python3 vardrsec.py export-ca
 ```
 
 Review/revoke any API keys that were revoked or compromised after the snapshot,
-then supply the intended Runner key and run `python3 vardrsec.py doctor`. Verify
-normal login, organization access and important evidence. The original proxy must
+then recover [installation contact](installation.md#bootstrap-and-diagnostics) and
+run `python3 vardrsec.py doctor`. If the installation used a manual Runner
+connection, verify it with the intended Runner key. Verify normal login,
+organization access and important evidence. The original proxy must
 be stopped before this drill because the saved UI uses the original loopback URL.
 The restored CA is the original CA; compare its public fingerprint before trust.
+Ordinary uninstall preserves that shared host trust when removing either copy.
+Use `uninstall --remove-ca-trust` only when you intend to remove trust for that
+CA from the host and no remaining installation needs it.
 
 ## Controlled upgrade boundary
 

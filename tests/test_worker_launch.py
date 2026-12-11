@@ -200,7 +200,7 @@ class WorkerLaunchTests(unittest.TestCase):
         records._require_operation(operation)
         return {"runtime_sha256": "a" * 64}, self.identity
 
-    def exercise(self, *, successor=False):
+    def exercise(self, *, successor=False, selected_compatibility=None):
         old = dict.fromkeys(
             (
                 "ordinal",
@@ -254,6 +254,25 @@ class WorkerLaunchTests(unittest.TestCase):
                 launcher, "_inventory", side_effect=[base, base, prepared, created]
             )
             audit = substitute(launcher, "_audit", return_value=self.audit)
+            api = Mock(spec=host.HostClient)
+            if selected_compatibility is not None:
+                original_options = cli._enable_options
+
+                def selected_options(args):
+                    args.job_id = RUNTIME_ID
+                    return original_options(args)
+
+                substitute(cli, "_enable_options", side_effect=selected_options)
+                headers = [] if selected_compatibility == "map" else [
+                    ("X-Vardr-Selected-Job-Admission", "1"),
+                ]
+                api._request.return_value = ({"status": "ready"}, headers)
+                require_support = host.HostClient.require_selected_job_admission
+                api.require_selected_job_admission.side_effect = lambda: require_support(api)
+                if selected_compatibility == "supported":
+                    audit.side_effect = [
+                        self.audit, b'{"schema":"vardr.worker-selected-job-admission/1"}',
+                    ]
             substitute(
                 launcher, "_retired", return_value=([old] if successor else [], [])
             )
@@ -274,7 +293,7 @@ class WorkerLaunchTests(unittest.TestCase):
                 return_value=nullcontext(object()),
             )
             substitute(launcher.cli, "_enable_owned", side_effect=self.admit)
-            substitute(launcher.host, "HostClient", return_value=object())
+            substitute(launcher.host, "HostClient", return_value=api)
             substitute(self.f.records, "outside_mounts")
             substitute(
                 launcher.intent.IntentStore,
@@ -283,7 +302,7 @@ class WorkerLaunchTests(unittest.TestCase):
             )
             with patch("sys.stdout", output):
                 status = cli.main(self.args, installation=self.install)
-            self.assertEqual(audit.call_count, 0 if successor else 1)
+            self.assertEqual(audit.call_count, int(not successor) + int(selected_compatibility in {"runner", "supported"}))
         return status, json.loads(output.getvalue())
 
     def test_cli_first_launch_uses_bootstrap_audit_and_fences_exact_effects(self):
@@ -303,6 +322,22 @@ class WorkerLaunchTests(unittest.TestCase):
         self.assertEqual(self.calls, ["volume", "create", "start", "admit"])
         self.assertEqual(self.on_disk()["predecessors"][0]["container_id"], OLD_CID)
         self.assertNotIn("bootstrap_audit_sha256", self.on_disk())
+
+    def test_mixed_versions_refuse_selected_launch_before_any_durable_effect(self):
+        for component in ("map", "runner"):
+            with self.subTest(component=component):
+                status, reply = self.exercise(selected_compatibility=component)
+                self.assertEqual((status, reply["state"]), (1, "held"), reply)
+                self.assertEqual(reply["failure_phase"], f"selected_job_{component}_compatibility")
+                self.assertEqual(self.calls, [])
+                self.assertEqual(list(self.f.records.directory.glob("*.intent.json")), [])
+                self.assertFalse((self.public / RUNTIME_ID).exists())
+
+    def test_compatible_selected_launch_keeps_the_exact_policy(self):
+        status, reply = self.exercise(selected_compatibility="supported")
+        self.assertEqual((status, reply["state"]), (0, "enabled"), reply)
+        self.assertEqual(self.calls, ["volume", "create", "start", "admit"])
+        self.assertEqual(self.on_disk()["registration_policy"]["limits"]["selected_job_id"], RUNTIME_ID)
 
     def test_lost_create_reply_holds_without_start_or_admission(self):
         self.mode = "create"

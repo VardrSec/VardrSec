@@ -52,6 +52,8 @@ FAILURE_PHASES = frozenset(
         "onboarding",
         "launch_inputs",
         "launch_preflight",
+        "selected_job_map_compatibility",
+        "selected_job_runner_compatibility",
         "launch_core_inventory",
         "launch_state_inventory",
         "launch_network_inventory",
@@ -182,6 +184,8 @@ def parser():
             action.add_argument("--allow-plaintext-key", action="store_true",
                                 help="Explicitly accept the restricted Runner API key in its protected Docker state")
         if name == "start":
+            action.add_argument("--job-id", type=runtime_id,
+                                help="Restrict this launch to one signed managed job")
             action.add_argument("--max-attempts")
             action.add_argument("--idle-timeout-seconds", type=int)
         if name == "job-review":
@@ -527,17 +531,20 @@ def _enable_options(args):
     protocol = getattr(args, "protocol", "persistent-v3")
     maximum = getattr(args, "max_attempts", None)
     idle = getattr(args, "idle_timeout_seconds", None)
+    selected_job = getattr(args, "job_id", None)
     if protocol == "persistent-v3":
         import worker_host_persistent
 
         require(args.expires_in is None)
-        selected_limits = worker_host_persistent.limits(
-            {"max_attempts": maximum, "idle_timeout_seconds": idle}
-        )
+        limits = {"max_attempts": maximum, "idle_timeout_seconds": idle}
+        if selected_job is not None:
+            require(maximum in (None, "1"))
+            limits.update(max_attempts="1", selected_job_id=runtime_id(selected_job))
+        selected_limits = worker_host_persistent.limits(limits)
         admission_options = {"protocol": protocol, "limits": selected_limits}
         observer_options = {"protocol": protocol}
     else:
-        require(protocol in {"finite-v2", "legacy-v1"} and idle is None)
+        require(protocol in {"finite-v2", "legacy-v1"} and idle is None and selected_job is None)
         expiry = 900 if args.expires_in is None else args.expires_in
         require(type(expiry) is int and 60 <= expiry <= 604800)
         if protocol == "finite-v2":

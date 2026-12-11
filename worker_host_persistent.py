@@ -46,12 +46,20 @@ def decimal(value, *, minimum=0):
 
 def limits(value):
     host.require(
-        type(value) is dict and set(value) == {"max_attempts", "idle_timeout_seconds"}
+        type(value) is dict
+        and set(value) - {"selected_job_id"} == {"max_attempts", "idle_timeout_seconds"}
     )
     maximum, idle = value["max_attempts"], value["idle_timeout_seconds"]
     if maximum is not None:
         decimal(maximum, minimum=1)
     host.require(idle is None or (type(idle) is int and 1 <= idle <= 86400))
+    if "selected_job_id" in value:
+        job_id = value["selected_job_id"]
+        host.require(
+            maximum == "1"
+            and type(job_id) is str
+            and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", job_id) is not None
+        )
     return dict(value)
 
 
