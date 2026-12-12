@@ -430,3 +430,40 @@ jobs:
     needs: guides
     if: ${{ !cancelled() && (needs.guides.outputs.run_compose != 'false' || (github.event_name != 'workflow_dispatch' && needs.guides.outputs.run_images != 'false')) && (github.event_name != 'workflow_dispatch' || inputs.unit_only != true) }}
     uses: ./.github/workflows/component-inputs.yml
+
+  result:
+    name: Compose acceptance result
+    if: ${{ always() && github.event_name == 'pull_request' }}
+    needs: [guides, python-compatibility, certificate-renewal, installation-fixtures, component-inputs, database, candidate-validation]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require successful selected acceptance checks
+        env:
+          JOBS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+
+          jobs = json.loads(os.environ["JOBS"])
+          guides = jobs["guides"]
+          selection = guides["outputs"]
+          compose = selection.get("run_compose") != "false"
+          images = selection.get("run_images") != "false"
+          remote_candidate = (compose or images) and selection.get("local_first") != "true"
+          required = {
+              "guides": True,
+              "python-compatibility": selection.get("run_python") != "false",
+              "certificate-renewal": compose,
+              "installation-fixtures": compose,
+              "component-inputs": compose or images,
+              "database": remote_candidate,
+              "candidate-validation": remote_candidate,
+          }
+          failed = [name for name, job in jobs.items()
+                    if job["result"] not in ("success", "skipped")
+                    or required[name] and job["result"] != "success"]
+          if failed:
+              raise SystemExit("Acceptance checks failed: " + ", ".join(failed))
+          PY
