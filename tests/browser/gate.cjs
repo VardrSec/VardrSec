@@ -25,6 +25,7 @@ async function composer(page) {
 (async () => {
   const cases = JSON.parse(process.env.FIXTURE_CASES);
   const engagement = process.env.FIXTURE_ENGAGEMENT;
+  const origin = process.env.FIXTURE_ORIGIN;
   const db = `${process.env.HOME}/.pki/nssdb`;
   fs.mkdirSync(db, {recursive: true});
   execFileSync('certutil', ['-N', '--empty-password', '-d', `sql:${db}`]);
@@ -45,7 +46,7 @@ async function composer(page) {
     };
     const waitSaved = (suffix, method) => page.waitForResponse(r => r.url().endsWith(suffix) && r.request().method() === method && r.ok());
     await page.locator('nav').getByRole('button', {name:/Scope$/}).click();
-    await page.getByText('Value', {exact:true}).first().locator('xpath=following-sibling::input').fill(process.env.FIXTURE_ORIGIN);
+    await page.getByText('Value', {exact:true}).first().locator('xpath=following-sibling::input').fill(origin);
     await page.getByText('Kind', {exact:true}).first().locator('xpath=following-sibling::input').fill('url');
     const scoped = waitSaved(`/engagements/${engagement}/scope/in`, 'POST');
     await page.getByRole('button', {name:'Add In-Scope Asset',exact:true}).click();
@@ -75,7 +76,7 @@ async function composer(page) {
     await page.getByLabel('Draft source').selectOption('openapi');
     await page.getByLabel('OpenAPI document', {exact:true}).fill(JSON.stringify({
       openapi: '3.1.0', info: {title:'Disposable authorization target',version:'1.0'},
-      servers: [{url:'http://gate-fixture:8080'}],
+      servers: [{url:origin}],
       paths: {'/vulnerable/records/42': {get: {responses: {'200': {description:'Fixture'}}}}},
     }));
     await page.getByRole('button', {name:'Generate draft cases',exact:true}).click();
@@ -110,7 +111,7 @@ async function composer(page) {
       const queued = page.waitForResponse(r => r.url().endsWith(`/engagements/${engagement}/jobs`) && r.request().method() === 'POST');
       await page.getByRole('button', {name:'Queue Job',exact:true}).click();
       const response = await queued;
-      assert(response.ok());
+      assert(response.ok(), "Queue " + scenario + " returned HTTP " + response.status());
       const job = await response.json();
       assert.equal(job.status, 'pending');
       const panel = page.getByRole('heading', {name:'API assessment & execution evidence',exact:true}).locator('..');

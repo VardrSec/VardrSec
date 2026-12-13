@@ -26,7 +26,8 @@ PROJECT = "vardrsec-compose-review"
 ARTIFACTS = ROOT / "artifacts" / "installed-gate"
 TARGET = f"{PROJECT}-gate-fixture"
 BROWSER = f"{PROJECT}-gate-browser"
-ORIGIN = "http://gate-fixture:8080"
+TARGET_HOST = "gate-fixture.test"
+ORIGIN = f"http://{TARGET_HOST}:8080"
 CANARIES = ("disposable-private-response-canary", "disposable-response-cookie-canary")
 
 
@@ -413,7 +414,7 @@ def run_gate_workflow(compose, request, key, password):
             "--network",
             network_id,
             "--network-alias",
-            "gate-fixture",
+            TARGET_HOST,
             "--read-only",
             "--cap-drop=ALL",
             "--security-opt=no-new-privileges:true",
@@ -816,7 +817,7 @@ def run_mapless_workflow():
     started, complete = False, False
     try:
         docker("run", "-d", "--rm", "--name", target, "--network", project + "_runner",
-               "--network-alias", "gate-fixture", "--user", "10001:10001", "--read-only",
+               "--network-alias", TARGET_HOST, "--user", "10001:10001", "--read-only",
                "--cap-drop=ALL", "--security-opt=no-new-privileges:true", "--mount",
                f"type=bind,source={ROOT / 'tests/gate'},target=/fixture,readonly",
                *[part for name in tokens for part in ("-e", name)], "--entrypoint", "python",

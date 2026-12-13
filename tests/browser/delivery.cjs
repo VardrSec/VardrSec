@@ -101,7 +101,7 @@ async function confirm(page, base, evidenceId, jobId) {
   const form = panel(page, 'Add Finding');
   await form.getByText('Title', {exact:true}).locator('..').getByRole('textbox').fill(TITLE);
   await form.getByText('Status', {exact:true}).locator('..').getByRole('combobox').selectOption('triaged');
-  await form.getByText('Asset', {exact:true}).locator('..').getByRole('textbox').fill('http://gate-fixture:8080/verification/write');
+  await form.getByText('Asset', {exact:true}).locator('..').getByRole('textbox').fill(new URL("/verification/write", process.env.FIXTURE_ORIGIN).href);
   for (const [i, text] of ['A peer changed an owner record; independently verified.', 'Replay the reviewed installed write case.', 'Unauthorized record modification.', 'Enforce ownership before mutation.'].entries()) {
     await form.locator('textarea').nth(i).fill(text);
   }
