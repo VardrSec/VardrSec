@@ -197,6 +197,28 @@ class RecoveryTests(unittest.TestCase):
             self.assertFalse((root / "restored").exists())
             command.assert_not_called()
 
+    def test_restore_uses_private_snapshot_after_validation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            backup = root / "backup"
+            backup.mkdir()
+            self.snapshot(backup)
+            original = (backup / "compose.yaml").read_bytes()
+            validate = recovery.validate
+
+            def replace_source_after_validation(staging):
+                metadata = validate(staging)
+                (backup / "compose.yaml").write_bytes(b"changed fixture")
+                return metadata
+
+            def restore_verified(staging, metadata, destination, project, rehearsal_port):
+                self.assertEqual((staging / "compose.yaml").read_bytes(), original)
+
+            with patch.object(recovery, "validate", side_effect=replace_source_after_validation), \
+                 patch.object(recovery, "_restore", side_effect=restore_verified) as consume:
+                recovery.restore(root, backup, root / "restored", "vardrsec-restore-fixture")
+            consume.assert_called_once()
+
     def test_existing_restore_resources_are_preserved(self):
         with (
             tempfile.TemporaryDirectory() as directory,

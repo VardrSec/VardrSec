@@ -5,13 +5,14 @@ import hashlib
 import io
 import json
 import os
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 import re
 import secrets
 import shutil
 import stat
 import subprocess
 import tarfile
+import tempfile
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
@@ -83,6 +84,74 @@ def digest(path):
         for chunk in iter(lambda: source.read(1024 * 1024), b""):
             value.update(chunk)
     return value.hexdigest()
+
+
+@contextmanager
+def open_input_directory(path):
+    """Keep a selected directory stable while reading its input entries."""
+    if os.name != "nt":
+        descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            yield descriptor
+        finally:
+            os.close(descriptor)
+        return
+
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel.CreateFileW
+    create.argtypes = (
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+        wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+    )
+    create.restype = wintypes.HANDLE
+    close = kernel.CloseHandle
+    close.argtypes = (wintypes.HANDLE,)
+    close.restype = wintypes.BOOL
+    # Open the directory itself and omit FILE_SHARE_DELETE to prevent a rename
+    # or replacement while Python opens its children.
+    handle = create(str(path), 0x80, 0x3, None, 3, 0x02200000, None)
+    if handle == ctypes.c_void_p(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        info = (wintypes.DWORD * 2)()
+        attributes = kernel.GetFileInformationByHandleEx
+        attributes.argtypes = (wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD)
+        attributes.restype = wintypes.BOOL
+        if not attributes(handle, 9, ctypes.byref(info), ctypes.sizeof(info)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        if not info[0] & 0x10 or info[0] & 0x400:
+            raise ValueError("Expected a directory without a reparse point")
+        yield None
+    finally:
+        close(handle)
+
+
+@contextmanager
+def open_regular(path, *, directory_fd=None):
+    """Open the checked regular file once and expose only that descriptor."""
+    if directory_fd is None:
+        before = os.lstat(path)
+    else:
+        before = os.stat(path, dir_fd=directory_fd, follow_symlinks=False)
+    if (not stat.S_ISREG(before.st_mode) or before.st_nlink != 1
+            or getattr(before, "st_file_attributes", 0) & 0x400):
+        raise ValueError("Expected a single-link regular input file")
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    flags |= getattr(os, "O_NONBLOCK", 0)
+    descriptor = os.open(path, flags, dir_fd=directory_fd)
+    with os.fdopen(descriptor, "rb") as source:
+        opened = os.fstat(source.fileno())
+        if not os.path.samestat(before, opened) or opened.st_nlink != 1:
+            raise ValueError("Input file changed before staging")
+        yield source
+        after = os.fstat(source.fileno())
+        if (after.st_size, after.st_mtime_ns, after.st_ctime_ns) != (
+            opened.st_size, opened.st_mtime_ns, opened.st_ctime_ns
+        ):
+            raise ValueError("Input file changed during staging")
 
 
 def private_write(path, data):
@@ -795,9 +864,49 @@ def rehearsal_configuration(port):
     return env, services
 
 
+@contextmanager
+def staged_snapshot(backup_path, directory):
+    """Copy untrusted input before validating the exact bytes used by recovery."""
+    with (
+        tempfile.TemporaryDirectory(prefix=".vardrsec-snapshot-", dir=directory) as temporary,
+        open_input_directory(backup_path) as directory_fd,
+    ):
+        staging = Path(temporary)
+
+        def selected_file(name):
+            path = backup_path / name if directory_fd is None else name
+            return open_regular(path, directory_fd=directory_fd)
+
+        with selected_file("snapshot.json") as source:
+            raw = source.read(1024 * 1024 + 1)
+        if len(raw) > 1024 * 1024:
+            raise ValueError("Snapshot manifest exceeds its size limit")
+        metadata = json.loads(raw)
+        if not isinstance(metadata, dict) or not isinstance(metadata.get("files"), dict):
+            raise ValueError("Unsupported or incomplete snapshot")
+        scripts = snapshot_files(metadata.get("schema_version"), metadata=metadata)
+        candidates = set(scripts) | {"database.dump", "images.tar.gz"}
+        candidates.update(f"{name}.tar.gz" for name in VOLUMES)
+        if not set(metadata["files"]) <= candidates:
+            raise ValueError("Unsupported snapshot file")
+        private_write(staging / "snapshot.json", raw)
+        for name in sorted(metadata["files"]):
+            with selected_file(name) as source:
+                descriptor = os.open(staging / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(descriptor, "wb") as output:
+                    shutil.copyfileobj(source, output, length=1024 * 1024)
+        yield staging, validate(staging)
+
+
 def restore(root, backup_path, destination, project, *, rehearsal_port=None):
     backup_path, destination = backup_path.resolve(), destination.resolve()
-    metadata = validate(backup_path)
+    if destination.exists():
+        raise ValueError("Restore destination must not exist")
+    with staged_snapshot(backup_path, destination.parent) as (verified, metadata):
+        _restore(verified, metadata, destination, project, rehearsal_port)
+
+
+def _restore(backup_path, metadata, destination, project, rehearsal_port):
     if not re.fullmatch(r"vardrsec-restore-[a-z0-9][a-z0-9-]{0,40}", project):
         raise ValueError("Use a separate vardrsec-restore-NAME project")
     if destination.exists():

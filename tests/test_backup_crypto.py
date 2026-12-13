@@ -89,7 +89,8 @@ class EncryptionTests(unittest.TestCase):
             for name in recovery.TRUST_HELPERS:
                 (source / name).write_text("# synthetic " + name)
             for name in (recovery.FULL_FILES + recovery.LAUNCHER_FILES + recovery.TRUST_HELPERS
-                         + recovery.COMMAND_HELPERS + recovery.UNINSTALL_FILES):
+                         + recovery.COMMAND_HELPERS + recovery.UNINSTALL_FILES
+                         + recovery.ONBOARDING_FILES + recovery.DIAGNOSTIC_FILES):
                 if not (source / name).exists():
                     (source / name).write_bytes((Path(recovery.__file__).parent / name).read_bytes())
                 metadata["files"][name] = recovery.digest(source / name)

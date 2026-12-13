@@ -264,8 +264,11 @@ def uninstall(root, args):
             print("Uninstall cancelled.")
             return
     certificate, matches_proxy_export = verified_ca(docker, exported, args.ca_sha256, command)
+    # A copied checkout can contain another installation's public certificate.
+    # Orphan proof requires the operator's independently recorded fingerprint.
+    verified_orphan_ca = matches_proxy_export and args.ca_sha256 is not None
     if docker:
-        uninstall_docker.authorize(root, project, docker, verified_orphan_ca=matches_proxy_export, run=run_docker)
+        uninstall_docker.authorize(root, project, docker, verified_orphan_ca=verified_orphan_ca, run=run_docker)
     if _connection_record(root) != connection:
         raise ValueError("Runner connection changed since the preview. Run uninstall again.")
     if connection is not None:
@@ -277,16 +280,13 @@ def uninstall(root, args):
             raise ValueError("Runner connection cleanup did not finish; installation retained.")
         files = replace(files, files=tuple(name for name in files.files
                                           if name != uninstall_files.CONNECTION_FILE))
-    if certificate is not None:
-        if args.remove_ca_trust:
-            uninstall_trust.remove_trust(certificate)
-        # Remove the local export before dismantling the proxy,
-        # so a subsequent retry never needs proof from an already deleted volume.
-        if exported is not None:
-            (root / "trust" / "root.crt").unlink()
-            files = replace(files, files=tuple(name for name in files.files if name != "trust/root.crt"))
+    if certificate is not None and args.remove_ca_trust:
+        uninstall_trust.remove_trust(certificate)
     if docker:
-        uninstall_docker.remove(root, project, expected=docker, run=run_docker)
+        uninstall_docker.remove(root, project, expected=docker, verified_orphan_ca=verified_orphan_ca, run=run_docker)
+    if certificate is not None and exported is not None:
+        (root / "trust" / "root.crt").unlink()
+        files = replace(files, files=tuple(name for name in files.files if name != "trust/root.crt"))
     for package in packages:
         uninstall_files.remove_pipx_package(package)
     if launchers or packages:

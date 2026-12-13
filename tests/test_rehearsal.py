@@ -34,9 +34,12 @@ class RehearsalTests(unittest.TestCase):
         )}
         (backup / ".env").write_text("".join(f"{k}={v}\n" for k, v in self.live.items()))
         (backup / "database.dump").touch()
-        (backup / "snapshot.json").touch()
         baseline = {s: "sha256:" + "a" * 64 for s in recovery.SERVICES}
-        metadata = {"schema_version": 5, "images": baseline, "database": "test"}
+        metadata = {
+            "schema_version": 5, "images": baseline, "database": "test",
+            "files": {path.name: recovery.digest(path) for path in backup.iterdir()},
+        }
+        (backup / "snapshot.json").write_text(json.dumps(metadata), encoding="utf-8")
         with ExitStack() as stack:
             for function, value in {
                 "validate": metadata, "snapshot_files": (".env", "Caddyfile", "compose.yaml"),

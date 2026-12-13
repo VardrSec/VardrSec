@@ -12,7 +12,8 @@ import recovery
 
 ALLOWED = (
     set(recovery.FULL_FILES) | set(recovery.MAPLESS_FILES) | set(recovery.LAUNCHER_FILES)
-    | set(recovery.ONBOARDING_FILES) | set(recovery.TRUST_HELPERS)
+    | set(recovery.ONBOARDING_FILES) | set(recovery.DIAGNOSTIC_FILES)
+    | set(recovery.TRUST_HELPERS)
     | set(recovery.COMMAND_HELPERS) | set(recovery.UNINSTALL_FILES) | set(recovery.REPORTING_FILES)
     | set(recovery.CONNECTION_FILES)
     | {"snapshot.json", "database.dump", "images.tar.gz"}
@@ -53,7 +54,8 @@ def encrypted_backup(root, destination, recipient):
         staging = Path(temporary)
         staging.chmod(0o700)
         recovery.backup(root, staging / "bundle")
-        seal(staging / "bundle", destination, recipient, announce=False)
+        bundle = staging / "bundle"
+        _seal(bundle, destination, recipient, recovery.validate(bundle), announce=False)
     print(
         "Encrypted backup completed; private plaintext staging removed. Applications remain stopped."
     )
@@ -61,8 +63,15 @@ def encrypted_backup(root, destination, recipient):
 
 def seal(source, destination, recipient, *, announce=True):
     source, destination = source.resolve(), destination.resolve()
+    if destination.exists():
+        raise FileExistsError(destination)
+    check_recipient(recipient)
+    with recovery.staged_snapshot(source, destination.parent) as (verified, metadata):
+        _seal(verified, destination, recipient, metadata, announce=announce)
+
+
+def _seal(source, destination, recipient, metadata, *, announce):
     executable = check_recipient(recipient)
-    metadata = recovery.validate(source)
     descriptor = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
         with os.fdopen(descriptor, "wb") as output, tempfile.TemporaryFile() as errors:

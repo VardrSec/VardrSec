@@ -1147,6 +1147,31 @@ def runner_invocation(arguments):
     return flags, rest
 
 
+def _stage_runner_inputs(inputs, staged, *, controlled):
+    from recovery import open_input_directory, open_regular
+
+    with open_input_directory(inputs) as directory_fd:
+        names = os.listdir(inputs if directory_fd is None else directory_fd)
+        if controlled and set(names) != {
+            "approval.json", "contract.json", "plan.json", "case.json", "execution.json", "trust.json"
+        }:
+            raise ValueError("Controlled input must contain exactly the six public authorization documents")
+        for name in names:
+            if name in ("signing.key", "authority.json"):
+                raise ValueError("Private issuer files are not execution inputs")
+            path = inputs / name if directory_fd is None else name
+            limit = 16 * 1024 * 1024
+            with open_regular(path, directory_fd=directory_fd) as source:
+                if os.fstat(source.fileno()).st_size > limit:
+                    raise ValueError("Runner input exceeds 16 MiB")
+                data = source.read(limit + 1)
+            if len(data) > limit:
+                raise ValueError("Runner input exceeds 16 MiB")
+            destination = staged / name
+            destination.write_bytes(data)
+            destination.chmod(0o644)
+
+
 def stage_network_grant(source, destination):
     source = source.expanduser()
     info = source.lstat()
@@ -1795,23 +1820,10 @@ def invoke_runner(args, *, receipt_match=None, ordinary_receipt_match=None):
             inputs = inputs.expanduser().resolve(strict=True)
             if not inputs.is_dir():
                 raise ValueError("Input directory does not exist")
-            entries = list(inputs.iterdir())
-            if controlled and {p.name for p in entries} != {
-                "approval.json", "contract.json", "plan.json", "case.json", "execution.json", "trust.json"
-            }:
-                raise ValueError("Controlled input must contain exactly the six public authorization documents")
             staged = Path(private) / "inputs"
             staged.mkdir(mode=0o755)
             staged.chmod(0o755)
-            for source in entries:
-                info = source.lstat()
-                if (not stat.S_ISREG(info.st_mode) or source.is_symlink() or info.st_nlink != 1
-                        or getattr(info, "st_file_attributes", 0) & 0x400 or info.st_size > 16 * 1024 * 1024
-                        or source.name in ("signing.key", "authority.json")):
-                    raise ValueError("Select a flat directory of regular input documents; private issuer files are not execution inputs")
-                destination = staged / source.name
-                destination.write_bytes(source.read_bytes())
-                destination.chmod(0o644)
+            _stage_runner_inputs(inputs, staged, controlled=controlled)
             if wants_recovery:
                 from runner_connection import binding_for_observer, observe, _binding_digest
 

@@ -89,7 +89,7 @@ class UninstallTests(unittest.TestCase):
 
                 self.untrust.assert_not_called()
                 project = "original" if selected == "original" else "vardrsec-restore-copy"
-                self.remove_docker.assert_called_with(target, project, expected=self.docker, run=ANY)
+                self.remove_docker.assert_called_with(target, project, expected=self.docker, verified_orphan_ca=ANY, run=ANY)
                 self.assertFalse((target / ".env").exists())
                 self.assertFalse((target / "trust/root.crt").exists())
                 self.assertEqual((survivor / ".env").read_bytes(), survivor_env)
@@ -187,7 +187,7 @@ class UninstallTests(unittest.TestCase):
             self.cli("--yes", "--remove-ca-trust")
         self.untrust.assert_called_once_with(self.der)
         self.assertTrue(self.env.exists())
-        self.assertFalse(self.cert.exists())
+        self.assertTrue(self.cert.exists())
         self.cli("--yes", "--remove-ca-trust")
         self.assertFalse(self.env.exists())
         self.assertFalse(self.trust.exists())
