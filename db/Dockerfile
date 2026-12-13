@@ -48,8 +48,8 @@ RUN python3 qualification/kerberos-vm/run.py --source-only --work /work/qualific
 
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS openssl-package-build
 WORKDIR /work
-ADD --checksum=sha256:a8c0d28a529ca480f9f36cf5792e2cd21984552a3c8e4aa11a24aa31aeac98e8 https://deb.debian.org/debian-security/pool/updates/main/o/openssl/openssl_3.5.7.orig.tar.gz ./
-ADD --checksum=sha256:d3d082bee3f658c31db53af625eceecf29d777c7010394bed5787ebcc98abdf2 https://deb.debian.org/debian-security/pool/updates/main/o/openssl/openssl_3.5.7.orig.tar.gz.asc ./
+ADD --checksum=sha256:a8c0d28a529ca480f9f36cf5792e2cd21984552a3c8e4aa11a24aa31aeac98e8 https://snapshot.debian.org/file/53d331880fbde8e6fe25870d5325a61201f6264d openssl_3.5.7.orig.tar.gz
+ADD --checksum=sha256:d3d082bee3f658c31db53af625eceecf29d777c7010394bed5787ebcc98abdf2 https://snapshot.debian.org/file/9408998095f984b36591732286ef1df1ba7ce492 openssl_3.5.7.orig.tar.gz.asc
 COPY openssl/ ./
 RUN echo '4f069d916c8d0ba5ad594880b52edbf082332b9c93326bbbf12949bee5893010  openssl_3.5.7-1~deb13u3+vardr2.dsc' | sha256sum -c - \
     && apt-get update && apt-get install -y --no-install-recommends build-essential dpkg-dev fakeroot debhelper libzstd-dev zlib1g-dev ca-certificates \

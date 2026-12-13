@@ -5,7 +5,6 @@ import json
 import os
 from pathlib import Path
 import re
-import stat
 import subprocess
 
 from installation_mode import read_mode, _read
@@ -208,6 +207,11 @@ def authorize(root, project, expected, *, verified_orphan_ca=False, run=_docker)
     path = root / RETRY
     scope = {"root": str(root), "project": project, "daemon": expected.daemon}
     bindings = [list(row) for row in expected.bindings]
+    proven_orphan = verified_orphan_ca and expected.proxy_volume and not (root / "restore-receipt.json").exists()
+    orphan_error = ("No container binds these Docker resources to this checkout. "
+                    "Select the installation's original local Docker engine before uninstalling.")
+    if not expected.containers and (expected.volumes or expected.networks or expected.images) and not proven_orphan:
+        raise ValueError(orphan_error)
     if os.path.lexists(path):
         receipt = _receipt(root)
         if (not isinstance(receipt, dict) or any(receipt.get(k) != v for k, v in scope.items())
@@ -220,19 +224,21 @@ def authorize(root, project, expected, *, verified_orphan_ca=False, run=_docker)
     frozen = any(os.path.lexists(root / name) for name in (".active-images.json", ".active-images.mapless.json"))
     orphaned = not expected.containers and (
         frozen or expected.volumes or expected.networks or (read_mode(root) == "mapless" and expected.images))
-    if orphaned and not (verified_orphan_ca and expected.proxy_volume and not (root / "restore-receipt.json").exists()):
-        raise ValueError("No container binds these Docker resources to this checkout. "
-                         "Select the installation's original local Docker engine before uninstalling.")
+    if orphaned and not proven_orphan:
+        raise ValueError(orphan_error)
     if bindings or expected.containers:
         save(path, {**scope, "bindings": bindings, "containers": list(expected.containers)})
 
 
 def _receipt(root):
-    path = root / RETRY
-    info = path.lstat()
-    if not stat.S_ISREG(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
-        raise ValueError("The uninstall retry receipt must be a regular file.")
-    return json.loads(path.read_text(encoding="utf-8"))
+    from recovery import open_regular
+
+    maximum = 128 * 1024
+    with open_regular(root / RETRY) as source:
+        data = source.read(maximum + 1)
+    if len(data) > maximum:
+        raise ValueError("The uninstall retry receipt is too large.")
+    return json.loads(data)
 
 
 def retry_project(root):
@@ -246,13 +252,15 @@ def retry_project(root):
     return record["project"]
 
 
-def remove(root, project, *, expected, run=_docker):
+def remove(root, project, *, expected, verified_orphan_ca=False, run=_docker):
     """Recheck ownership after confirmation. On failure re-plan from remaining resources."""
     root = Path(root).resolve(strict=True)
-    authorize(root, project, expected, run=run)
+    authorize(root, project, expected, verified_orphan_ca=verified_orphan_ca, run=run)
     if expected.containers:
         run(root, "container", "rm", "--force", "--volumes", *expected.containers)
-    for kind, name, identifier in expected.bindings:
+    # Keep the proxy CA available as independent retry proof until teardown ends.
+    bindings = sorted(expected.bindings, key=lambda row: row[0] == "volume" and row[1] == expected.proxy_volume)
+    for kind, name, identifier in bindings:
         if kind == "volume":
             if _inspect(root, run, kind, name, [".CreatedAt"])[0] != identifier:
                 raise ValueError(f"Volume {name} changed during uninstall.")

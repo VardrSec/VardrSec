@@ -108,7 +108,8 @@ class UninstallDockerTests(unittest.TestCase):
         self.remove(preview)
         self.assertEqual(list(self.engine.volumes), ["external-key"])
         self.assertFalse(self.engine.images or self.engine.containers or self.engine.networks)
-        self.assertEqual(self.engine.mutations[-1], ("image", ("--no-prune", preview.images[0])))
+        self.assertIn(("image", ("--no-prune", preview.images[0])), self.engine.mutations)
+        self.assertEqual(self.engine.mutations[-1], ("volume", ("demo_proxy-data",)))
         self.remove(self.plan())
 
     def test_project_collision_and_shared_volume_or_network_refuse_before_removal(self):
@@ -150,7 +151,7 @@ class UninstallDockerTests(unittest.TestCase):
         preview = self.plan()
         self.assertEqual(preview.images, (alias,))
         self.remove(preview)
-        self.assertEqual(self.engine.mutations[-1], ("image", ("--no-prune", alias)))
+        self.assertIn(("image", ("--no-prune", alias)), self.engine.mutations)
 
     def test_changed_daemon_and_recreated_volume_require_new_preview(self):
         preview = self.plan()
@@ -172,7 +173,7 @@ class UninstallDockerTests(unittest.TestCase):
         self.assertEqual(preview.proxy_volume, "demo_proxy-data")
         self.assertTrue((self.root / uninstall.RETRY).exists())
         self.engine.fail = None
-        self.remove(preview)
+        uninstall.remove(self.root, "demo", expected=preview, verified_orphan_ca=True, run=self.engine.run)
         self.assertFalse(self.plan().volumes)
         self.assertTrue((self.root / uninstall.RETRY).exists())
 
@@ -187,7 +188,7 @@ class UninstallDockerTests(unittest.TestCase):
             self.assertEqual(command, ("docker", "--host", "npipe:////./pipe/example"))
             run.assert_called_with(self.root, "info", "--format", "{{.OSType}}", command=command)
 
-    def test_unbound_orphans_require_live_ca_match_or_an_existing_retry_proof(self):
+    def test_unbound_orphans_require_live_ca_match_even_with_a_retry_receipt(self):
         self.engine.containers.clear()
         preview = self.plan()
         with self.assertRaisesRegex(ValueError, "No container binds"):
@@ -195,9 +196,11 @@ class UninstallDockerTests(unittest.TestCase):
         self.assertFalse(self.engine.mutations)
         self.assertFalse((self.root / uninstall.RETRY).exists())
         uninstall.authorize(self.root, "demo", preview, verified_orphan_ca=True, run=self.engine.run)
+        with self.assertRaisesRegex(ValueError, "No container binds"):
+            self.remove(preview)
         self.engine.volumes["demo_proxy-data"][-1] = "replacement"
         with self.assertRaisesRegex(ValueError, "differ from the recorded"):
-            self.remove(self.plan())
+            uninstall.remove(self.root, "demo", expected=self.plan(), verified_orphan_ca=True, run=self.engine.run)
         self.assertFalse(self.engine.mutations)
 
     def test_valid_worker_and_worker_readiness_are_scoped_to_the_project(self):
