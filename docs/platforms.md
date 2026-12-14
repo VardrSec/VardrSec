@@ -20,13 +20,11 @@ the documented tested configuration.
 | Ubuntu 22.04 and other Linux distributions | Selected networking checks cover Ubuntu 22.04; that does not establish the complete installation and recovery path on these systems. |
 | macOS Docker Desktop; arm64 hosts/images | Integrated Full/Mapless installation and recovery coverage is not established. Native component support is separate. |
 
-Public [Full/Mapless installation and recovery results](https://github.com/VardrSec/VardrSec/pull/70)
-include Windows 11 Docker Desktop. The
-[Compose test run](https://github.com/VardrSec/VardrSec/actions/runs/49226997386)
-passed Ubuntu Full and Mapless installed workflows and Windows/Ubuntu Python
-compatibility checks with its recorded component pins. Hosted Windows Python
-checks are distinct from Docker Desktop installation tests; results apply to the
-operations and revisions tested.
+The [Compose checks](../.github/workflows/compose.yml) cover Ubuntu installed
+workflows and Windows/Ubuntu Python compatibility. Hosted Windows Python checks
+are distinct from Windows 11 Docker Desktop installation tests. Compatibility
+results apply to the operations, configurations and revisions tested, rather
+than every workflow on a listed host.
 
 Full's saved host credentials use Windows Credential Manager or, on Ubuntu,
 Secret Service with an unlocked desktop keyring. A missing or locked provider

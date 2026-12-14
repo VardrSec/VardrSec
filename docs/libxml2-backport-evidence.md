@@ -60,4 +60,4 @@ whitespace option to the input loader when enabled and disabled. CI verifies
 the exact applied source and patch hashes for both fixes and for the additional
 VardrSec dictionary caller guard. These tests use ordinary-sized inputs. Review
 the dictionary length and pool-growth arithmetic separately before deciding
-CVE-2026-86138. Historical receipts identify which checks actually ran.
+CVE-2026-86138. The build's retained test output identifies which checks actually ran.

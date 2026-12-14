@@ -80,8 +80,8 @@ address pools are exhausted, select an unused IPv4 `/24` with
 installation whose network creation was interrupted, use
 `python3 vardrsec.py start --runner-subnet SUBNET_CIDR`. The explicit selection is
 checked for overlap with existing Docker networks and retained with the installed
-project/image selection. Existing networks, including retained fixture networks,
-are left untouched; this option does not add a service or change Runner privileges.
+project/image selection. Existing networks are left untouched; this option does
+not add a service or change Runner privileges.
 
 ### Check Mapless readiness
 
@@ -217,10 +217,11 @@ Runner storage migrations and automatic Full/Mapless migration are not supported
 separate installations and explicit evidence export preserve data.
 
 This path supports the fixed HTTP Gate assessment and explicit finite Recon
-profile described below. The older Recon projection remains dormant; execution
-requires the separately compiled profile and verified managed tool bytes.
-Controlled execution across suspend/resume has not been verified. Broader Recon
-and independent benchmark validation are outside this workflow’s guarantees.
+profile described below. Recon execution requires the separately compiled
+profile and verified managed tool bytes. Controlled execution across
+suspend/resume has not been verified. Broader Recon pipelines are not supported
+by this workflow; its results do not establish independent detection or
+performance validation.
 
 ## Optional workflows
 
@@ -284,6 +285,5 @@ Keep transfer, issuer and controlled-execution options out of this command.
 
 The existing exclusive installation lock remains held for the session. Close the
 MCP client before canonical issuer, execution or maintenance commands. Concurrent
-MCP/canonical CLI operation is not claimed by this cohort; no new lock service or
-background execution authority is introduced. The ordinary CLI workflow does not
-require MCP.
+MCP/canonical CLI operation is unsupported. The metadata interface grants no
+background execution authority. The ordinary CLI workflow does not require MCP.

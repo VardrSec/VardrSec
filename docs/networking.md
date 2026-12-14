@@ -10,8 +10,8 @@ firewall and VPN configuration remain under the operator's control. See the
 
 | Situation | Status |
 | --- | --- |
-| Container connectivity outside the ordinary queue | Tool/network acceptance on Ubuntu 22.04/24.04 covered a synthetic Compose service, a shared private namespace and the host alias. Ordinary queue jobs have a separate network policy. |
-| Native Runner on the host talking to the Compose-hosted Map over trusted HTTPS | Covered by the [installation](installation.md) and trust acceptance |
+| Container connectivity outside the ordinary queue | Selected connections to a Compose service, a shared private namespace and the host alias have been tested on Ubuntu 22.04/24.04. Ordinary queue jobs have a separate network policy. |
+| Native Runner on the host talking to the Compose-hosted Map over trusted HTTPS | Follow the [installation instructions](installation.md) to enroll the installation CA and connect over verified HTTPS. |
 | Container Runner reaching a target **through a host VPN** | **Not verified.** Behavior depends on the VPN client, its routing mode and any kill-switch or firewall rules |
 | Split tunnelling, DNS policy, reconnect and kill-switch behavior | **Not verified** |
 | Raw-packet scan modes in the container | Unsupported. Tool processes run without Linux capabilities. |

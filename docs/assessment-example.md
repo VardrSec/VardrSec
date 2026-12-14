@@ -66,8 +66,8 @@ were respectively
 `40340adf7c81bd7ad3d3a5438c382839729965b0c3ad27bb6a10f33af0c72177`
 and `a8edacd6b27c507b728c85a4f784631e1fef0b1434f61e1ab6cbc723574bfb13`.
 The original report was retained rather than rewritten as if the defect had
-never existed. This page omits target addresses, account/job identifiers, raw
-response bodies and the private report exports.
+never existed. Published examples should omit target addresses, account/job
+identifiers and response data that are unnecessary for demonstrating the result.
 
 An unavailable baseline in the same fixture was `inconclusive`, with
 zero candidates; that was not a protection pass. This fixture establishes neither
