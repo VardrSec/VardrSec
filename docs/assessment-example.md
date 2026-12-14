@@ -22,9 +22,10 @@ execution, and resets the record as the owner before each actor. These fixture
 guarantees must not be assumed for a real application.
 
 The operator queues the reviewed case in Map and invokes Runner's existing
-`jobs run` flow. Queueing alone executes nothing. The ordinary manual workflow
-uses advisory scope/window checks and a stop-work refusal; separately enabled
-managed execution requires its existing per-job approval controls.
+`jobs run` flow. Queueing alone executes nothing. Follow the current
+[first-assessment walkthrough](installation.md#first-assessment-walkthrough) for
+queue policy checks and execution requirements. Separately enabled managed
+execution requires its existing per-job approval controls.
 
 ## Compare the response with the verified effect
 

@@ -12,12 +12,12 @@ after that path. Read the [support limits](limitations.md) first.
 
 ## 1. Install and create a workspace
 
-Ubuntu 24.04/amd64 is the only officially supported v0.1.0 Alpha configuration.
-The Windows 11 Docker Desktop installation path remains documented but is
-unqualified for this Alpha. Install Python 3.10+, Git, Docker and Compose 2.17+
-first, then check that Docker is running and accessible. Use a private directory
-outside synchronized folders.
-See [platforms](platforms.md) for experimental and unsupported environments.
+Windows 11 with Docker Desktop and Ubuntu 24.04 amd64 are tested Mapless deployment
+platforms. Both use Linux/amd64 containers; on Windows use Docker Desktop's WSL2
+backend with Linux containers selected. Install Python 3.10+, Git, Docker and
+Compose 2.17+ first, then check that Docker is running and accessible. Use a
+private directory outside synchronized folders. See [platforms](platforms.md)
+for test coverage and other environments.
 
 Create a separate clean checkout:
 
@@ -213,14 +213,14 @@ execution backup: retain it and keep a separately protected operator backup befo
 moving hosts. Restoring execution state does not issue new permission or replay a
 job. State-compatible Mapless image updates use the existing
 [controlled updater](updates.md#mapless-updates), leaving Runner stopped.
-Runner storage migrations and automatic Full/Mapless migration remain deferred;
+Runner storage migrations and automatic Full/Mapless migration are not supported by this updater;
 separate installations and explicit evidence export preserve data.
 
 This path supports the fixed HTTP Gate assessment and explicit finite Recon
 profile described below. The older Recon projection remains dormant; execution
 requires the separately compiled profile and verified managed tool bytes.
-Controlled execution across suspend/resume is not qualified. Broader Recon,
-independent benchmark validation are outside this workflow’s guarantees.
+Controlled execution across suspend/resume has not been verified. Broader Recon
+and independent benchmark validation are outside this workflow’s guarantees.
 
 ## Optional workflows
 

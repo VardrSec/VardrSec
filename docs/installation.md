@@ -21,10 +21,10 @@ first, then builds the four application images. See the
 
 ## 1. Check prerequisites and clone
 
-Ubuntu 24.04/amd64 is the only officially supported v0.1.0 Alpha configuration.
-The Windows 11 Docker Desktop installation path remains documented but is
-unqualified for this Alpha; macOS Docker Desktop is also deferred and
-unqualified. See [platforms](platforms.md) and [support limits](limitations.md).
+Windows 11 with Docker Desktop and Ubuntu 24.04 amd64 are tested Full deployment
+platforms. Both run Linux/amd64 containers; on Windows use Docker Desktop's WSL2
+backend with Linux containers selected. See [platforms](platforms.md) for test
+coverage and other environments, and read the [support limits](limitations.md).
 
 Install Git, Python 3.10+ and Docker with Compose 2.17+ first. Docker must be
 running and accessible to your account. Use a private local directory outside
@@ -393,11 +393,12 @@ The disposable Ubuntu installation check records a clean host before configurati
 source acquisition and builds, then verifies native curl rejection, explicit OS
 trust enrollment, ordinary HTTPS and rejection after exact certificate removal.
 The installed browser fixture independently uses a fresh, explicitly enrolled NSS
-profile. These checks do not replace the unfamiliar-user usability exercise.
+profile. Coverage is specific to those clients and trust stores.
 
 The native trust workflow exercises enrollment and
-removal on disposable hosted Windows/macOS machines. Full Docker Desktop/fresh-host
-application acceptance remains separate from those certificate-store checks.
+removal on disposable hosted Windows/macOS machines. Certificate-store checks do
+not establish complete application compatibility; see the
+[distribution platform coverage](platforms.md).
 
 Remove trust when retiring the installation: Windows `Remove-Item` on the exact
 recorded `Cert:\CurrentUser\Root\THUMBPRINT` (or `LocalMachine` when enrolled there);
@@ -483,10 +484,9 @@ provider leaves connection setup incomplete; no plaintext file fallback is used.
 Headless installations without Secret Service can use the explicit session-only
 automation route below. Provider prerequisites are checked before asking for a key.
 
-This preview's automated checks cover provider contracts and the local credential
-handoff. Native Windows Credential Manager, Ubuntu desktop-keyring behavior and
-Docker terminal integration still need qualification on their target hosts; see
-[support limits](limitations.md#platforms-and-networking).
+Saved credentials remain bound to the host account and installation. A successful
+provider check does not verify every desktop keyring, terminal or headless setup;
+see [support limits](limitations.md#platforms-and-networking).
 
 The checkout contains only `.runner-connection.json`, a nonsecret reference bound
 to the exact checkout path, Compose project, backend and CA fingerprint. It is
@@ -854,7 +854,7 @@ terminal for explicit execution, then returns to the browser for review.
 2. **Client, window and authorization.** On the engagement's Overview, use
    *Client & testing window* to create or link the client and set the window, and
    *Written authorization* to record who authorized the work and what it permits.
-   This manual workflow records scope and authorization; its scope/window checks are advisory (stop-work refuses execution). Controlled managed execution has separate enforced authorization checks; see [managed setup](local-managed-setup.md).
+   Map queue and claim enforce stop-work, recorded testing windows and target scope when scope rules exist. Legacy engagement and authorization status remains advisory. Controlled managed execution has additional signed authorization checks; see [managed setup](local-managed-setup.md).
 3. **Scope.** Open Scope and add the target as an in-scope asset.
 4. **Identities and cases.** Open Review → API Surface and generate draft cases from
    your OpenAPI document. Drafts are review-only: edit each access decision for
@@ -949,8 +949,8 @@ authorization, and explicitly queue and execute a new job. Managed execution
 requires a fresh review and approval; never reuse a spent bundle or approval.
 Compare the original and retest evidence, link both to the finding, and export
 the reviewed report. Redact credentials, private response data and identifying
-target details before sharing it. This is an operator procedure, not a claim
-that an unfamiliar-user session or independent validation has occurred.
+target details before sharing it. Completing the procedure does not independently
+validate a finding or prove coverage of every authorization rule.
 
 ## Updates and recovery boundary
 
@@ -967,11 +967,11 @@ Use the [backup and restore commands](recovery.md) to create a portable snapshot
 and verify it in a separate installation before any controlled upgrade. Restored
 applications remain stopped until credential review and explicit startup.
 
-Ubuntu 24.04/amd64 is the only officially supported v0.1.0 Alpha configuration.
-The Windows 11 Docker Desktop installation path remains available but is
-unqualified for this Alpha. Certificate lifetime coverage, broader tool/network
-modes and real VPN retain their documented [support limits](limitations.md).
-No image or release is published here.
+Use the [platform guide](platforms.md) for Windows 11 Docker Desktop and Ubuntu
+24.04 amd64 coverage. Long-term certificate behavior and broader tool/network
+modes, including real VPN routes, retain their documented [support limits](limitations.md).
+The current distribution manifest selects source builds; separately available
+component or database artifacts do not constitute a published Community distribution.
 
 ## Installation safeguards
 
@@ -1064,10 +1064,10 @@ Existing different/dirty source caches are preserved and refused as before; an
 existing Map cache is not inspected or changed by this selection. Bare `sources`
 continues preparing Map, Runner and Gate for Full.
 
-`install --mapless` now selects the standalone model in a clean checkout and
+`install --mapless` selects the standalone model in a clean checkout and
 persists the selection for build/start/stop/Runner/backup. Unmarked installations
 retain Full behavior. See the [standalone walkthrough](mapless.md) for private
-issuer custody, signed one-job execution and export. Compatible pins and actual
-Windows/Linux installed acceptance are tracked separately. Arguments after the
+issuer custody, signed one-job execution and export. The [platform guide](platforms.md)
+describes the tested hosts and the distinction from native components. Arguments after the
 `runner --` separator still belong to Runner. No automatic Full/Mapless state or
 authority migration is implied.

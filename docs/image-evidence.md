@@ -85,12 +85,12 @@ Output retains raw counts and `raw_vulnerability_gate`, and adds remaining
 counts, individual adjudications and the review-record hash. Exit 1 still means
 unreviewed blocking findings or an end-of-support OS remain. `clear_after_review`
 is distinct from raw `clear_at_scan_time`. Raw reports are never rewritten,
-database freshness and other checks still apply, and no review authorizes release.
+database freshness and other checks still apply.
 
 The command does not establish exploitability or absence of vulnerabilities.
 Review source advisories and component exposure before remediation. A clear
 vulnerability check covers only these frozen images at scan time; functional,
-network, certificate, provenance and other release gates remain separate.
+network, certificate and provenance checks require separate evidence.
 See Trivy's [SBOM](https://trivy.dev/docs/latest/guide/supply-chain/sbom/),
 [image CLI](https://trivy.dev/docs/latest/references/configuration/cli/trivy_image/)
 and [vulnerability coverage](https://trivy.dev/docs/latest/guide/scanner/vulnerability/)
@@ -106,7 +106,7 @@ database frozen. It reads an exported archive through a read-only bind mount;
 there is no Docker socket mount and no image or target execution. Version notices,
 dependency API lookup and implicit config/ignore files are disabled. No severity
 filter or unfixed-vulnerability suppression is used. Evidence is also rejected if any
-image's SBOM or package inventory contains `nmap` or `nmap-common`: Community Alpha packaging
+image's SBOM or package inventory contains `nmap` or `nmap-common`: the distribution
 excludes Nmap.
 
 Scanner containers have a read-only root filesystem, no capabilities,

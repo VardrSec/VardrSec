@@ -119,8 +119,8 @@ Updates never authorize jobs or mount the signing volume.
 Pre-application cancellation restores the baseline image and leaves Runner
 stopped. After application begins, restore the recorded backup into a separate
 installation. Retain the backup and stopped rehearsal; storage migrations require
-a separately reviewed procedure. Source implementation alone is not installed
-qualification.
+a separately reviewed procedure. Verify the candidate with the documented
+rehearsal before applying it to retained state.
 
 ## Failure and interruption
 
@@ -163,5 +163,7 @@ To exercise the rehearsal network boundary, set `VARDRSEC_TEST_REHEARSAL_IMAGE`
 to a locally available image with Python and run
 `python -m unittest discover -s tests -p test_rehearsal.py`. The test starts
 temporary listeners and checks connectivity from each candidate service.
-Fresh-host Windows/macOS browser trust, long-term certificate renewal, encrypted
-backup packaging and published release provenance remain separate release gates.
+These drills do not establish compatibility with every browser trust store,
+long-term certificate behavior or every cross-version restore. Follow the
+[platform coverage](platforms.md) and [encrypted backup requirements](encrypted-backups.md)
+for the selected installation.

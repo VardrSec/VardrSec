@@ -44,8 +44,8 @@ bounded entity-regression results and the tested library hash against the stoppe
 database image's native-file inventory. The runtime evidence must identify that
 same image and distribution commit and a completed export. A mismatch fails CI.
 The image-evidence job summary includes the verification receipt. This comparison
-does not execute the image, suppress a scanner finding, change the strict
-vulnerability gate, or grant release clearance.
+does not execute the image, suppress a scanner finding or change the strict
+vulnerability check.
 
 This establishes a reviewable source-to-package evidence chain, not independent
 binary reproducibility or complete runtime regression coverage. Fresh apt build

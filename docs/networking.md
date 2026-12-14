@@ -1,8 +1,10 @@
 # Networking and VPN guidance
 
 Ordinary queued jobs run through the Full launcher on a local Linux Docker
-Engine. It applies a packet filter inside the job's network namespace. Host
-routing, firewall and VPN configuration remain under the operator's control.
+Engine, either directly on Ubuntu or through Docker Desktop on Windows 11.
+It applies a packet filter inside the job's network namespace. Host routing,
+firewall and VPN configuration remain under the operator's control. See the
+[platform guide](platforms.md) for the tested container configurations.
 
 ## What is verified, and what is not
 

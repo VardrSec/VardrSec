@@ -30,7 +30,7 @@ registry source archive. `release_clearance` is always false. This does not veri
 that a wheel was built from that sdist, supply sources of all native libraries
 embedded in wheels, establish required relinking/replacement material, cover OS
 packages or Node dependencies, or establish license compatibility. Final runtime
-notice extraction and source reconciliation are separate release gates.
+notice extraction and source reconciliation require separate evidence.
 
 The pinned backend Dockerfile installs 17 direct requirements, but the examined
 API image contains 47 Python package identities. The requirements file has no
