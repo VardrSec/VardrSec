@@ -44,8 +44,8 @@ bounded entity-regression results and the tested library hash against the stoppe
 database image's native-file inventory. The runtime evidence must identify that
 same image and distribution commit and a completed export. A mismatch fails CI.
 The image-evidence job summary includes the verification receipt. This comparison
-does not execute the image, suppress a scanner finding, change the strict
-vulnerability gate, or grant release clearance.
+does not execute the image, suppress a scanner finding or change the strict
+vulnerability check.
 
 This establishes a reviewable source-to-package evidence chain, not independent
 binary reproducibility or complete runtime regression coverage. Fresh apt build
@@ -60,4 +60,4 @@ whitespace option to the input loader when enabled and disabled. CI verifies
 the exact applied source and patch hashes for both fixes and for the additional
 VardrSec dictionary caller guard. These tests use ordinary-sized inputs. Review
 the dictionary length and pool-growth arithmetic separately before deciding
-CVE-2026-86138. Historical receipts identify which checks actually ran.
+CVE-2026-86138. The build's retained test output identifies which checks actually ran.

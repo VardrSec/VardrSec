@@ -2,15 +2,17 @@
 
 This is source-built preview software, not a published Community release.
 Use the pinned component set and documented commands. A successful build or
-completed scan does not certify security, unrestricted platform support or
-release readiness.
+completed scan does not certify security or unrestricted platform support.
 
 ## Execution
 
 Normal startup is inert. Managed workers require explicit enablement, and each
 job still requires valid authorization and local credential grants. Availability
 is not execution authority. In the [manual Full walkthrough](installation.md#first-assessment-walkthrough),
-scope and testing-window checks are advisory; stop-work refuses execution.
+Map queue and claim enforce stop-work, recorded testing windows and configured
+target scope. Scope checks apply when scope rules exist; legacy engagement and
+authorization status remains advisory. These checks do not govern tools invoked
+directly outside Map or terminate an already running legacy process.
 The [managed Full workflow](local-managed-setup.md) enforces its signed Gate plan,
 credential grants, targets and finite budgets. It does not provide unrestricted
 unattended execution of all recon/scanner pipelines. The [Mapless workflow](mapless.md)
@@ -53,7 +55,7 @@ default; the job grant opens only its listed endpoints. The installation
 bridges remain inaccessible to target tools.
 
 Do not rely on controlled execution across host suspend/resume: that behavior is
-not qualified. A server-side stop cannot be assumed to reach a disconnected
+not verified. A server-side stop cannot be assumed to reach a disconnected
 worker immediately. Preserve uncertain execution records and use the supported
 reconciliation procedure; never replay or refund unknown work automatically.
 Stop separately enabled workers before stopping their control-plane services.
@@ -64,12 +66,12 @@ are not execution credentials and must remain outside the worker.
 
 ## Platforms and networking
 
-Ubuntu 24.04/amd64 is the only officially supported v0.1.0 Alpha configuration
-for the documented source-built Compose paths. Windows 11 Docker Desktop
-installation instructions are preserved, but that path is unqualified for this
-Alpha; macOS is deferred and unqualified. This is not operating-system
-provisioning or universal VPN certification. Split DNS, VPN routes, reconnect
-behavior and native fallback must be qualified for the actual environment. Do
+Windows 11 with Docker Desktop and Ubuntu 24.04 amd64 are tested for the
+source-built Full and Mapless Compose paths. See the [platform matrix](platforms.md)
+for configuration and test coverage. Integrated macOS and arm64 installation
+coverage is not established. The installer does not provision operating-system
+prerequisites. Split DNS, VPN routes, reconnect behavior and native fallback must
+be verified for the actual environment. Do
 not add a Docker socket, privileged container or disabled TLS verification as a
 workaround.
 
@@ -84,8 +86,9 @@ Retain partial results and original journals. Hashes establish correlation and
 integrity checks, not independent authenticity or detection accuracy. AI-generated
 suggestions cannot approve their own execution or replace human policy review.
 
-Container vulnerability findings and release review remain unresolved. Evaluate
-the actual built images before deployment; do not interpret successful evidence
-collection as a clean vulnerability scan. Transitive licensing/source delivery,
-independent usability and research validation are not established merely by
-building the sources or collecting component notices.
+Evaluate the actual built images before deployment; successful evidence collection
+does not establish a clean vulnerability scan. Image reports apply to the exact
+image identities and checks recorded. Building the sources or collecting
+component notices alone does not establish complete transitive source delivery,
+license compliance or independent research validation. See the
+[source-notice guide](source-notices.md) for the delivered material and its scope.

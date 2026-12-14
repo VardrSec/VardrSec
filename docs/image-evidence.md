@@ -62,7 +62,13 @@ explicitly select a separate trusted review record with
 `check REPORTS --adjudications REVIEW.json`. Never accept a review record merely
 because it was supplied alongside scan artifacts. Hashes establish identity and
 integrity, not the truth of a reviewer's conclusion or authenticated provenance.
-Keep internal review records private.
+
+Adjudication files and supporting reports can contain credentials, personal data,
+local paths or deployment details. Keep originals intact with access limited to
+authorized recipients. Inspect attachments and metadata before sharing; prepare
+separate sanitized copies when needed, without hiding vulnerability findings or
+altering the original evidence. A modified copy will have different hashes and
+cannot substitute for the evidence bound to an existing adjudication.
 
 The record has `schema_version: 1`, `receipt_sha256` (the exact receipt file hash),
 and a nonempty `adjudications` list. Each entry requires `service`, Docker
@@ -85,12 +91,12 @@ Output retains raw counts and `raw_vulnerability_gate`, and adds remaining
 counts, individual adjudications and the review-record hash. Exit 1 still means
 unreviewed blocking findings or an end-of-support OS remain. `clear_after_review`
 is distinct from raw `clear_at_scan_time`. Raw reports are never rewritten,
-database freshness and other checks still apply, and no review authorizes release.
+database freshness and other checks still apply.
 
 The command does not establish exploitability or absence of vulnerabilities.
 Review source advisories and component exposure before remediation. A clear
 vulnerability check covers only these frozen images at scan time; functional,
-network, certificate, provenance and other release gates remain separate.
+network, certificate and provenance checks require separate evidence.
 See Trivy's [SBOM](https://trivy.dev/docs/latest/guide/supply-chain/sbom/),
 [image CLI](https://trivy.dev/docs/latest/references/configuration/cli/trivy_image/)
 and [vulnerability coverage](https://trivy.dev/docs/latest/guide/scanner/vulnerability/)
@@ -106,7 +112,7 @@ database frozen. It reads an exported archive through a read-only bind mount;
 there is no Docker socket mount and no image or target execution. Version notices,
 dependency API lookup and implicit config/ignore files are disabled. No severity
 filter or unfixed-vulnerability suppression is used. Evidence is also rejected if any
-image's SBOM or package inventory contains `nmap` or `nmap-common`: Community Alpha packaging
+image's SBOM or package inventory contains `nmap` or `nmap-common`: the distribution
 excludes Nmap.
 
 Scanner containers have a read-only root filesystem, no capabilities,
@@ -120,16 +126,17 @@ The exported archive for each service is deleted after scanning, including on
 failure. Reports and the cache remain under ignored `artifacts/image-evidence/`.
 Downloadable reports, diagnostic logs and receipts expire after one day, including
 those from failed runs. Review metadata before sharing reports from private images.
-No platform volumes, credentials or engagement data are mounted. No images, signatures or releases are published.
+No platform volumes, credentials or engagement data are mounted. The collector
+does not publish images, signatures or releases.
 
 ## Full installation ACL checks
 
 The Full installation job records the database, API, web and Runner image IDs
 before the joint smoke test. After smoke it verifies the image identities and
 checks the installed `cp`, `tar` and `libacl` bytes against the package
-manifests in all four images. Qualification requires a passing job for the exact
-revision. Inspect the per-image output and exit codes alongside the joint
-acceptance receipt. [Compose acceptance](../.github/workflows/compose.yml)
+manifests in all four images. Inspect the per-image output and exit codes for the
+exact revision and image IDs being evaluated; results for different images do not
+establish their integrity. See the [Compose checks](../.github/workflows/compose.yml).
 
 ## Interpreting security reports
 
@@ -142,4 +149,4 @@ Caddy and bundled Runner tools. Repeated package/path occurrences are not distin
 advisories or confirmed exploit paths. Review vendor affected-status and exposure,
 prioritize available fixes, and rescan changed images. Successful collection is
 not a passing security result. Image signing, authenticated build provenance,
-immutable release artifacts and distribution authorization are separate requirements.
+and immutable release artifacts are not established by vulnerability scanning.

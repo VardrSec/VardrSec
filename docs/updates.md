@@ -119,8 +119,8 @@ Updates never authorize jobs or mount the signing volume.
 Pre-application cancellation restores the baseline image and leaves Runner
 stopped. After application begins, restore the recorded backup into a separate
 installation. Retain the backup and stopped rehearsal; storage migrations require
-a separately reviewed procedure. Source implementation alone is not installed
-qualification.
+a separately reviewed procedure. Verify the candidate with the documented
+rehearsal before applying it to retained state.
 
 ## Failure and interruption
 
@@ -151,17 +151,16 @@ it does not rewrite old snapshots or infer hashes for files they never covered.
 
 There is no pending-update continuation command: another update and ordinary
 startup remain blocked. Pre-mutation cancellation resumes the pinned baseline;
-post-mutation failure requires restoration. Synthetic tests exercise versions
-1–4 through rehearsal cancellation, preparing cancellation and post-mutation
-refusal with mocked Docker. This does not certify installed upgrades, replace
-old tooling during a pending update safely, or establish seamless cross-version
-rollback. Retain matching recovery tooling and the original installation.
+post-mutation failure requires restoration. Support for reading older backup
+formats does not establish safe tooling replacement during a pending update or
+seamless cross-version rollback. Retain matching recovery tooling and the
+original installation.
 
-The automated drill covers rejected rehearsal, verified cancellation, successful
-update, failure during original migration and recovery from the saved snapshot.
 To exercise the rehearsal network boundary, set `VARDRSEC_TEST_REHEARSAL_IMAGE`
 to a locally available image with Python and run
 `python -m unittest discover -s tests -p test_rehearsal.py`. The test starts
 temporary listeners and checks connectivity from each candidate service.
-Fresh-host Windows/macOS browser trust, long-term certificate renewal, encrypted
-backup packaging and published release provenance remain separate release gates.
+This connectivity check does not establish compatibility with every browser
+trust store, long-term certificate behavior or every cross-version restore. Follow the
+[platform coverage](platforms.md) and [encrypted backup requirements](encrypted-backups.md)
+for the selected installation.

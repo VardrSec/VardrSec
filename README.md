@@ -6,8 +6,8 @@ assessment, evidence and retest; VardrRunner executes explicitly authorized work
 This repository installs and maintains the selected components with Docker Compose.
 
 > **Source-built preview, not an official release.** Build locally
-> from the component revisions in `versions.json`. No images are published and
-> there are no automatic updates. Review the [support and safety limits](docs/limitations.md)
+> from the component revisions in `versions.json`. This checkout builds the
+> component images locally and has no automatic updates. Review the [support and safety limits](docs/limitations.md)
 > before using it.
 
 Source snapshot: **0.1.0-dev.1**. See the [changelog](CHANGELOG.md). This label does
@@ -17,9 +17,10 @@ not change the development status or component pins in `versions.json`.
 
 For an existing installation, follow the [controlled update procedure](docs/updates.md)
 with Docker Compose 2.24.4 or later.
-For a fresh installation, Ubuntu 24.04/amd64 is the supported Alpha platform
-and Docker Compose 2.17 or later is required.
-The guides also cover Windows, which is unqualified for this Alpha.
+Windows 11 with Docker Desktop and Ubuntu 24.04 amd64 are tested hosts for
+source-built Full and Mapless installations. Both use Linux/amd64 containers;
+fresh installation requires Docker Compose 2.17 or later. See the
+[platform guide](docs/platforms.md) for the tested configurations and limits.
 
 **Full** includes Map, Runner, Gate, PostgreSQL and the HTTPS proxy. **Mapless**
 provides the Runner/Gate CLI without a Map account, API key or PostgreSQL service.

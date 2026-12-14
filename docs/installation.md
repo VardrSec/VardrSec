@@ -17,14 +17,14 @@ has at least eight available, and two otherwise. For the two-CPU guest, Docker
 first compiles Kerberos objects on the same machine. The guest can reuse matching
 objects, compile any misses, and run the full Debian tests. The standard Full installer builds PostgreSQL
 first, then builds the four application images. See the
-[build evidence and boundaries](../qualification/kerberos-image/README.md).
+[database build recipe](../db/Dockerfile).
 
 ## 1. Check prerequisites and clone
 
-Ubuntu 24.04/amd64 is the only officially supported v0.1.0 Alpha configuration.
-The Windows 11 Docker Desktop installation path remains documented but is
-unqualified for this Alpha; macOS Docker Desktop is also deferred and
-unqualified. See [platforms](platforms.md) and [support limits](limitations.md).
+Windows 11 with Docker Desktop and Ubuntu 24.04 amd64 are tested Full deployment
+platforms. Both run Linux/amd64 containers; on Windows use Docker Desktop's WSL2
+backend with Linux containers selected. See [platforms](platforms.md) for test
+coverage and other environments, and read the [support limits](limitations.md).
 
 Install Git, Python 3.10+ and Docker with Compose 2.17+ first. Docker must be
 running and accessible to your account. Use a private local directory outside
@@ -35,7 +35,7 @@ can read container environments and persistent volumes.
 Check your Python version (`py -3 --version` on Windows or `python3 --version`
 on Ubuntu), `git --version`, `docker info` and `docker compose version`.
 The separately enabled [managed-worker path](local-managed-setup.md) has additional
-Docker/Compose requirements; the ordinary installation floor does not qualify it.
+Docker/Compose requirements; check those prerequisites before enabling it.
 
 ```sh
 git clone https://github.com/VardrSec/VardrSec.git vardrsec-full
@@ -111,13 +111,15 @@ than deleting state. If services started before CA export failed, run
 `py -3 .\vardrsec.py export-ca` even if setup stopped before command registration.
 See [installation safeguards](#installation-safeguards) for the exact boundaries.
 
-### Reuse a qualified PostgreSQL image
+<a id="reuse-a-qualified-postgresql-image"></a>
 
-An official database release can pin a registry manifest and its scanned
-configuration in `versions.json`. On a supported Ubuntu/amd64 host, the normal
-`./install.sh --full` command then downloads that exact image before creating
-credentials or fetching the application sources. It reuses a matching local
-copy and checks the platform, image identity and database recipe. A failed
+### Reuse a verified PostgreSQL image
+
+When `versions.json` pins a database registry manifest and its scanned
+configuration, `./install.sh --full` on a supported Ubuntu/amd64 host downloads
+that exact image before creating credentials or fetching the application sources.
+It reuses a matching local copy and checks the platform, image identity and
+database recipe. A failed
 download or verification stops the install and can be retried. The current
 manifest has no published database pin and builds from source.
 
@@ -146,7 +148,8 @@ For another host you control, save the verified image by its receipt's `image_id
 using `docker image save` and transfer the archive and receipt over a trusted
 private channel. Use `docker image load` on the receiving host before running
 the installer. Both engines must resolve the same immutable image ID. The
-receipt records your qualification and must come from a builder you trust.
+receipt records the image verification results and must come from a builder
+you trust.
 A published database image must also satisfy the image security policy and
 applicable notice and corresponding-source obligations.
 See the [image evidence policy](image-evidence.md) and [source-notice guide](source-notices.md).
@@ -250,7 +253,7 @@ bridges. It keeps the shipped application subnet when free; if that default
 overlaps retained Docker networks, it selects an unused subnet from the existing
 recovery range. Explicit application subnet/range/proxy settings are preserved
 and must be non-overlapping. Existing Docker resources are never deleted to make
-room. These checks concern Docker subnets, not host/VPN route qualification.
+room. These checks concern Docker subnets; they do not verify host/VPN routes.
 An interruption before the first state volume can reuse the validated frozen
 selection without rebuilding. Once state exists, use the failed step or `start`
 as described above. A frozen installation's `build` refuses; use a separate build
@@ -307,7 +310,7 @@ Existing stored roots retain their certificate identity, including the older
 Caddy Local Authority name; the branding change does not rotate them. The name
 alone is not proof of authenticity. Compose does not enroll the host browser's
 trust store.
-The documented checks do not qualify every certificate lifecycle scenario; see
+The documented checks do not cover every certificate lifecycle scenario; see
 [support limits](limitations.md).
 Only `trust/root.crt`, the public root, is exported; its private key stays in the
 proxy volume, which must never be mounted in Runner. Verify the certificate and its
@@ -348,8 +351,8 @@ $cert.Thumbprint  # record this for removal
 Complete the Windows consent prompt. For unattended administrative provisioning,
 an explicitly elevated PowerShell can use `Cert:\LocalMachine\Root` instead;
 that trusts the CA machine-wide and requires removal from the same store. The
-native CI test exercises this administrative alternative, not the interactive
-CurrentUser consent UI.
+unattended machine-wide path does not verify the interactive CurrentUser
+consent path.
 
 macOS (explicit privileged trust enrollment):
 
@@ -389,15 +392,10 @@ and trust this CA to identify websites after verifying its fingerprint. Other
 browser profiles must enroll that same public certificate through their own CA
 settings. A new browser process must open the ordinary URL without a warning.
 
-The disposable Ubuntu installation check records a clean host before configuration,
-source acquisition and builds, then verifies native curl rejection, explicit OS
-trust enrollment, ordinary HTTPS and rejection after exact certificate removal.
-The installed browser fixture independently uses a fresh, explicitly enrolled NSS
-profile. These checks do not replace the unfamiliar-user usability exercise.
-
-The native trust workflow exercises enrollment and
-removal on disposable hosted Windows/macOS machines. Full Docker Desktop/fresh-host
-application acceptance remains separate from those certificate-store checks.
+Trust enrollment applies to the certificate store changed. Verify the ordinary
+URL in each browser profile you use. Successful certificate enrollment does
+not establish complete application compatibility; see the
+[distribution platform coverage](platforms.md).
 
 Remove trust when retiring the installation: Windows `Remove-Item` on the exact
 recorded `Cert:\CurrentUser\Root\THUMBPRINT` (or `LocalMachine` when enrolled there);
@@ -405,8 +403,8 @@ macOS `sudo security delete-certificate -Z THUMBPRINT /Library/Keychains/System.
 with the exact recorded fingerprint. This removes the certificate. The `-t` option
 also requests trust-settings removal, but can hang in non-interactive hosted macOS
 sessions; complete and verify that cleanup interactively with Keychain Access.
-The native CI check requires browser rejection after certificate deletion and
-reports residual trust metadata separately. On Linux remove the exact public CA
+Verify browser rejection after certificate deletion and inspect any residual
+trust settings separately. On Linux remove the exact public CA
 source you enrolled. Finish setup uses a `vardrsec-<sha256>.crt` filename in
 `/usr/local/share/ca-certificates/`; the manual example above uses
 `/usr/local/share/ca-certificates/vardrsec-local.crt`. Then run
@@ -483,10 +481,9 @@ provider leaves connection setup incomplete; no plaintext file fallback is used.
 Headless installations without Secret Service can use the explicit session-only
 automation route below. Provider prerequisites are checked before asking for a key.
 
-This preview's automated checks cover provider contracts and the local credential
-handoff. Native Windows Credential Manager, Ubuntu desktop-keyring behavior and
-Docker terminal integration still need qualification on their target hosts; see
-[support limits](limitations.md#platforms-and-networking).
+Saved credentials remain bound to the host account and installation. A successful
+provider check does not verify every desktop keyring, terminal or headless setup;
+see [support limits](limitations.md#platforms-and-networking).
 
 The checkout contains only `.runner-connection.json`, a nonsecret reference bound
 to the exact checkout path, Compose project, backend and CA fingerprint. It is
@@ -585,7 +582,7 @@ state remains setup incomplete until `connect` or that explicit component setup 
 The distribution diagnostic does not create a state volume to hide that prerequisite. Follow any
 reported remediation before testing. Sign in at the installer's HTTPS address
 and confirm Settings shows API/database readiness and recent Runner contact.
-Neither command claims image-security clearance or starts scans.
+Neither command scans images for vulnerabilities or starts assessments.
 `unset VARDRMAP_API_KEY` when the shell no longer needs the key. This environment
 setup applies to the current shell; it does not enroll a persistent connection.
 
@@ -593,7 +590,8 @@ Settings displays API/database readiness and Runner reports with observation tim
 Use an explicit Runner heartbeat to report contact/tool versions; the status view
 does not run a worker or invoke diagnostics. Reports expire after five minutes,
 fetched observations after one minute, and failed/unsupported checks remain
-unreachable or unknown. A recent heartbeat is not complete tool/network acceptance.
+unreachable or unknown. A recent heartbeat confirms contact; it does not test
+every tool or target route.
 
 Runner is excluded from ordinary startup. The tool-enabled image includes Gate,
 libpcap (for naabu, the port-discovery tool; Nmap is not packaged) and Runner's checksum-verified managed tools. Managed tools live in
@@ -606,8 +604,8 @@ bootstrap temporarily receives the capabilities needed to install the packet fil
 and drop privileges. Runner and its tools then operate without Linux capabilities.
 A selected image lacking the bootstrap cannot start the queue. Diagnose the intended
 tools and host/VPN target reachability before explicitly invoking `jobs run`.
-The tool/network fixture documents selected modes,
-synthetic private-namespace/host checks and the remaining real-VPN/Desktop gates.
+Host VPN routes, split DNS and reconnect behavior require verification in the
+actual host and network configuration.
 See [networking and VPN guidance](networking.md) for choosing native or container Runner.
 
 `python3 vardrsec.py stop` stops services and retains all volumes. `start` reuses
@@ -707,8 +705,8 @@ These exit codes apply to `status` and `doctor`; parser usage errors also use
 exit code `2`. Inspect the JSON `status` when distinguishing a readiness result
 from an invocation error. An informational check with `required: false`, such as
 offline update availability or unavailable source attestation, can remain unknown
-without preventing operational readiness. That does not qualify a release or
-provide image-security clearance.
+without preventing operational readiness. Operational readiness does not establish
+image provenance or absence of vulnerabilities.
 
 The default `doctor` output is still JSON, but its payload now describes the
 distribution. Automation that requires the original Runner diagnostic fields
@@ -854,7 +852,7 @@ terminal for explicit execution, then returns to the browser for review.
 2. **Client, window and authorization.** On the engagement's Overview, use
    *Client & testing window* to create or link the client and set the window, and
    *Written authorization* to record who authorized the work and what it permits.
-   This manual workflow records scope and authorization; its scope/window checks are advisory (stop-work refuses execution). Controlled managed execution has separate enforced authorization checks; see [managed setup](local-managed-setup.md).
+   Map queue and claim enforce stop-work, recorded testing windows and target scope when scope rules exist. Legacy engagement and authorization status remains advisory. Controlled managed execution has additional signed authorization checks; see [managed setup](local-managed-setup.md).
 3. **Scope.** Open Scope and add the target as an in-scope asset.
 4. **Identities and cases.** Open Review → API Surface and generate draft cases from
    your OpenAPI document. Drafts are review-only: edit each access decision for
@@ -949,8 +947,8 @@ authorization, and explicitly queue and execute a new job. Managed execution
 requires a fresh review and approval; never reuse a spent bundle or approval.
 Compare the original and retest evidence, link both to the finding, and export
 the reviewed report. Redact credentials, private response data and identifying
-target details before sharing it. This is an operator procedure, not a claim
-that an unfamiliar-user session or independent validation has occurred.
+target details before sharing it. Completing the procedure does not independently
+validate a finding or prove coverage of every authorization rule.
 
 ## Updates and recovery boundary
 
@@ -967,11 +965,11 @@ Use the [backup and restore commands](recovery.md) to create a portable snapshot
 and verify it in a separate installation before any controlled upgrade. Restored
 applications remain stopped until credential review and explicit startup.
 
-Ubuntu 24.04/amd64 is the only officially supported v0.1.0 Alpha configuration.
-The Windows 11 Docker Desktop installation path remains available but is
-unqualified for this Alpha. Certificate lifetime coverage, broader tool/network
-modes and real VPN retain their documented [support limits](limitations.md).
-No image or release is published here.
+Use the [platform guide](platforms.md) for Windows 11 Docker Desktop and Ubuntu
+24.04 amd64 coverage. Long-term certificate behavior and broader tool/network
+modes, including real VPN routes, retain their documented [support limits](limitations.md).
+The current distribution manifest selects source builds; separately available
+component or database artifacts do not constitute a published Community distribution.
 
 ## Installation safeguards
 
@@ -1010,7 +1008,7 @@ creation never overwrites a newly appeared `.env`. This does not prevent arbitra
 concurrent writers or prove absence of other/native/external state.
 
 The standard-layout fingerprint is a compatibility boundary, not a signature or
-hostile-file sandbox. Changes to the shipped model require coordinated review.
+hostile-file sandbox.
 Interrupted installs with complete existing configuration retain the normal resume
 path; incomplete required configuration still refuses rather than regenerating keys.
 The separate Mapless installer recognizes its exact shipped one-service model
@@ -1021,8 +1019,8 @@ The subsequent bounded Docker inventory checks all four resolved state-volume
 names without reading contents. Inventory failures refuse. Absence of those
 names does not establish absence of native state, operator-selected evidence,
 other projects or external writers. Configuration and inventory are point-in-time
-observations, not protection from concurrent changes. Synthetic resolver tests do
-not establish installed acceptance across Compose versions. This is not a migration,
+observations, not protection from concurrent changes. These layout checks do
+not establish compatibility across Compose versions. This is not a migration,
 backup/revocation reconciliation or no-loss upgrade check; preserve existing state
 and use a reviewed transition procedure.
 
@@ -1047,8 +1045,8 @@ worktree metadata references). All selected paths are checked before the first G
 Links and outside files are retained; use a fresh private cache rather than
 deleting or rewriting them. These are point-in-time checks, not a guarantee
 against concurrent ancestor/cache replacement. Keep the checkout exclusively
-under trusted operator control during preparation; native Windows junction and
-concurrent-race acceptance are not established by synthetic marker tests.
+under trusted operator control during preparation. These checks do not establish
+safety against concurrent path replacement, including through Windows junctions.
 
 
 ## Full and Mapless selection
@@ -1064,10 +1062,10 @@ Existing different/dirty source caches are preserved and refused as before; an
 existing Map cache is not inspected or changed by this selection. Bare `sources`
 continues preparing Map, Runner and Gate for Full.
 
-`install --mapless` now selects the standalone model in a clean checkout and
+`install --mapless` selects the standalone model in a clean checkout and
 persists the selection for build/start/stop/Runner/backup. Unmarked installations
 retain Full behavior. See the [standalone walkthrough](mapless.md) for private
-issuer custody, signed one-job execution and export. Compatible pins and actual
-Windows/Linux installed acceptance are tracked separately. Arguments after the
+issuer custody, signed one-job execution and export. The [platform guide](platforms.md)
+describes the tested hosts and the distinction from native components. Arguments after the
 `runner --` separator still belong to Runner. No automatic Full/Mapless state or
 authority migration is implied.
