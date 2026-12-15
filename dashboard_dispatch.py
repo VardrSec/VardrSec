@@ -12,7 +12,7 @@ import runner_connection as connection
 from credential_store import get_store
 from updater import operation_guard
 
-PROFILE = "dashboard-httpx/1"
+PROFILE = "dashboard-tools/2"
 
 
 def _launch(reply, binding):
