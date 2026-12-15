@@ -830,6 +830,23 @@ def main():
         }
         print(json.dumps({"mcpServers": {"vardrrunner-local": server}}, indent=2))
         return
+    if sys.argv[1:2] in (["dashboard-dispatch-once"], ["dashboard-dispatch-watch"]):
+        argparse.ArgumentParser(
+            prog="vardrsec " + sys.argv[1],
+            description="Development-only controlled dashboard authorization handoff.",
+        ).parse_args(sys.argv[2:])
+        from dashboard_dispatch import dispatch_once
+        if sys.argv[1] == "dashboard-dispatch-watch":
+            import time
+            try:
+                while True:
+                    dispatch_once(ROOT)
+                    time.sleep(3)
+            except KeyboardInterrupt:
+                return
+        elif not dispatch_once(ROOT):
+            print("No dashboard authorization is awaiting this installation.")
+        return
     if sys.argv[1:2] == ["source-notices"]:
         import source_notices
 
@@ -1704,6 +1721,8 @@ def open_ordinary_request(observer, request, key):
     command = ["jobs", "run-request", request["job_id"], request["engagement_id"],
                request["binding"], request["requested_at"]]
     retention = ["--rm", "--name", "vardrsec-connection-" + uuid.uuid4().hex]
+    if re.fullmatch(r"vmap_dashboard_[A-Za-z0-9_-]{43}", key):
+        retention.append("-T")
     with tempfile.TemporaryDirectory(prefix="vardrsec-request-") as private:
         result = guarded_queue_run(
             private, retention, [], command, [],

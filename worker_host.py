@@ -390,6 +390,12 @@ class HostClient:
             headers["X-Contact-Local-Diagnostic"] = "local-diagnostic-v1"
         return self._request("POST" if report else "GET", "/installation/contact", headers=headers)[0]
 
+    def dashboard_run_next(self, key, identity):
+        require(type(key) is str and re.fullmatch(r"vmct_[A-Za-z0-9_-]{43}", key))
+        headers = {"Authorization": "Bearer " + key,
+                   "X-Contact-Identity": f"{_uuid(identity['id'])}:{_hash(identity['binding'])}"}
+        return self._request("POST", "/installation/dashboard-run/next", headers=headers)[0]
+
     def diagnostic_contact(self, key, identity, engagement, request_id, observation=None):
         require(type(key) is str and re.fullmatch(r"vmct_[A-Za-z0-9_-]{43}", key))
         path = f"/engagements/{_uuid(engagement)}/local-diagnostics/{_uuid(request_id)}"
