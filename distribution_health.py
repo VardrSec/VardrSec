@@ -10,6 +10,8 @@ from datetime import datetime, timezone
 import hashlib
 import http.client
 import json
+import sys
+from contextlib import nullcontext
 import os
 from pathlib import Path
 import re
@@ -21,7 +23,9 @@ import sys
 import tempfile
 import uuid
 
-from installation_mode import compose_files, read_mode, read_project
+from installation_mode import (
+    FULL_RUNNER_SETUP_GUIDE, MAPLESS_RUNNER_SETUP_GUIDE, compose_files, read_mode, read_project,
+)
 from distribution_version import _object, _read, collect_versions
 
 
@@ -317,7 +321,10 @@ class Observer:
             self.add("Runner state", "fail" if self.mode == "mapless" else "needs_setup",
                      "The installation's retained Runner state volume is absent or unverified.",
                      category="installation" if self.mode == "mapless" else "connection",
-                     required=self.mode == "mapless", remediation="Follow the Runner setup steps in the installation guide.")
+                     required=self.mode == "mapless", remediation=self.runner_setup_guide())
+
+    def runner_setup_guide(self):
+        return MAPLESS_RUNNER_SETUP_GUIDE if self.mode == "mapless" else FULL_RUNNER_SETUP_GUIDE
 
     def local_https(self):
         proxy = self.containers.get("proxy")
@@ -534,7 +541,7 @@ class Observer:
             if name.startswith("state ") and not self.state_volume:
                 self.add(name, "needs_setup" if name == "state directory" else "not_applicable",
                          "No verified retained Runner state was mounted for this observation.", category="execution",
-                         remediation="Prepare the bundled Runner using the installation guide." if name == "state directory" else "")
+                         remediation=self.runner_setup_guide() if name == "state directory" else "")
                 continue
             detail = ("Runner authentication and Runner-only scope were verified." if connection and status == "ok"
                       else "Runner credentials need setup or replacement." if connection and status == "needs_setup"
@@ -675,6 +682,46 @@ def render(report, *, details=False):
     return "\n".join(lines)
 
 
+def render_doctor(report, *, color=False):
+    def paint(text, code):
+        return f"\033[{code}m{text}\033[0m" if color else text
+
+    def status(text, mark, code):
+        return paint(f"{mark} {text}", code) if color else text
+
+    mode = (report["mode"] or "unknown").title()
+    lines = [paint(f"VardrSec Doctor - {mode}", 36)]
+    if report["healthy"]:
+        lines.append(status("Installation healthy", "\u2713", 92))
+    elif any(entry["category"] == "installation" and entry["required"] and entry["status"] == "fail"
+             for entry in report["checks"]):
+        lines.append(status("Installation checks failed", "\u2717", 91))
+    else:
+        lines.append(status("Installation health unconfirmed", "!", 33))
+    readiness = {
+        "ready": ("Ready", "\u2713", 92),
+        "setup_incomplete": ("Setup incomplete", "!", 33),
+        "failed": ("Readiness checks failed", "\u2717", 91),
+        "unknown": ("Readiness unconfirmed", "!", 33),
+    }
+    lines.append(status(*readiness[report["status"]]))
+    seen_guidance = set()
+    for entry in report["checks"]:
+        state = entry["status"]
+        if state not in ("fail", "warn", "needs_setup") and not (state == "unknown" and entry["required"]):
+            continue
+        label = state.replace("_", " ").capitalize()
+        mark, code = ("\u2717", 91) if state == "fail" else ("!", 33)
+        lines.append("  " + status(f"{entry['name']}: {label}", mark, code))
+        guidance = entry["remediation"] or entry["detail"]
+        if guidance and guidance not in seen_guidance:
+            lines.append(f"    {guidance}")
+            seen_guidance.add(guidance)
+    counts = report["summary"]
+    lines.append(f"{counts['ok']} passed, {counts['fail']} failed, {counts['needs_setup']} need setup")
+    return "\n".join(lines)
+
+
 def render_versions(report):
     distribution = report["distribution"]
     lines = ["VardrSec - Installed Versions", "Distribution: " + (distribution["version"] or "unknown"),
@@ -700,12 +747,20 @@ def render_versions(report):
     return "\n".join(lines)
 
 
-def main(root, action, *, json_output=False, details=False):
+def main(root, action, *, json_output=False, details=False, terminal_colors=None):
     report = collect(root, diagnostic=action == "doctor", versions_only=action == "version")
-    if json_output or action == "doctor":
+    if json_output:
         print(json.dumps(report, indent=2))
     elif action == "version":
         print(render_versions(report))
+    elif action == "doctor" and not details:
+        with terminal_colors(sys.stdout) if terminal_colors else nullcontext(False) as color:
+            if color:
+                try:
+                    "\u2713\u2717".encode(sys.stdout.encoding or "utf-8")
+                except (UnicodeEncodeError, LookupError):
+                    color = False
+            print(render_doctor(report, color=color))
     else:
         print(render(report, details=details))
     if action == "version":

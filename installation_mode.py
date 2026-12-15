@@ -8,6 +8,14 @@ import re
 import stat
 
 MARKER = ".installation-mode.json"
+FULL_RUNNER_SETUP_GUIDE = (
+    "See docs/installation.md, Bootstrap and diagnostics: "
+    "https://github.com/VardrSec/VardrSec/blob/main/docs/installation.md#bootstrap-and-diagnostics"
+)
+MAPLESS_RUNNER_SETUP_GUIDE = (
+    "See docs/mapless.md, 1. Install and create a workspace: "
+    "https://github.com/VardrSec/VardrSec/blob/main/docs/mapless.md#1-install-and-create-a-workspace"
+)
 
 
 def _object(pairs):

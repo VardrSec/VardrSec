@@ -403,7 +403,11 @@ class DistributionHealthTests(unittest.TestCase):
         docker.volume_present = False
         report = self.collect(diagnostic=True)
         self.assertFalse(report["ready"])
-        self.assertEqual(next(c for c in report["checks"] if c["name"] == "state directory")["status"], "needs_setup")
+        state = next(c for c in report["checks"] if c["name"] == "state directory")
+        self.assertEqual(state["status"], "needs_setup")
+        self.assertIn("docs/installation.md, Bootstrap and diagnostics", state["remediation"])
+        self.assertIn("/docs/installation.md#bootstrap-and-diagnostics", state["remediation"])
+        self.assertEqual(health.render_doctor(report).count("#bootstrap-and-diagnostics"), 1)
         self.assertTrue(all(c["status"] == "not_applicable" for c in report["checks"] if c["name"] in ("state journal", "state workspace")))
         args, _ = next((args, opts) for args, opts in docker.calls if "run" in args)
         self.assertFalse(any("type=volume" in value for value in args))
@@ -439,6 +443,28 @@ class DistributionHealthTests(unittest.TestCase):
         with patch.object(DockerFixture, "__call__", side_effect=change):
             report = self.collect(diagnostic=True)
         self.assertEqual(report["status"], "unknown")
+
+    def test_doctor_summary_and_json_use_same_observation_and_exit_code(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+
+        self.fixture()
+        report = self.collect(diagnostic=True)
+        with patch.object(health, "collect", return_value=report) as collect:
+            summary, raw = StringIO(), StringIO()
+            with redirect_stdout(summary):
+                summary_exit = health.main(self.root, "doctor")
+            with redirect_stdout(raw):
+                json_exit = health.main(self.root, "doctor", json_output=True)
+
+        self.assertEqual(summary_exit, json_exit)
+        self.assertEqual(json.loads(raw.getvalue()), report)
+        self.assertEqual(collect.call_count, 2)
+        self.assertTrue(all(call.kwargs["diagnostic"] for call in collect.call_args_list))
+        self.assertIn("VardrSec Doctor", summary.getvalue())
+        self.assertNotIn("schema_version", summary.getvalue())
+        self.assertNotIn("\033", summary.getvalue())
+
 
     def test_cli_json_default_exit_codes_and_no_lifecycle_lock(self):
         for action, flags in (("doctor", []), ("status", ["--json"]), ("version", ["--json"])):

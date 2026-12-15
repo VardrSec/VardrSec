@@ -22,7 +22,9 @@ import uuid
 if __name__ == "__main__" and sys.argv[1:2] in (["uninstall"], ["status"], ["version"], ["doctor"]):
     sys.dont_write_bytecode = True
 
-from installation_mode import MARKER, compose_files, read_mode, read_project, validate_runner_subnet, write_mode
+from installation_mode import (
+    FULL_RUNNER_SETUP_GUIDE, MARKER, compose_files, read_mode, read_project, validate_runner_subnet, write_mode,
+)
 
 ROOT = Path(__file__).resolve().parent
 SOURCE_STATUS_ARGS = ("status", "--porcelain", "--untracked-files=all", "--ignored")
@@ -393,7 +395,7 @@ CLI_PRIMARY_GROUPS = (
     }),
     ("Management", {
         "status": "Show observed installation health and remaining setup.",
-        "doctor": "Check distribution and toolkit prerequisites (JSON).",
+        "doctor": "Check distribution and toolkit prerequisites.",
         "version": "Show installed image identities and required source versions.",
         "start": "Start Full services or prepare the Mapless Runner.",
         "stop": "Stop services and keep their data.",
@@ -452,8 +454,9 @@ CLI_EXAMPLES = {
     "doctor": ("Check installation health and run a fixed toolkit diagnostic.\n"
                "The selected image and existing state are inspected read-only; no assessment runs.\n"
                "Full verifies installation contact or the configured manual Runner key.\n"
-               "Distribution JSON schema 1 is written to stdout; see docs/installation.md.\n"
-               "Use vardrrunner doctor for the original component diagnostic contract.", "vardrsec doctor"),
+               "Use --details for all checks or --json for the distribution schema 1 report.\n"
+               "Use vardrrunner doctor for the original component diagnostic contract.",
+               "vardrsec doctor\nvardrsec doctor --details\nvardrsec doctor --json"),
     "version": ("Report source requirements separately from observed frozen image identities.\n"
                 "Missing provenance and compatible update availability remain unknown offline.",
                 "vardrsec version\nvardrsec version --json"),
@@ -514,8 +517,8 @@ def add_cli_options(parser, command=None):
         (parser if group is None else group).add_argument(flag, **kwargs)
 
     option("--json", ("status", "doctor", "version"), action="store_true",
-           help="Write the versioned distribution JSON report (doctor always uses JSON)")
-    option("--details", ("status",), action="store_true", help="Include every check and its observed detail")
+           help="Write the versioned distribution JSON report")
+    option("--details", ("status", "doctor"), action="store_true", help="Include every check and its observed detail")
     option("--replace", ("connect",), action="store_true",
            help="Verify a replacement key before replacing the saved connection")
     option("--reconnect", ("finish-setup",), action="store_true",
@@ -594,7 +597,7 @@ def cli_help_colors(stream):
         return
 
     # Older Windows consoles need virtual terminal processing enabled. Change
-    # only the output handle, only while printing help, and restore its mode.
+    # only the output handle, only while printing terminal output, and restore its mode.
     try:
         import ctypes
         import msvcrt
@@ -863,7 +866,8 @@ def main():
         import distribution_health
 
         result = distribution_health.main(ROOT, command, json_output=report_args.json,
-                                          details=getattr(report_args, "details", False))
+                                          details=getattr(report_args, "details", False),
+                                          terminal_colors=cli_help_colors)
         if result:
             raise SystemExit(result)
         return
@@ -2164,7 +2168,10 @@ def finish_full_setup(offer_trust, browser_address, username, *, reconnect=False
     print(f"Sign in at {browser_address}", flush=True)
     if sys.platform == "win32" or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
         webbrowser.open(browser_address)
-    print("Map Settings shows the last installation contact. Run vardrsec doctor for local diagnostics.")
+    print("In Map Settings, Connect Runner shows this installation's verified contact.")
+    print("Platform and Runner Status may show Unknown until a configured Runner sends its first report.")
+    print("Run vardrsec doctor for local diagnostics.")
+    print(f"For bundled Runner setup: {FULL_RUNNER_SETUP_GUIDE}")
 
 
 def dispatch(args, parser):
