@@ -689,6 +689,30 @@ class OwnerSession:
                 and reply.get("csrfToken") == self._csrf and type(reply.get("user")) is dict)
         return self._identifier(reply["user"].get("githubId"))
 
+    def verify_runner_report(self, report):
+        """Submit a fixed setup observation and read it back through the dashboard API."""
+        from distribution_health import fresh
+
+        receipt = self._owner_call("POST", "/runner/heartbeat", report)
+        require(receipt.get("ok") is True and isinstance(receipt.get("last_seen"), str))
+        # Map stores heartbeat timestamps as UTC; its write acknowledgement
+        # can omit the offset, while the dashboard status always includes it.
+        seen = datetime.fromisoformat(receipt["last_seen"])
+        if seen.tzinfo is None:
+            seen = seen.replace(tzinfo=timezone.utc)
+        seen = seen.astimezone(timezone.utc).isoformat()
+        require(fresh(seen))
+        status = self._owner_call("GET", "/runner/status", managed=True)
+        require(status.get("schema_version") == 1 and fresh(status.get("checked_at"))
+                and isinstance(status.get("runners"), list))
+        require(any(
+            isinstance(row, dict)
+            and row.get("last_seen") == seen
+            and row.get("freshness") == "recent" and row.get("online") is True
+            and all(row.get(key) == value for key, value in report.items())
+            for row in status["runners"]
+        ))
+
     def create_runner_key(self, label):
         require(type(label) is str and 0 < len(label) <= 100)
         reply = self._owner_call("POST", "/auth/apikeys", {"label": label, "scope": "runner"})

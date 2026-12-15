@@ -208,7 +208,13 @@ These steps save records in Map. Execution requires separate authorization.
 
 ## 5. Verify installation contact and prepare for the first assessment
 
-Fresh setup establishes installation contact automatically. See
+Fresh Full setup establishes installation contact, prepares bundled Runner state,
+and verifies its first report in Map using the same owner sign-in. In Settings,
+**Platform and Runner Status** shows the report as recent for five minutes.
+Setup leaves the Runner stopped and keeps job execution separately authorized.
+If setup was interrupted or the installation previously completed contact enrollment
+only, rerun `vardrsec finish-setup` and sign in once as the same owner. Existing
+verified Runner state is reused. See
 [bootstrap and diagnostics](#bootstrap-and-diagnostics) to check the connection, then follow the
 [first-assessment walkthrough](#first-assessment-walkthrough) for the explicit
 manual Gate workflow. Queueing alone does not execute work.

@@ -219,6 +219,86 @@ def _environment():
     return environment
 
 
+def setup_runner_status(observer, session):
+    """Prepare the frozen Runner offline and verify Map's persisted report as its owner."""
+    from distribution_health import ObservationError, fresh
+    from distribution_probe import PROBE_SOURCE
+    from worker_host import HostRefused
+
+    name = "vardrsec-runner-setup-" + uuid.uuid4().hex
+    try:
+        record = inspect_connection(observer.root)
+        if not active_desktop_contact(record) or session.owner_id() != record["owner"]:
+            raise ConnectionError("Sign in as this installation's owner to finish bundled Runner setup.")
+        binding = _identity(record)["binding"]
+        volume = observer.project + "_runner-state"
+        if (binding_for_observer(observer) != record["binding"]
+                or observer.model.get("volumes", {}).get("runner-state", {}).get("name") != volume
+                or "runner" not in observer.observed_images):
+            raise ConnectionError("The installed Runner image or its state volume mapping could not be verified.")
+        if not observer.state_volume:
+            existing = observer.call(*observer.docker, "volume", "ls", "--format", "{{.Name}}",
+                                     "--filter", "name=^" + volume + "$").stdout.splitlines()
+            if existing:
+                raise ConnectionError("The existing Runner volume could not be verified. Setup preserved it.")
+            # Compose initializes the volume from the frozen image with the
+            # Runner UID and mode. Leave its service stopped.
+            flags = [arg for path in compose_files(observer.root) for arg in ("-f", str(path))]
+            observer.call(*observer.docker, "compose", *flags, "-p", observer.project,
+                          "--profile", "tools", "create", "--no-build", "--no-recreate", "--pull", "never", "runner",
+                          timeout=60, env=_environment())
+        observer.runner_state_volume()
+        if observer.state_volume != volume:
+            raise ConnectionError("The Runner state volume could not be verified.")
+        try:
+            observation = observer.json_call(
+                *observer.docker, "run", "--rm", "--name", name, "--pull", "never",
+                "--network", "none", "--read-only", "--user", "10001:10001",
+                "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
+                "--pids-limit", "64", "--memory", "256m", "--cpus", "1",
+                "--log-driver", "none",
+                "--mount", f"type=volume,source={volume},target=/home/runner/.vardrmap,readonly,volume-nocopy",
+                "--entrypoint", "python", observer.images["runner"], "-I", "-B", "-c",
+                PROBE_SOURCE, "mapless", timeout=60, env=_environment(),
+            )
+        finally:
+            try:
+                observer.call(*observer.docker, "rm", "-f", name, check=False, timeout=5)
+            except ObservationError:
+                pass  # The fixed probe is finite and cannot reach a network.
+        version = observation["runner_version"]
+        if (observation["component"] != "vardrsec-runtime-probe" or observation["schema_version"] != 1
+                or not fresh(observation["observed_at"])
+                or observation["containment"]["status"] != "ok"
+                or observation["state"]["directory"]["status"] != "ok"
+                or any(observation["state"][item]["status"] not in {"ok", "not_applicable"}
+                       for item in ("journal", "workspace"))
+                or not isinstance(version, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.+_-]{0,49}", version)):
+            raise ValueError
+        samples = observation["tools"]
+        if set(samples) != {"httpx", "subfinder", "dnsx", "naabu", "katana", "gau", "ffuf", "dalfox", "vardrgate"}:
+            raise ValueError
+        tools = {}
+        for tool, sample in samples.items():
+            if sample["status"] != "ok":
+                raise ValueError
+            tools[tool] = {"ok": True}
+            if "version" in sample:
+                if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}", sample["version"]):
+                    raise ValueError
+                tools[tool]["version"] = sample["version"]
+        session.verify_runner_report({"hostname": "vardrsec-" + binding[:24],
+                                      "version": version, "os": "linux", "tools": tools})
+    except (ObservationError, HostRefused, OSError, ValueError, KeyError, TypeError) as error:
+        if isinstance(error, ConnectionError):
+            raise
+        raise ConnectionError(
+            "Setup could not verify the bundled Runner's status report. "
+            "Run vardrsec finish-setup again after checking vardrsec doctor. Existing state was kept.",
+            "unknown",
+        ) from None
+
+
 def verify_and_report(observer, key):
     """Explicitly authenticate and heartbeat using the installed Runner identity."""
     from connection_runtime import CONNECT_SOURCE, packet
