@@ -414,7 +414,7 @@ class LifecycleTests(unittest.TestCase):
             "install": ("--full", "--mapless", "--username", "--runner-subnet"),
             "start": ("--runner-subnet",),
             "stop": (),
-            "doctor": ("--json",),
+            "doctor": ("--json", "--details"),
             "status": ("--json", "--details"),
             "version": ("--json",),
             "uninstall": ("--dry-run", "--include-native", "--include-component-checkouts"),

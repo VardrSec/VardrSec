@@ -632,7 +632,7 @@ and queries whether the first account exists using a read-only transaction.
 It does not start containers, run a worker, repair files, create accounts,
 enroll certificates or check external release services.
 
-`doctor` keeps JSON as its default output; `--json` is also accepted. In addition
+`doctor` prints a short summary. Use --details for all checks or --json for automation. In addition
 to the installation observations, it runs a fixed, temporary diagnostic in the
 already selected Runner image with image pulling disabled. That process uses UID
 10001, a read-only root filesystem and read-only access to existing Runner state,
@@ -686,7 +686,7 @@ workflow creates it. Existing state must still be accessible and compatible.
 
 ### JSON and exit-code contract
 
-`vardrsec doctor` and `vardrsec status --json` return distribution **schema 1**.
+`vardrsec doctor --json` and `vardrsec status --json` return distribution **schema 1**.
 The report identifies `component: "vardrsec"` and `profile: "distribution"` and
 includes `mode`, `project`, `healthy`, `ready`, `status`, observation timestamps,
 `summary`, `checks` and `versions`. Each check includes its name, category,

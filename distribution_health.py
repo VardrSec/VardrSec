@@ -10,6 +10,8 @@ from datetime import datetime, timezone
 import hashlib
 import http.client
 import json
+import sys
+from contextlib import nullcontext
 import os
 from pathlib import Path
 import re
@@ -675,6 +677,44 @@ def render(report, *, details=False):
     return "\n".join(lines)
 
 
+def render_doctor(report, *, color=False):
+    def paint(text, code):
+        return f"\033[{code}m{text}\033[0m" if color else text
+
+    def status(text, mark, code):
+        return paint(f"{mark} {text}", code) if color else text
+
+    mode = (report["mode"] or "unknown").title()
+    lines = [paint(f"VardrSec Doctor - {mode}", 36)]
+    if report["healthy"]:
+        lines.append(status("Installation healthy", "\u2713", 92))
+    elif any(entry["category"] == "installation" and entry["required"] and entry["status"] == "fail"
+             for entry in report["checks"]):
+        lines.append(status("Installation checks failed", "\u2717", 91))
+    else:
+        lines.append(status("Installation health unconfirmed", "!", 33))
+    readiness = {
+        "ready": ("Ready", "\u2713", 92),
+        "setup_incomplete": ("Setup incomplete", "!", 33),
+        "failed": ("Readiness checks failed", "\u2717", 91),
+        "unknown": ("Readiness unconfirmed", "!", 33),
+    }
+    lines.append(status(*readiness[report["status"]]))
+    for entry in report["checks"]:
+        state = entry["status"]
+        if state not in ("fail", "warn", "needs_setup") and not (state == "unknown" and entry["required"]):
+            continue
+        label = state.replace("_", " ").capitalize()
+        mark, code = ("\u2717", 91) if state == "fail" else ("!", 33)
+        lines.append("  " + status(f"{entry['name']}: {label}", mark, code))
+        guidance = entry["remediation"] or entry["detail"]
+        if guidance:
+            lines.append(f"    {guidance}")
+    counts = report["summary"]
+    lines.append(f"{counts['ok']} passed, {counts['fail']} failed, {counts['needs_setup']} need setup")
+    return "\n".join(lines)
+
+
 def render_versions(report):
     distribution = report["distribution"]
     lines = ["VardrSec - Installed Versions", "Distribution: " + (distribution["version"] or "unknown"),
@@ -700,12 +740,20 @@ def render_versions(report):
     return "\n".join(lines)
 
 
-def main(root, action, *, json_output=False, details=False):
+def main(root, action, *, json_output=False, details=False, terminal_colors=None):
     report = collect(root, diagnostic=action == "doctor", versions_only=action == "version")
-    if json_output or action == "doctor":
+    if json_output:
         print(json.dumps(report, indent=2))
     elif action == "version":
         print(render_versions(report))
+    elif action == "doctor" and not details:
+        with terminal_colors(sys.stdout) if terminal_colors else nullcontext(False) as color:
+            if color:
+                try:
+                    "\u2713\u2717".encode(sys.stdout.encoding or "utf-8")
+                except (UnicodeEncodeError, LookupError):
+                    color = False
+            print(render_doctor(report, color=color))
     else:
         print(render(report, details=details))
     if action == "version":

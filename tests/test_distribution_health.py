@@ -440,6 +440,28 @@ class DistributionHealthTests(unittest.TestCase):
             report = self.collect(diagnostic=True)
         self.assertEqual(report["status"], "unknown")
 
+    def test_doctor_summary_and_json_use_same_observation_and_exit_code(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+
+        self.fixture()
+        report = self.collect(diagnostic=True)
+        with patch.object(health, "collect", return_value=report) as collect:
+            summary, raw = StringIO(), StringIO()
+            with redirect_stdout(summary):
+                summary_exit = health.main(self.root, "doctor")
+            with redirect_stdout(raw):
+                json_exit = health.main(self.root, "doctor", json_output=True)
+
+        self.assertEqual(summary_exit, json_exit)
+        self.assertEqual(json.loads(raw.getvalue()), report)
+        self.assertEqual(collect.call_count, 2)
+        self.assertTrue(all(call.kwargs["diagnostic"] for call in collect.call_args_list))
+        self.assertIn("VardrSec Doctor", summary.getvalue())
+        self.assertNotIn("schema_version", summary.getvalue())
+        self.assertNotIn("\033", summary.getvalue())
+
+
     def test_cli_json_default_exit_codes_and_no_lifecycle_lock(self):
         for action, flags in (("doctor", []), ("status", ["--json"]), ("version", ["--json"])):
             with self.subTest(action=action), patch.object(sys, "argv", ["vardrsec.py", action, *flags]), patch.object(vardrsec, "ROOT", self.root), patch("distribution_health.main", return_value=3) as report, patch("updater.operation_guard") as guard:
