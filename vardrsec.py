@@ -22,7 +22,9 @@ import uuid
 if __name__ == "__main__" and sys.argv[1:2] in (["uninstall"], ["status"], ["version"], ["doctor"]):
     sys.dont_write_bytecode = True
 
-from installation_mode import MARKER, compose_files, read_mode, read_project, validate_runner_subnet, write_mode
+from installation_mode import (
+    FULL_RUNNER_SETUP_GUIDE, MARKER, compose_files, read_mode, read_project, validate_runner_subnet, write_mode,
+)
 
 ROOT = Path(__file__).resolve().parent
 SOURCE_STATUS_ARGS = ("status", "--porcelain", "--untracked-files=all", "--ignored")
@@ -2167,6 +2169,7 @@ def finish_full_setup(offer_trust, browser_address, username, *, reconnect=False
     if sys.platform == "win32" or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
         webbrowser.open(browser_address)
     print("Map Settings shows the last installation contact. Run vardrsec doctor for local diagnostics.")
+    print(f"For bundled Runner setup: {FULL_RUNNER_SETUP_GUIDE}")
 
 
 def dispatch(args, parser):

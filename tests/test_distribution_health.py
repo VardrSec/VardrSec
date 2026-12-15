@@ -403,7 +403,11 @@ class DistributionHealthTests(unittest.TestCase):
         docker.volume_present = False
         report = self.collect(diagnostic=True)
         self.assertFalse(report["ready"])
-        self.assertEqual(next(c for c in report["checks"] if c["name"] == "state directory")["status"], "needs_setup")
+        state = next(c for c in report["checks"] if c["name"] == "state directory")
+        self.assertEqual(state["status"], "needs_setup")
+        self.assertIn("docs/installation.md, Bootstrap and diagnostics", state["remediation"])
+        self.assertIn("/docs/installation.md#bootstrap-and-diagnostics", state["remediation"])
+        self.assertEqual(health.render_doctor(report).count("#bootstrap-and-diagnostics"), 1)
         self.assertTrue(all(c["status"] == "not_applicable" for c in report["checks"] if c["name"] in ("state journal", "state workspace")))
         args, _ = next((args, opts) for args, opts in docker.calls if "run" in args)
         self.assertFalse(any("type=volume" in value for value in args))

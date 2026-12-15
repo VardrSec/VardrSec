@@ -23,7 +23,9 @@ import sys
 import tempfile
 import uuid
 
-from installation_mode import compose_files, read_mode, read_project
+from installation_mode import (
+    FULL_RUNNER_SETUP_GUIDE, MAPLESS_RUNNER_SETUP_GUIDE, compose_files, read_mode, read_project,
+)
 from distribution_version import _object, _read, collect_versions
 
 
@@ -319,7 +321,10 @@ class Observer:
             self.add("Runner state", "fail" if self.mode == "mapless" else "needs_setup",
                      "The installation's retained Runner state volume is absent or unverified.",
                      category="installation" if self.mode == "mapless" else "connection",
-                     required=self.mode == "mapless", remediation="Follow the Runner setup steps in the installation guide.")
+                     required=self.mode == "mapless", remediation=self.runner_setup_guide())
+
+    def runner_setup_guide(self):
+        return MAPLESS_RUNNER_SETUP_GUIDE if self.mode == "mapless" else FULL_RUNNER_SETUP_GUIDE
 
     def local_https(self):
         proxy = self.containers.get("proxy")
@@ -536,7 +541,7 @@ class Observer:
             if name.startswith("state ") and not self.state_volume:
                 self.add(name, "needs_setup" if name == "state directory" else "not_applicable",
                          "No verified retained Runner state was mounted for this observation.", category="execution",
-                         remediation="Prepare the bundled Runner using the installation guide." if name == "state directory" else "")
+                         remediation=self.runner_setup_guide() if name == "state directory" else "")
                 continue
             detail = ("Runner authentication and Runner-only scope were verified." if connection and status == "ok"
                       else "Runner credentials need setup or replacement." if connection and status == "needs_setup"
@@ -700,6 +705,7 @@ def render_doctor(report, *, color=False):
         "unknown": ("Readiness unconfirmed", "!", 33),
     }
     lines.append(status(*readiness[report["status"]]))
+    seen_guidance = set()
     for entry in report["checks"]:
         state = entry["status"]
         if state not in ("fail", "warn", "needs_setup") and not (state == "unknown" and entry["required"]):
@@ -708,8 +714,9 @@ def render_doctor(report, *, color=False):
         mark, code = ("\u2717", 91) if state == "fail" else ("!", 33)
         lines.append("  " + status(f"{entry['name']}: {label}", mark, code))
         guidance = entry["remediation"] or entry["detail"]
-        if guidance:
+        if guidance and guidance not in seen_guidance:
             lines.append(f"    {guidance}")
+            seen_guidance.add(guidance)
     counts = report["summary"]
     lines.append(f"{counts['ok']} passed, {counts['fail']} failed, {counts['needs_setup']} need setup")
     return "\n".join(lines)
