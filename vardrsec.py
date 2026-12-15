@@ -2122,12 +2122,12 @@ def finish_full_setup(offer_trust, browser_address, username, *, reconnect=False
     existing_active = record and record["schema_version"] == 2 and record["stage"] == "active" and not reconnect
     if record and record["schema_version"] == 1:
         connection.verify_and_report(observer, connection.key_for_observer(observer))
-    elif existing_active:
-        connection.check_contact(observer, record, report=True, desktop_link=register_contact_link(record))
     else:
-        if observer.model["services"]["runner"].get("environment", {}).get("VARDRMAP_API_KEY"):
+        if existing_active:
+            connection.check_contact(observer, record, report=True, desktop_link=register_contact_link(record))
+        elif observer.model["services"]["runner"].get("environment", {}).get("VARDRMAP_API_KEY"):
             raise ValueError("Clear the existing Runner environment credential before installation contact enrollment.")
-        store = get_store(record["provider"] if record else None, for_enrollment=True)
+        store = None if existing_active else get_store(record["provider"] if record else None, for_enrollment=True)
         client = connection.contact_client(observer)
         create = False
         if record is None and not reconnect:
@@ -2159,12 +2159,16 @@ def finish_full_setup(offer_trust, browser_address, username, *, reconnect=False
                 if result.returncode:
                     raise ValueError("Account creation was not confirmed. Use a valid 15–128 character password or sign in as the existing owner.")
             with client.owner_session(username, password) as session:
-                connection.enroll_contact(observer, store, session, reconnect=reconnect)
+                if not existing_active:
+                    connection.enroll_contact(observer, store, session, reconnect=reconnect)
+                connection.setup_runner_status(observer, session)
         finally:
             password = None
     if not existing_active:
         refresh_contact_link(observer)
     print("Installation contact verified. Execution requires separate authorization.")
+    if not record or record["schema_version"] == 2:
+        print("Bundled Runner setup complete. VardrMap verified its first status report.")
     print(f"Sign in at {browser_address}", flush=True)
     if sys.platform == "win32" or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
         webbrowser.open(browser_address)
