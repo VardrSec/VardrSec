@@ -164,3 +164,27 @@ This connectivity check does not establish compatibility with every browser
 trust store, long-term certificate behavior or every cross-version restore. Follow the
 [platform coverage](platforms.md) and [encrypted backup requirements](encrypted-backups.md)
 for the selected installation.
+
+## Component pin refresh
+
+The **Refresh component pins** workflow checks Map, Runner, and Gate on their `main`
+branches twice an hour. It proposes one draft `versions.json` PR when a newer merged
+revision is available. It waits if another open PR already changes the manifest.
+A reviewer independently verifies the proposed revisions and updates
+`tests/reviewed_manifest.py` with the reviewed manifest hash. The workflow does
+not update that hash. The regular PR checks and review apply before merging.
+A manually triggered run can check for updates sooner.
+
+The private database-cache workflow currently excludes bot-authored PRs. When a
+new component revision requires the remote Compose acceptance path, that
+restriction can prevent the draft from satisfying the required gate. Keep this
+restriction in place until a qualification path for automated candidates has
+been approved.
+
+To enable it, install a GitHub App on the VardrSec distribution repository with
+repository **Contents** and **Pull requests** write access. Set the distribution
+repository Actions variable `VARDRSEC_PIN_APP_CLIENT_ID` and secret
+`VARDRSEC_PIN_APP_PRIVATE_KEY`. Scope the installation to the distribution
+repository. Keep the existing branch rules in place. The workflow can be checked
+without writes using `python -B scripts/ci/refresh_component_pins.py --check` with
+the GitHub CLI authenticated.
