@@ -417,8 +417,11 @@ In a fresh Full installation, consent to the verified certificate and create you
 local account. Setup uses that sign-in once, saves an installation-specific
 contact credential in your host keyring, and registers its SHA-256 verifier with
 Map. After Map confirms the key ID, owner and binding over verified HTTPS, setup
-opens the browser. Settings shows the last confirmed installation contact.
-Execution still requires separate authorization. Resume interrupted setup with
+opens the browser. In Settings, **Connect Runner** shows the last confirmed
+installation contact. **Platform and Runner Status** shows reports from a
+configured Runner and may say **Unknown** until the first report. With the
+automatically enrolled contact credential, a heartbeat refreshes the
+installation contact only. Execution still requires separate authorization. Resume interrupted setup with
 `vardrsec finish-setup` and sign in as the same owner.
 
 In **Settings → Connect Runner**, select your installation. Choose **Rotate contact

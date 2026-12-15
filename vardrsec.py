@@ -2168,7 +2168,9 @@ def finish_full_setup(offer_trust, browser_address, username, *, reconnect=False
     print(f"Sign in at {browser_address}", flush=True)
     if sys.platform == "win32" or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
         webbrowser.open(browser_address)
-    print("Map Settings shows the last installation contact. Run vardrsec doctor for local diagnostics.")
+    print("In Map Settings, Connect Runner shows this installation's verified contact.")
+    print("Platform and Runner Status may show Unknown until a configured Runner sends its first report.")
+    print("Run vardrsec doctor for local diagnostics.")
     print(f"For bundled Runner setup: {FULL_RUNNER_SETUP_GUIDE}")
 
 
