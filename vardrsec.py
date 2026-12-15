@@ -168,7 +168,7 @@ def map_source_revision():
 
 # Exact shipped Full model, normalized for checkout line endings. Updating the
 # model requires reviewing this fresh-install boundary alongside its tests.
-STANDARD_FULL_SHA256 = "1ee9295af8d0af9ab316ed4e4f4af8dde11c181c272ef0dc19bce1226ffcab4b"
+STANDARD_FULL_SHA256 = "f7705041fb6a70073a4ef69ad5692062f2ab47c12ee8f4c736fae6a336434f4a"
 STANDARD_MAPLESS_SHA256 = "80653a1435ab148ec6943a4145e0a0d52675a51a3f2eef245c95100cfc921e6f"
 
 
@@ -829,6 +829,23 @@ def main():
             "args": [str(ROOT / "vardrsec.py"), "runner", "--", "mcp", "--standalone"],
         }
         print(json.dumps({"mcpServers": {"vardrrunner-local": server}}, indent=2))
+        return
+    if sys.argv[1:2] in (["dashboard-dispatch-once"], ["dashboard-dispatch-watch"]):
+        argparse.ArgumentParser(
+            prog="vardrsec " + sys.argv[1],
+            description="Development-only controlled dashboard authorization handoff.",
+        ).parse_args(sys.argv[2:])
+        from dashboard_dispatch import dispatch_once
+        if sys.argv[1] == "dashboard-dispatch-watch":
+            import time
+            try:
+                while True:
+                    dispatch_once(ROOT)
+                    time.sleep(3)
+            except KeyboardInterrupt:
+                return
+        elif not dispatch_once(ROOT):
+            print("No dashboard authorization is awaiting this installation.")
         return
     if sys.argv[1:2] == ["source-notices"]:
         import source_notices
@@ -1704,6 +1721,8 @@ def open_ordinary_request(observer, request, key):
     command = ["jobs", "run-request", request["job_id"], request["engagement_id"],
                request["binding"], request["requested_at"]]
     retention = ["--rm", "--name", "vardrsec-connection-" + uuid.uuid4().hex]
+    if re.fullmatch(r"vmap_dashboard_[A-Za-z0-9_-]{43}", key):
+        retention.append("-T")
     with tempfile.TemporaryDirectory(prefix="vardrsec-request-") as private:
         result = guarded_queue_run(
             private, retention, [], command, [],
