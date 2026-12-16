@@ -1776,10 +1776,12 @@ def open_ordinary_request(observer, request, key):
     command = ["jobs", "run-request", request["job_id"], request["engagement_id"],
                request["binding"], request["requested_at"]]
     retention = ["--rm", "--name", "vardrsec-connection-" + uuid.uuid4().hex]
-    if re.fullmatch(r"vmap_dashboard_[A-Za-z0-9_-]{43}", key):
+    dashboard = bool(re.fullmatch(r"vmap_dashboard_[A-Za-z0-9_-]{43}", key))
+    if dashboard:
         retention.append("-T")
     with tempfile.TemporaryDirectory(prefix="vardrsec-request-") as private:
-        mounts, target_network, target_id = _dashboard_target_grant(observer, request, private)
+        mounts, target_network, target_id = (_dashboard_target_grant(observer, request, private)
+                                             if dashboard else ([], None, None))
         result = guarded_queue_run(
             private, retention, mounts, command, [], target_network=target_network,
             has_grant=bool(target_network), dashboard_grant=bool(target_network),

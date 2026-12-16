@@ -68,3 +68,18 @@ class DashboardDispatchTests(TestCase):
                 vardrsec._dashboard_target_grant(observer, {**request, "target": "10.240.0.10"}, folder)
             self.assertEqual(vardrsec._dashboard_target_grant(
                 observer, {**request, "target": "https://example.test"}, folder), ([], None, None))
+
+    def test_advanced_full_review_keeps_its_existing_request_without_dashboard_target(self):
+        observer = Mock(root=vardrsec.ROOT, ca=b"test-ca")
+        request = {
+            "job_id": self.launch["job_id"], "engagement_id": self.launch["engagement_id"],
+            "binding": self.binding, "requested_at": self.launch["requested_at"],
+            "tool": "httpx", "target_source": "scope",
+        }
+        with patch("runner_connection.binding_for_observer", return_value={}), \
+                patch("runner_connection._binding_digest", return_value=self.binding), \
+                patch.object(vardrsec, "_dashboard_target_grant", side_effect=AssertionError("dashboard only")), \
+                patch.object(vardrsec, "guarded_queue_run", return_value=Mock(returncode=0)) as run:
+            vardrsec.open_ordinary_request(observer, request, "vmap_" + "a" * 20)
+        self.assertEqual(run.call_args.args[2], [])
+        self.assertFalse(run.call_args.kwargs["dashboard_grant"])
