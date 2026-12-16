@@ -63,7 +63,7 @@ def register(root):
         raise ValueError("A different dispatcher startup entry occupies this installation.")
     path.parent.mkdir(parents=True, exist_ok=True)
     if not os.path.lexists(path):
-        with path.open("x", encoding="utf-8") as out:
+        with path.open("x", encoding="utf-8", newline="") as out:
             out.write(contents)
         path.chmod(0o600)
     if sys.platform == "linux":

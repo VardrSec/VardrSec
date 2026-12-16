@@ -168,7 +168,7 @@ def map_source_revision():
 
 # Exact shipped Full model, normalized for checkout line endings. Updating the
 # model requires reviewing this fresh-install boundary alongside its tests.
-STANDARD_FULL_SHA256 = "f7705041fb6a70073a4ef69ad5692062f2ab47c12ee8f4c736fae6a336434f4a"
+STANDARD_FULL_SHA256 = "0315196b7e0c2bcdd28e21a413cc6c84105cad9fc2d10bc26d34a6174ed2c819"
 STANDARD_MAPLESS_SHA256 = "80653a1435ab148ec6943a4145e0a0d52675a51a3f2eef245c95100cfc921e6f"
 
 
