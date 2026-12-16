@@ -1,0 +1,65 @@
+"""Startup registration contains only a per-user command, never a contact key."""
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase, skipIf
+from unittest.mock import patch
+
+import dashboard_dispatcher_service as service
+
+
+class DispatcherStartupTests(TestCase):
+    @skipIf(os.name == "nt", "Linux user service paths require a Linux host")
+    def test_linux_registration_is_idempotent_and_removable(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory) / "install"
+            root.mkdir()
+            (root / "vardrsec.py").write_text("# entry\n")
+            startup = Path(directory) / "user.service"
+            with patch.object(service.sys, "platform", "linux"), patch.object(service, "_startup", return_value=startup), \
+                    patch.object(service.subprocess, "run") as run:
+                service.register(root)
+                original = startup.read_text()
+                service.register(root)
+                self.assertEqual(startup.read_text(), original)
+                self.assertIn("dashboard-dispatch-watch", original)
+                self.assertNotIn("vmct_", original)
+                self.assertEqual(run.call_count, 4)
+                service.remove(root)
+                self.assertFalse(startup.exists())
+
+    @skipIf(os.name == "nt", "Linux user service paths require a Linux host")
+    def test_occupied_entry_is_preserved(self):
+        with TemporaryDirectory() as directory:
+            root, startup = Path(directory) / "install", Path(directory) / "user.service"
+            root.mkdir()
+            (root / "vardrsec.py").write_text("# entry\n")
+            startup.write_text("unrelated service")
+            with patch.object(service.sys, "platform", "linux"), patch.object(service, "_startup", return_value=startup):
+                with self.assertRaises(ValueError):
+                    service.register(root)
+                self.assertEqual(startup.read_text(), "unrelated service")
+
+    def test_windows_startup_uses_current_user_and_rejects_percent_path(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory) / "install"
+            root.mkdir()
+            (root / "vardrsec.py").write_text("# entry\n")
+            startup_dir = Path(directory) / "Microsoft/Windows/Start Menu/Programs/Startup"
+            startup_dir.mkdir(parents=True)
+            with patch.object(service.sys, "platform", "win32"), patch.dict(os.environ, {"APPDATA": directory}), \
+                    patch.object(service.subprocess, "DETACHED_PROCESS", 8, create=True), \
+                    patch.object(service.subprocess, "CREATE_NEW_PROCESS_GROUP", 512, create=True), \
+                    patch.object(service.subprocess, "Popen") as popen:
+                service.register(root)
+                startup = startup_dir / (service._name(root) + ".vbs")
+                self.assertTrue(startup.exists())
+                self.assertIn("dashboard-dispatch-watch", startup.read_text())
+                popen.assert_called_once()
+                service.remove(root)
+                self.assertFalse(startup.exists())
+                bad = Path(directory) / "bad%name"
+                bad.mkdir()
+                (bad / "vardrsec.py").write_text("# entry\n")
+                with self.assertRaises(ValueError):
+                    service.register(bad)

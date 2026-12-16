@@ -73,7 +73,7 @@ class FinishSetupTests(unittest.TestCase):
 
     def test_existing_account_goes_to_browser_and_new_account_bootstraps_first(self):
         address = "https://localhost:9443"
-        observer = Mock(port=9443, ca=b"cert", model={"services": {"runner": {}}})
+        observer = Mock(port=9443, ca=b"cert", model={"services": {"api": {"environment": {}}, "runner": {}}})
         with patch.object(vardrsec, "verify_browser_ca", return_value=b"cert"), \
                 patch("runner_connection.observe", return_value=observer), \
                 patch("runner_connection.inspect_connection", return_value=None), \
@@ -107,7 +107,7 @@ class FinishSetupTests(unittest.TestCase):
 
     def test_active_contact_retries_runner_setup_without_enrolling_again(self):
         address = "https://localhost:9443"
-        observer = Mock(port=9443, ca=b"cert")
+        observer = Mock(port=9443, ca=b"cert", model={"services": {"api": {"environment": {}}, "runner": {}}})
         record = {"schema_version": 2, "stage": "active", "provider": "fixture"}
         with patch.object(vardrsec, "verify_browser_ca", return_value=b"cert"), \
                 patch("runner_connection.inspect_connection", return_value=record), \

@@ -1,11 +1,14 @@
 """The development dispatcher recognizes only its exact selected launch."""
 from copy import deepcopy
+import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
 import dashboard_dispatch as dispatch
+import vardrsec
 
 
 class DashboardDispatchTests(TestCase):
@@ -15,6 +18,7 @@ class DashboardDispatchTests(TestCase):
             "job_id": str(uuid4()), "engagement_id": str(uuid4()),
             "binding": self.binding, "requested_at": "2026-12-10T14:00:00+00:00",
             "profile": dispatch.PROFILE, "key": "vmap_dashboard_" + "a" * 43,
+            "target": "https://example.test",
         }
 
     def test_no_work_and_valid_original(self):
@@ -25,6 +29,7 @@ class DashboardDispatchTests(TestCase):
         for key, value in [
             ("binding", "b" * 64), ("key", "vmap_" + "a" * 43),
             ("profile", "other"), ("job_id", "-flag"), ("requested_at", "invalid"),
+            ("target", []),
         ]:
             with self.subTest(key=key):
                 launch = deepcopy(self.launch)
@@ -41,3 +46,25 @@ class DashboardDispatchTests(TestCase):
             with self.assertRaises(ValueError):
                 dispatch.dispatch_once(Path("."))
             client.assert_not_called()
+
+    def test_private_target_grant_is_exact_and_bound_to_isolated_bridge(self):
+        observer = Mock(project="fixture", docker=("docker",), model={"networks": {}})
+        request = {"job_id": self.launch["job_id"], "target": "http://10.240.0.10:8080/health"}
+        network_id = "b" * 64
+        with TemporaryDirectory() as folder, patch.object(
+            vardrsec, "_queue_target_network", return_value=(network_id, {"10.240.0.0/24"})
+        ) as bridge:
+            mounts, name, observed_id = vardrsec._dashboard_target_grant(observer, request, folder)
+            self.assertEqual((name, observed_id), ("fixture-target", network_id))
+            bridge.assert_called_once_with(("docker",), observer.model, "fixture-target")
+            self.assertEqual(mounts[0], "--volume")
+            self.assertEqual(json.loads(Path(folder, "dashboard-grant.json").read_text()), {
+                "job_id": request["job_id"],
+                "destinations": [{"address": "10.240.0.10", "protocol": "tcp", "port": 8080}],
+            })
+            with self.assertRaisesRegex(ValueError, "outside the isolated target bridge"):
+                vardrsec._dashboard_target_grant(observer, {**request, "target": "http://10.241.0.10:8080"}, folder)
+            with self.assertRaisesRegex(ValueError, "HTTP URL"):
+                vardrsec._dashboard_target_grant(observer, {**request, "target": "10.240.0.10"}, folder)
+            self.assertEqual(vardrsec._dashboard_target_grant(
+                observer, {**request, "target": "https://example.test"}, folder), ([], None, None))

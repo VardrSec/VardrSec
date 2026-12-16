@@ -1,9 +1,4 @@
-"""Development dispatcher for one explicit, installation-bound browser authorization.
-
-This adapter is intentionally not registered as a startup task yet. It uses the
-existing guarded launcher and protected credential delivery, not a Docker socket
-inside Map or a long-lived Runner API key.
-"""
+"""Installation-bound dispatcher using the guarded Runner launcher."""
 import re
 from datetime import datetime, timezone
 from uuid import UUID
@@ -23,11 +18,15 @@ def _launch(reply, binding):
         return None
     try:
         if (type(launch) is not dict
-                or set(launch) != {"job_id", "engagement_id", "binding", "requested_at", "profile", "key"}
+                or set(launch) != {"job_id", "engagement_id", "binding", "requested_at", "profile", "key", "target"}
                 or launch["profile"] != PROFILE or launch["binding"] != binding
                 or any(str(UUID(launch[name])) != launch[name] for name in ("job_id", "engagement_id"))
                 or not re.fullmatch(r"vmap_dashboard_[A-Za-z0-9_-]{43}", launch["key"])
                 or len(launch["requested_at"]) > 32
+                or not (isinstance(launch["target"], str) and 0 < len(launch["target"]) <= 2048
+                        or isinstance(launch["target"], list) and 0 < len(launch["target"]) <= 500
+                        and all(isinstance(value, str) and 0 < len(value) <= 2048
+                                for value in launch["target"]))
                 or datetime.fromisoformat(launch["requested_at"]).astimezone(timezone.utc).isoformat()
                 != launch["requested_at"]):
             raise ValueError
