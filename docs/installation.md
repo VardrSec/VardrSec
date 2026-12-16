@@ -431,7 +431,7 @@ installation contact only. A Full source installation enables dashboard dispatch
 default: an eligible single job queued by the signed-in local owner carries a
 one-use grant that the per-user host dispatcher redeems through the guarded
 Runner launcher. This does not grant the contact credential general execution
-authority. Pipelines still use the separate manual queue path. Set both
+authority. A pipeline submitted by that owner authorizes its selected\nstages in the same action; dependent stages resolve current in-scope targets\nas their predecessors complete. No second Runner login or terminal launch is\nneeded. The contact credential does not gain general execution authority. Set both
 `VARDRMAP_DASHBOARD_RUN_AUTHORITY=0` and `VARDRMAP_AUTO_DISPATCH=0` in the
 installation's `.env` before setup to opt out. Existing installations need to
 recreate the API service with the new configuration and run `vardrsec finish-setup`
