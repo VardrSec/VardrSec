@@ -174,6 +174,19 @@ class DistributionHealthTests(unittest.TestCase):
         self.assertEqual(report["status"], "setup_incomplete")
         self.assertEqual(list(self.root.iterdir()), [])
 
+    def test_observer_hides_windows_docker_console(self):
+        observer = health.Observer(self.root)
+        result = health.subprocess.CompletedProcess(("docker", "info"), 0, "linux", "")
+        with patch.object(health.sys, "platform", "win32"), \
+                patch.object(health.subprocess, "CREATE_NO_WINDOW", 0x08000000, create=True), \
+                patch.object(health.subprocess, "run", return_value=result) as run:
+            self.assertEqual(observer.call("docker", "info").stdout, "linux")
+        self.assertEqual(run.call_args.kwargs["creationflags"], 0x08000000)
+        with patch.object(health.sys, "platform", "linux"), \
+                patch.object(health.subprocess, "run", return_value=result) as run:
+            observer.call("docker", "info")
+        self.assertNotIn("creationflags", run.call_args.kwargs)
+
     def test_fresh_full_missing_key_is_one_connection_prerequisite(self):
         docker = self.fixture()
         docker.model["services"]["runner"]["environment"]["VARDRMAP_API_KEY"] = ""
@@ -499,3 +512,4 @@ class ReadinessContractTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

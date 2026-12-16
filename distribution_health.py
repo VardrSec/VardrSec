@@ -111,10 +111,13 @@ class Observer:
     def call(self, *args, timeout=15, env=None, check=True, input=None):
         # Captured raw output can contain Compose environment values. It never
         # reaches the public report, including failed command diagnostics.
+        # A hidden Windows watcher must not open a console for each Docker call.
         try:
             result = subprocess.run(args, cwd=self.root, capture_output=True, text=True,
                                     encoding="utf-8", errors="replace", check=False,
-                                    timeout=timeout, env=env, input=input)
+                                    timeout=timeout, env=env, input=input,
+                                    **({"creationflags": subprocess.CREATE_NO_WINDOW}
+                                       if sys.platform == "win32" else {}))
         except (OSError, subprocess.SubprocessError):
             raise ObservationError("The local diagnostic command could not complete.") from None
         if check and result.returncode:
@@ -766,3 +769,4 @@ def main(root, action, *, json_output=False, details=False, terminal_colors=None
     if action == "version":
         return 1 if any(item["status"] == "fail" for item in report["checks"]) else 0
     return {"ready": 0, "failed": 1, "setup_incomplete": 2, "unknown": 3}[report["status"]]
+
