@@ -427,7 +427,16 @@ opens the browser. In Settings, **Connect Runner** shows the last confirmed
 installation contact. **Platform and Runner Status** shows reports from a
 configured Runner and may say **Unknown** until the first report. With the
 automatically enrolled contact credential, a heartbeat refreshes the
-installation contact only. Execution still requires separate authorization. Resume interrupted setup with
+installation contact only. A Full source installation enables dashboard dispatch by
+default: an eligible single job queued by the signed-in local owner carries a
+one-use grant that the per-user host dispatcher redeems through the guarded
+Runner launcher. This does not grant the contact credential general execution
+authority. Pipelines still use the separate manual queue path. Set both
+`VARDRMAP_DASHBOARD_RUN_AUTHORITY=0` and `VARDRMAP_AUTO_DISPATCH=0` in the
+installation's `.env` before setup to opt out. Existing installations need to
+recreate the API service with the new configuration and run `vardrsec finish-setup`
+to register the dispatcher; changing a source file alone does not start it.
+Execution still requires authorization. Resume interrupted setup with
 `vardrsec finish-setup` and sign in as the same owner.
 
 In **Settings → Connect Runner**, select your installation. Choose **Rotate contact
