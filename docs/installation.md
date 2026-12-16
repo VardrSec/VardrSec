@@ -435,10 +435,12 @@ stages in the same action; dependent stages resolve current in-scope targets
 as their predecessors complete. No second Runner login or terminal launch is
 needed. The contact credential does not gain general execution authority. Set both
 `VARDRMAP_DASHBOARD_RUN_AUTHORITY=0` and `VARDRMAP_AUTO_DISPATCH=0` in the
-installation's `.env` before setup to opt out. Existing installations need to
-recreate the API service with the new configuration and run `vardrsec finish-setup`
-to register the dispatcher; changing a source file alone does not start it.
-Execution still requires authorization. Resume interrupted setup with
+installation's `.env` before setup to opt out. Existing installations need the
+updated API image and Compose configuration. A controlled update registers the
+dispatcher when the protected installation contact is active; starting Full
+also repairs a missing registration. No second account sign-in is needed for
+that registration. Changing a source file alone does not update the service.
+The Run action authorizes only the selected work. Resume interrupted setup with
 `vardrsec finish-setup` and sign in as the same owner.
 
 In **Settings → Connect Runner**, select your installation. Choose **Rotate contact

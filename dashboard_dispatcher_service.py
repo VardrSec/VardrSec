@@ -1,6 +1,7 @@
 """Per-user Full dispatcher startup. No contact secret or Runner key is stored here."""
 
 import hashlib
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -62,19 +63,46 @@ def register(root):
     if path.exists() and path.read_text(encoding="utf-8") != contents.replace("\r\n", "\n"):
         raise ValueError("A different dispatcher startup entry occupies this installation.")
     path.parent.mkdir(parents=True, exist_ok=True)
-    if not os.path.lexists(path):
+    created = not os.path.lexists(path)
+    if created:
         with path.open("x", encoding="utf-8", newline="") as out:
             out.write(contents)
         path.chmod(0o600)
     if sys.platform == "linux":
         subprocess.run(["systemctl", "--user", "daemon-reload"], check=True, timeout=20)
         subprocess.run(["systemctl", "--user", "enable", "--now", path.name], check=True, timeout=20)
-    else:
+    elif created:
         # Startup launches at the next user sign-in; start now in the same
         # user session so Credential Manager remains scoped to the operator.
         subprocess.Popen(_entry(root), cwd=root, stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
+
+
+def register_if_ready(root):
+    """Activate Full dispatch after an existing protected contact is ready."""
+    root = Path(root).resolve(strict=True)
+    if (root / ".managed-worker.json").exists():
+        return False
+    import runner_connection
+    import recovery
+
+    record = runner_connection.inspect_connection(root)
+    if (not isinstance(record, dict) or record.get("schema_version") != 2
+            or record.get("stage") != "active"
+            or not runner_connection.active_desktop_contact(record)):
+        return False
+    model = json.loads(recovery.compose(
+        root, "config", "--format", "json", capture_output=True, text=True,
+    ).stdout)
+    environment = model["services"]["api"].get("environment", {})
+    if (environment.get("VARDRMAP_AUTO_DISPATCH") != "1"
+            or environment.get("VARDRMAP_DASHBOARD_RUN_AUTHORITY") != "1"):
+        return False
+    if runner_connection.inspect_connection(root) != record:
+        raise ValueError("The Full installation contact changed during dispatcher registration.")
+    register(root)
+    return True
 
 
 def remove(root):

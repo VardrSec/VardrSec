@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import ssl
 import subprocess
+import sys
 from urllib.parse import urlsplit
 import uuid
 
@@ -581,6 +582,14 @@ def update(root, candidate, backup, destination, rehearsal_project):
             )
             save(root / ".last-update.json", record)
             (root / STATE).unlink()
+            try:
+                import dashboard_dispatcher_service
+
+                dashboard_dispatcher_service.register_if_ready(root)
+            except Exception as error:
+                # The verified image update is complete. A startup-entry problem
+                # must not turn it into a failed update or roll back live services.
+                print(f"Full dispatcher registration needs attention: {error}", file=sys.stderr)
             print(
                 "Update verified and started. Backup and stopped rehearsal installation retained."
             )

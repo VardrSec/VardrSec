@@ -50,8 +50,8 @@ Use `vardrsec <command> --help` for its options and examples. Help uses subtle
 terminal colors when supported; set `NO_COLOR=1` in the environment to disable
 colors. Redirected output remains plain text. The Windows and Ubuntu installers
 register `vardrsec` and `vardrrunner` for the current user; on Ubuntu follow any
-PATH guidance printed at the end of installation. Full uses the Map dashboard
-and the documented Runner workflow. Mapless uses `vardrrunner` for ordinary CLI
+PATH guidance printed at the end of installation. Full runs selected jobs and
+pipelines from the Map dashboard after setup. Mapless uses `vardrrunner` for CLI
 work (`vardrrunner doctor --standalone --offline` for local diagnostics).
 For staged host input/output, authority volumes and network grants, use
 `vardrrunner --host --help` after registration, or the existing

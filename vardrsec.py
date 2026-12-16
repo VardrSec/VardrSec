@@ -697,7 +697,7 @@ def cli_overview(*, advanced=False, mode=None):
         next_step = (
             "Full: run vardrsec finish-setup if certificate trust, sign-in or installation contact is pending.\n"
             "Setup enrolls installation contact automatically. Run vardrsec doctor to verify it and continue in the VardrMap dashboard.\n"
-            "Execution requires separate authorization. See docs/installation.md.\n"
+            "In Full, click Run in VardrMap to authorize selected work. See docs/installation.md.\n"
         )
     elif mode == "mapless":
         next_step = (
@@ -2238,16 +2238,16 @@ def finish_full_setup(offer_trust, browser_address, username, *, reconnect=False
             password = None
     if not existing_active:
         refresh_contact_link(observer)
-    print("Installation contact verified. Execution requires separate authorization.")
+    print("Installation contact verified. Click Run in VardrMap to authorize selected Full work.")
     if not record or record["schema_version"] == 2:
         print("Bundled Runner setup complete. VardrMap verified its first status report.")
-    # Registration is gated by the installed API configuration. This remains
-    # off by default until native installed acceptance has been completed.
+    # Registration follows the installed API configuration and the selected
+    # Full profile; a contact credential is never general execution authority.
     api_env = observer.model["services"]["api"].get("environment", {})
     if (api_env.get("VARDRMAP_AUTO_DISPATCH") == "1"
             and api_env.get("VARDRMAP_DASHBOARD_RUN_AUTHORITY") == "1"):
         if (ROOT / ".managed-worker.json").exists():
-            raise ValueError("Managed Full cannot register the ordinary dispatcher.")
+            raise ValueError("Managed Full cannot register the Full dashboard dispatcher.")
         import dashboard_dispatcher_service
         dashboard_dispatcher_service.register(ROOT)
         print("Full dispatcher registered for this user and started.")
@@ -2403,6 +2403,12 @@ def dispatch(args, parser):
         image_flags = ("--no-build", "--pull", "never") if frozen else ()
         compose("up", "-d", *image_flags, "--wait", "--wait-timeout", "180", "db", "api", "web", "proxy")
         refresh_contact_link()
+        import dashboard_dispatcher_service
+        try:
+            if dashboard_dispatcher_service.register_if_ready(ROOT):
+                print("Full dispatcher ready for this installation.")
+        except Exception as error:
+            print(f"Full dispatcher registration needs attention: {error}", file=sys.stderr)
         print(
             "Services started. Export/enroll the CA before signing in. No scans were started."
         )

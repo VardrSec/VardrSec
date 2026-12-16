@@ -1,6 +1,6 @@
 """Protected host credentials remain original-installation-only during updates."""
 
-from contextlib import ExitStack, redirect_stdout
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
 import hashlib
 import io
 import json
@@ -134,6 +134,19 @@ class ConnectionUpdateTests(unittest.TestCase):
         self.assertNotIn("contact", rehearsal.kwargs)
         self.assertEqual(original.kwargs, {"contact": record})
         self.assertNotIn("local:test", (self.root / ".last-update.json").read_text())
+
+    def test_dispatcher_registration_failure_does_not_invalidate_verified_update(self):
+        errors = io.StringIO()
+        with ExitStack() as stack, redirect_stdout(io.StringIO()), redirect_stderr(errors):
+            backup, destination, _, _, _ = self.update_fixture(stack)
+            registration = stack.enter_context(patch("dashboard_dispatcher_service.register_if_ready",
+                                                     side_effect=ValueError("fixture startup unavailable")))
+            updater.update(self.root, self.directory / "candidate.json", backup, destination,
+                           "vardrsec-restore-check")
+        registration.assert_called_once_with(self.root)
+        self.assertFalse((self.root / updater.STATE).exists())
+        self.assertEqual(json.loads((self.root / ".last-update.json").read_text())["status"], "success")
+        self.assertIn("Full dispatcher registration needs attention", errors.getvalue())
 
     def test_private_contact_requires_original_ca_and_matches_the_entire_identity(self):
         der = b"original CA"
