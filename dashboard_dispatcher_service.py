@@ -3,12 +3,46 @@
 import hashlib
 import json
 import os
+from contextlib import contextmanager
 from pathlib import Path
 import subprocess
 import sys
 
 
 MARKER = "# VardrSec Full dashboard dispatcher v1"
+
+
+@contextmanager
+def watch_lock(root):
+    """Keep one Windows watcher per installation while its process is alive."""
+    if sys.platform != "win32":
+        yield True
+        return
+    import msvcrt
+
+    path = Path(root) / ".dashboard-dispatch-watch-lock"
+    if path.is_symlink():
+        raise ValueError("Dispatcher watcher lock must be a regular file.")
+    descriptor = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    with os.fdopen(descriptor, "r+b", buffering=0) as handle:
+        if os.fstat(handle.fileno()).st_size == 0:
+            handle.write(b"0")
+        handle.seek(0)
+        try:
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+def watcher_running(root):
+    with watch_lock(root) as acquired:
+        return not acquired
 
 
 def _name(root):
@@ -63,17 +97,17 @@ def register(root):
     if path.exists() and path.read_text(encoding="utf-8") != contents.replace("\r\n", "\n"):
         raise ValueError("A different dispatcher startup entry occupies this installation.")
     path.parent.mkdir(parents=True, exist_ok=True)
-    created = not os.path.lexists(path)
-    if created:
+    if not os.path.lexists(path):
         with path.open("x", encoding="utf-8", newline="") as out:
             out.write(contents)
         path.chmod(0o600)
     if sys.platform == "linux":
         subprocess.run(["systemctl", "--user", "daemon-reload"], check=True, timeout=20)
         subprocess.run(["systemctl", "--user", "enable", "--now", path.name], check=True, timeout=20)
-    elif created:
+    elif not watcher_running(root):
         # Startup launches at the next user sign-in; start now in the same
         # user session so Credential Manager remains scoped to the operator.
+        # An existing startup entry does not prove its previous process survived.
         subprocess.Popen(_entry(root), cwd=root, stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)

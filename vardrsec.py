@@ -839,18 +839,22 @@ def main():
         from dashboard_dispatch import dispatch_once
         if sys.argv[1] == "dashboard-dispatch-watch":
             import time
+            from dashboard_dispatcher_service import watch_lock
             try:
-                while True:
-                    if not (ROOT / ".runner-connection.json").is_file():
+                with watch_lock(ROOT) as acquired:
+                    if not acquired:
                         return
-                    try:
-                        dispatch_once(ROOT)
-                    except (OSError, ValueError, subprocess.SubprocessError):
-                        # A lost response or failed launch is never redeemed a
-                        # second time. A later poll may accept a different job.
-                        time.sleep(5)
-                    else:
-                        time.sleep(3)
+                    while True:
+                        if not (ROOT / ".runner-connection.json").is_file():
+                            return
+                        try:
+                            dispatch_once(ROOT)
+                        except Exception:
+                            # A lost response or failed launch is never redeemed a
+                            # second time. A later poll may accept a different job.
+                            time.sleep(5)
+                        else:
+                            time.sleep(3)
             except KeyboardInterrupt:
                 return
         elif not dispatch_once(ROOT):

@@ -50,13 +50,15 @@ class DispatcherStartupTests(TestCase):
             with patch.object(service.sys, "platform", "win32"), patch.dict(os.environ, {"APPDATA": directory}), \
                     patch.object(service.subprocess, "DETACHED_PROCESS", 8, create=True), \
                     patch.object(service.subprocess, "CREATE_NEW_PROCESS_GROUP", 512, create=True), \
+                    patch.object(service, "watcher_running", side_effect=[False, True, False]), \
                     patch.object(service.subprocess, "Popen") as popen:
+                service.register(root)
                 service.register(root)
                 service.register(root)
                 startup = startup_dir / (service._name(root) + ".vbs")
                 self.assertTrue(startup.exists())
                 self.assertIn("dashboard-dispatch-watch", startup.read_text())
-                popen.assert_called_once()
+                self.assertEqual(popen.call_count, 2)
                 service.remove(root)
                 self.assertFalse(startup.exists())
                 bad = Path(directory) / "bad%name"
@@ -64,6 +66,16 @@ class DispatcherStartupTests(TestCase):
                 (bad / "vardrsec.py").write_text("# entry\n")
                 with self.assertRaises(ValueError):
                     service.register(bad)
+
+    @skipIf(os.name != "nt", "Windows watcher locking requires Windows")
+    def test_windows_watcher_lock_detects_live_process_and_releases_after_exit(self):
+        with TemporaryDirectory() as directory:
+            with service.watch_lock(directory) as acquired:
+                self.assertTrue(acquired)
+                self.assertTrue(service.watcher_running(directory))
+                with service.watch_lock(directory) as second:
+                    self.assertFalse(second)
+            self.assertFalse(service.watcher_running(directory))
 
     def test_existing_full_start_registers_only_with_active_contact_and_enabled_dispatch(self):
         with TemporaryDirectory() as directory:
