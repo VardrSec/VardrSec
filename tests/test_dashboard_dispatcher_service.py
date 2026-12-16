@@ -2,13 +2,14 @@
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest import TestCase
+from unittest import TestCase, skipIf
 from unittest.mock import patch
 
 import dashboard_dispatcher_service as service
 
 
 class DispatcherStartupTests(TestCase):
+    @skipIf(os.name == "nt", "Linux user service paths require a Linux host")
     def test_linux_registration_is_idempotent_and_removable(self):
         with TemporaryDirectory() as directory:
             root = Path(directory) / "install"
@@ -27,6 +28,7 @@ class DispatcherStartupTests(TestCase):
                 service.remove(root)
                 self.assertFalse(startup.exists())
 
+    @skipIf(os.name == "nt", "Linux user service paths require a Linux host")
     def test_occupied_entry_is_preserved(self):
         with TemporaryDirectory() as directory:
             root, startup = Path(directory) / "install", Path(directory) / "user.service"
