@@ -1,0 +1,90 @@
+"""Per-user Full dispatcher startup. No contact secret or Runner key is stored here."""
+
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+
+MARKER = "# VardrSec Full dashboard dispatcher v1"
+
+
+def _name(root):
+    return "vardrsec-dispatch-" + hashlib.sha256(str(root.resolve()).encode()).hexdigest()[:16]
+
+
+def _entry(root):
+    if not (root / "vardrsec.py").is_file():
+        raise ValueError("The Full dispatcher checkout is missing.")
+    return [sys.executable, str(root / "vardrsec.py"), "dashboard-dispatch-watch"]
+
+
+def _startup(root):
+    if sys.platform == "win32":
+        appdata = os.environ.get("APPDATA")
+        if not appdata or not Path(appdata).is_dir():
+            raise ValueError("The current Windows user's Startup directory is unavailable.")
+        directory = Path(appdata) / "Microsoft/Windows/Start Menu/Programs/Startup"
+        if not directory.is_dir():
+            raise ValueError("The current Windows user's Startup directory is unavailable.")
+        return directory / (_name(root) + ".cmd")
+    if sys.platform == "linux":
+        return Path.home() / ".config/systemd/user" / (_name(root) + ".service")
+    raise ValueError("Automatic Full dispatch requires Windows or Linux.")
+
+
+def _contents(root):
+    command = _entry(root)
+    if sys.platform == "win32":
+        # Quotes, percent expansion, line breaks and delayed expansion must not
+        # turn an installation path into a second batch command.
+        if any(any(c in value for c in '%!"\r\n') for value in command):
+            raise ValueError("The installation path cannot be used in Windows Startup.")
+        return "@echo off\r\nREM " + MARKER[2:] + "\r\n\"" + command[0] + "\" \"" + command[1] + "\" " + command[2] + "\r\n"
+    # systemd handles a quoted path as one argument; percent specifiers are
+    # rejected because they are expanded even inside quotation marks.
+    if any(any(c in value for c in '%"\\\r\n') for value in command):
+        raise ValueError("The installation path cannot be used in a user service.")
+    return (MARKER + "\n[Unit]\nDescription=VardrSec Full dashboard dispatcher\n"
+            "[Service]\nType=simple\nExecStart=" + " ".join('"' + value + '"' for value in command)
+            + "\nRestart=always\nRestartSec=5\n[Install]\nWantedBy=default.target\n")
+
+
+def register(root):
+    root = Path(root).resolve(strict=True)
+    path = _startup(root)
+    contents = _contents(root)
+    if path.is_symlink():
+        raise ValueError("Dispatcher startup entry must be a regular file.")
+    if path.exists() and path.read_text(encoding="utf-8") != contents.replace("\r\n", "\n"):
+        raise ValueError("A different dispatcher startup entry occupies this installation.")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not os.path.lexists(path):
+        with path.open("x", encoding="utf-8") as out:
+            out.write(contents)
+        path.chmod(0o600)
+    if sys.platform == "linux":
+        subprocess.run(["systemctl", "--user", "daemon-reload"], check=True, timeout=20)
+        subprocess.run(["systemctl", "--user", "enable", "--now", path.name], check=True, timeout=20)
+    else:
+        # Startup launches at the next user sign-in; start now in the same
+        # user session so Credential Manager remains scoped to the operator.
+        subprocess.Popen(_entry(root), cwd=root, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
+
+
+def remove(root):
+    root = Path(root).resolve(strict=True)
+    path = _startup(root)
+    if not path.exists():
+        return
+    if (path.is_symlink() or not path.is_file()
+            or path.read_text(encoding="utf-8") != _contents(root).replace("\r\n", "\n")):
+        raise ValueError("Dispatcher startup entry changed; inspect it before removal.")
+    if sys.platform == "linux":
+        subprocess.run(["systemctl", "--user", "disable", "--now", path.name], check=True, timeout=20)
+    path.unlink()
+    if sys.platform == "linux":
+        subprocess.run(["systemctl", "--user", "daemon-reload"], check=True, timeout=20)

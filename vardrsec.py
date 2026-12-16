@@ -840,8 +840,16 @@ def main():
             import time
             try:
                 while True:
-                    dispatch_once(ROOT)
-                    time.sleep(3)
+                    if not (ROOT / ".runner-connection.json").is_file():
+                        return
+                    try:
+                        dispatch_once(ROOT)
+                    except (OSError, ValueError, subprocess.SubprocessError):
+                        # A lost response or failed launch is never redeemed a
+                        # second time. A later poll may accept a different job.
+                        time.sleep(5)
+                    else:
+                        time.sleep(3)
             except KeyboardInterrupt:
                 return
         elif not dispatch_once(ROOT):
@@ -2188,6 +2196,16 @@ def finish_full_setup(offer_trust, browser_address, username, *, reconnect=False
     print("Installation contact verified. Execution requires separate authorization.")
     if not record or record["schema_version"] == 2:
         print("Bundled Runner setup complete. VardrMap verified its first status report.")
+    # Registration is gated by the installed API configuration. This remains
+    # off by default until native installed acceptance has been completed.
+    api_env = observer.model["services"]["api"].get("environment", {})
+    if (api_env.get("VARDRMAP_AUTO_DISPATCH") == "1"
+            and api_env.get("VARDRMAP_DASHBOARD_RUN_AUTHORITY") == "1"):
+        if (ROOT / ".managed-worker.json").exists():
+            raise ValueError("Managed Full cannot register the ordinary dispatcher.")
+        import dashboard_dispatcher_service
+        dashboard_dispatcher_service.register(ROOT)
+        print("Full dispatcher registered for this user and started.")
     print(f"Sign in at {browser_address}", flush=True)
     if sys.platform == "win32" or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
         webbrowser.open(browser_address)

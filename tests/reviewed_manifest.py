@@ -6,7 +6,7 @@ import hashlib
 # Explicitly reviewed release-gate candidate manifest; do not derive this expected
 # value from the checkout being checked. An intentional pin update must review it.
 REVIEWED_DISTRIBUTION_MANIFEST_SHA256 = (
-    "48d87fcc9fc9300c8902d17b8a0ea08b113524dbde77a92728191911a955259b"
+    "629ee96c5bd07ba28c03d95c9ed486f3cb4347b54d369c5019befc86c5629bba"
 )
 
 

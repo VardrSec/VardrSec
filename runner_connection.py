@@ -616,6 +616,8 @@ def disconnect(root, *, quiet=False):
             _stored_key(record, store)
         if inspect_connection(root) != record:
             raise ConnectionError("The saved connection changed during removal. Retry from its owning installation.")
+        import dashboard_dispatcher_service
+        dashboard_dispatcher_service.remove(root)
         if record.get("replacement"):
             _remove_slot(record, store)
         if record["schema_version"] == 2:
