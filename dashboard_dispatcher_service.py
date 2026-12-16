@@ -28,7 +28,7 @@ def _startup(root):
         directory = Path(appdata) / "Microsoft/Windows/Start Menu/Programs/Startup"
         if not directory.is_dir():
             raise ValueError("The current Windows user's Startup directory is unavailable.")
-        return directory / (_name(root) + ".cmd")
+        return directory / (_name(root) + ".vbs")
     if sys.platform == "linux":
         return Path.home() / ".config/systemd/user" / (_name(root) + ".service")
     raise ValueError("Automatic Full dispatch requires Windows or Linux.")
@@ -37,11 +37,13 @@ def _startup(root):
 def _contents(root):
     command = _entry(root)
     if sys.platform == "win32":
-        # Quotes, percent expansion, line breaks and delayed expansion must not
-        # turn an installation path into a second batch command.
+        # WScript runs this in the current user's session without leaving a
+        # console open at sign-in. No shell or credential value is embedded.
         if any(any(c in value for c in '%!"\r\n') for value in command):
             raise ValueError("The installation path cannot be used in Windows Startup.")
-        return "@echo off\r\nREM " + MARKER[2:] + "\r\n\"" + command[0] + "\" \"" + command[1] + "\" " + command[2] + "\r\n"
+        quoted = '"' + command[0] + '" "' + command[1] + '" ' + command[2]
+        return ("' " + MARKER[2:] + "\r\n"
+                + 'CreateObject("WScript.Shell").Run "' + quoted.replace('"', '""') + '", 0, False\r\n')
     # systemd handles a quoted path as one argument; percent specifiers are
     # rejected because they are expanded even inside quotation marks.
     if any(any(c in value for c in '%"\\\r\n') for value in command):

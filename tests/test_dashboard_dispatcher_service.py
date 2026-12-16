@@ -52,7 +52,7 @@ class DispatcherStartupTests(TestCase):
                     patch.object(service.subprocess, "CREATE_NEW_PROCESS_GROUP", 512, create=True), \
                     patch.object(service.subprocess, "Popen") as popen:
                 service.register(root)
-                startup = startup_dir / (service._name(root) + ".cmd")
+                startup = startup_dir / (service._name(root) + ".vbs")
                 self.assertTrue(startup.exists())
                 self.assertIn("dashboard-dispatch-watch", startup.read_text())
                 popen.assert_called_once()
