@@ -197,6 +197,45 @@ class DistributionHealthTests(unittest.TestCase):
         _, options = next((args, options) for args, options in docker.calls if "run" in args)
         self.assertIsNone(options["input"])
 
+    def test_dashboard_observation_is_informational_and_never_claims_a_start(self):
+        docker = self.fixture()
+        baseline = self.collect(diagnostic=True)
+        for authority, dispatch, expected in (
+            ("0", "0", "Single jobs queue only"), ("0", "1", "Single jobs queue only"), ("1", "0", "Single jobs queue only"),
+            ("1", "1", "Automatic start configured for eligible single jobs"), (None, "1", "Single-job configuration unknown"),
+            ("1", SECRET, "Single-job configuration unknown"),
+        ):
+            with self.subTest(expected=expected):
+                docker.model["services"]["api"]["environment"] = {
+                    "VARDRMAP_DASHBOARD_RUN_AUTHORITY": authority,
+                    "VARDRMAP_AUTO_DISPATCH": dispatch,
+                }
+                report = self.collect(diagnostic=True)
+                observation = next(c for c in report["checks"] if c["name"] == "Dashboard jobs")
+                self.assertFalse(observation["required"])
+                self.assertEqual(observation["status"], "unknown")
+                self.assertIn(expected, observation["detail"])
+                self.assertIn("Pipelines queue only", observation["detail"])
+                self.assertEqual(report["ready"], baseline["ready"])
+                self.assertEqual(report["status"], baseline["status"])
+                self.assertNotIn(SECRET, json.dumps(report))
+                for output in (health.render(report), health.render_doctor(report)):
+                    self.assertIn(observation["detail"], output)
+                    self.assertIn("Execution unverified", output)
+
+    def test_status_observes_dashboard_without_starting_runner(self):
+        docker = self.fixture()
+        report = self.collect()
+        self.assertIn("Single-job configuration unknown", health.render(report, details=True))
+        self.assertFalse(any("run" in args for args, _ in docker.calls))
+        self.connection_module.check_contact.assert_not_called()
+
+    def test_mapless_has_no_dashboard_check(self):
+        self.fixture("mapless")
+        report = self.collect(diagnostic=True)
+        self.assertFalse(any(c["name"] == "Dashboard jobs" for c in report["checks"]))
+        self.assertNotIn("Dashboard", health.render_doctor(report))
+
     def test_verified_contact_with_managed_setup_leaves_execution_unverified(self):
         self.fixture()
         (self.root / ".managed-worker.json").write_text("unverified pointer")

@@ -35,6 +35,7 @@ IDENTIFIER = re.compile(r"[0-9a-f]{12,64}")
 PROJECT = re.compile(r"[a-z0-9][a-z0-9_-]{0,62}")
 CORE = ("db", "api", "web", "proxy")
 FRESH_SECONDS = 120
+DASHBOARD_CHECK = "Dashboard jobs"
 ACCOUNT_QUERY = (
     "BEGIN READ ONLY; SET LOCAL statement_timeout='3000ms'; "
     "SELECT EXISTS (SELECT 1 FROM public.local_credentials); ROLLBACK;"
@@ -190,6 +191,20 @@ class Observer:
             raise ValueError("Effective model does not match installed selection")
         self.add("effective configuration", "ok", "Compose selects the recorded project and exact component images.")
         self.runner_model()
+
+    def dashboard_observation(self):
+        """Describe configured behavior only. A Compose model cannot prove execution."""
+        environment = self.model["services"]["api"].get("environment")
+        single = "Single-job configuration unknown."
+        if isinstance(environment, dict):
+            settings = (environment.get("VARDRMAP_DASHBOARD_RUN_AUTHORITY"),
+                        environment.get("VARDRMAP_AUTO_DISPATCH"))
+            if all(value in ("0", "1") for value in settings):
+                single = ("Automatic start configured for eligible single jobs."
+                          if settings == ("1", "1") else "Single jobs queue only.")
+        self.add(DASHBOARD_CHECK, "unknown",
+                 f"{single} Pipelines queue only. Execution unverified.",
+                 category="execution", required=False)
 
     def runner_model(self):
         """Observe the normal Runner boundary, not just the hardened probe."""
@@ -588,6 +603,7 @@ class Observer:
             except (ObservationError, OSError, ValueError, TypeError, KeyError, AttributeError):
                 self.add("services", "unknown", "The current service and retained-state inventory could not be established.")
             if self.mode == "full":
+                self.dashboard_observation()
                 try:
                     self.local_https()
                 except (OSError, ValueError, KeyError, TypeError, ObservationError, http.client.HTTPException):
@@ -670,6 +686,9 @@ def render(report, *, details=False):
     lines = ["VardrSec - System Health", "Mode: " + (report["mode"] or "unknown").title(),
              "Observed: " + report["observed_at"], ""]
     for entry in report["checks"]:
+        if entry["name"] == DASHBOARD_CHECK and not details:
+            lines.append("  " + entry["detail"])
+            continue
         if details or entry["status"] not in ("ok", "not_applicable"):
             lines.append("  [" + entry["status"].replace("_", " ").upper() + "] " + entry["name"])
             if details:
@@ -708,6 +727,9 @@ def render_doctor(report, *, color=False):
     seen_guidance = set()
     for entry in report["checks"]:
         state = entry["status"]
+        if entry["name"] == DASHBOARD_CHECK:
+            lines.append("  " + entry["detail"])
+            continue
         if state not in ("fail", "warn", "needs_setup") and not (state == "unknown" and entry["required"]):
             continue
         label = state.replace("_", " ").capitalize()

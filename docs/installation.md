@@ -672,6 +672,15 @@ check confirms communication with Map using the installation's credential.
 Execution readiness requires separate checks for the chosen workflow and valid
 authorization for the work.
 
+In Full, the **Dashboard jobs** line describes the effective Compose configuration.
+Single jobs can be queue only or configured for automatic start when eligible.
+Pipelines in this version queue only, even with a single stage. If the configuration
+is missing or unrecognized, the report says it is unknown.
+
+**Execution unverified** means the diagnostic did not submit work or verify that
+a job started. Check the job's activity in Map for that evidence. This observation
+is optional and leaves the overall readiness result and exit code unchanged.
+
 | Check state | Meaning |
 |---|---|
 | `ok` | This check has a current successful observation. |
