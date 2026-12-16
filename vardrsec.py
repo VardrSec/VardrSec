@@ -17,6 +17,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from urllib.parse import urlsplit
 import uuid
 
 if __name__ == "__main__" and sys.argv[1:2] in (["uninstall"], ["status"], ["version"], ["doctor"]):
@@ -1346,12 +1347,17 @@ def _queue_target_network(docker, model, name):
 
 
 def guarded_queue_run(private, retention, mounts, command, environment_names, *, export_volume=None,
-                      target_network=None, has_grant=False, connection=None):
+                      target_network=None, has_grant=False, connection=None,
+                      dashboard_grant=False, expected_target_id=None):
     """Start only the fixed firewall bootstrap using the selected local Runner image."""
     if read_mode(ROOT) != "full" or command[:2] not in (["jobs", "run"], ["jobs", "run-request"]):
         raise ValueError("The queue network bootstrap requires a Full queue invocation")
-    if command[1] == "run-request" and (not connection or has_grant or target_network or environment_names):
+    if command[1] == "run-request" and (not connection or environment_names
+                                        or (has_grant or target_network) and not dashboard_grant):
         raise ValueError("An exact request requires the installation's private local handoff")
+    if dashboard_grant and (command[1] != "run-request" or not connection or not has_grant
+                            or not target_network or not expected_target_id):
+        raise ValueError("A dashboard network grant requires one verified target bridge")
     if target_network and not has_grant:
         raise ValueError("A target network requires an exact job network grant")
     job_options = {
@@ -1394,6 +1400,8 @@ def guarded_queue_run(private, retention, mounts, command, environment_names, *,
         process_env.pop("VARDRMAP_API_KEY", None)
     process_env["VARDRRUNNER_INFRA_NETWORKS"] = _queue_infrastructure(docker, model)
     target_id, target_subnets = _queue_target_network(docker, model, target_network) if target_network else (None, set())
+    if dashboard_grant and target_id != expected_target_id:
+        raise ValueError("The dashboard target bridge changed before launch")
     ranges = os.environ.get("VARDRRUNNER_PROTECTED_NETWORKS", "")
     if len(ranges) > 16384:
         raise ValueError("Too many operator-protected network ranges")
@@ -1718,6 +1726,41 @@ def verify_ordinary_witness(run_id, match):
         raise ValueError("Local evidence for this Ordinary request could not be verified.")
 
 
+def _dashboard_target_grant(observer, request, private):
+    """Open only an exact HTTP port on this installation's isolated target bridge."""
+    raw = request["target"]
+    targets = raw if isinstance(raw, list) else [raw]
+    destinations = []
+    addresses = []
+    for target in targets:
+        parsed = urlsplit(target)
+        try:
+            address = ipaddress.ip_address(parsed.hostname if parsed.hostname else target)
+        except ValueError:
+            continue  # Public DNS targets use the existing no-grant path.
+        if not address.is_private:
+            continue
+        if (parsed.scheme not in {"http", "https"} or parsed.hostname is None
+                or address.is_loopback or address.is_link_local):
+            raise ValueError("Local automatic targets require an HTTP URL on an isolated target bridge")
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        destinations.append({"address": str(address), "protocol": "tcp", "port": port})
+        addresses.append(address)
+    if not destinations:
+        return [], None, None
+    if len(destinations) > 256:
+        raise ValueError("Dashboard target grant exceeds the per-job destination limit")
+    name = observer.project + "-target"
+    network_id, subnets = _queue_target_network(observer.docker, observer.model, name)
+    networks = [ipaddress.ip_network(subnet) for subnet in subnets]
+    if any(not any(address in subnet for subnet in networks) for address in addresses):
+        raise ValueError("Dashboard target is outside the isolated target bridge")
+    path = Path(private) / "dashboard-grant.json"
+    path.write_text(json.dumps({"job_id": request["job_id"], "destinations": destinations}), encoding="ascii")
+    path.chmod(0o444)
+    return ["--volume", f"{path}:/run/vardr-egress/grant.json:ro"], name, network_id
+
+
 def open_ordinary_request(observer, request, key):
     """Open the verified Full request using a separately supplied Runner key."""
     from connection_runtime import KEY
@@ -1732,9 +1775,11 @@ def open_ordinary_request(observer, request, key):
     if re.fullmatch(r"vmap_dashboard_[A-Za-z0-9_-]{43}", key):
         retention.append("-T")
     with tempfile.TemporaryDirectory(prefix="vardrsec-request-") as private:
+        mounts, target_network, target_id = _dashboard_target_grant(observer, request, private)
         result = guarded_queue_run(
-            private, retention, [], command, [],
-            connection=(observer, key, hashlib.sha256(observer.ca).hexdigest()),
+            private, retention, mounts, command, [], target_network=target_network,
+            has_grant=bool(target_network), dashboard_grant=bool(target_network),
+            expected_target_id=target_id, connection=(observer, key, hashlib.sha256(observer.ca).hexdigest()),
         )
     if result.returncode:
         raise ValueError("Runner did not complete the local request. Review the terminal message.")
