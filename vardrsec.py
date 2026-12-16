@@ -169,7 +169,7 @@ def map_source_revision():
 
 # Exact shipped Full model, normalized for checkout line endings. Updating the
 # model requires reviewing this fresh-install boundary alongside its tests.
-STANDARD_FULL_SHA256 = "0315196b7e0c2bcdd28e21a413cc6c84105cad9fc2d10bc26d34a6174ed2c819"
+STANDARD_FULL_SHA256 = "8d1a4894f1a7c0963e70606019d7b99b6a64f1347d8f6062bdc3f8fc96b3e030"
 STANDARD_MAPLESS_SHA256 = "80653a1435ab148ec6943a4145e0a0d52675a51a3f2eef245c95100cfc921e6f"
 
 
@@ -697,7 +697,7 @@ def cli_overview(*, advanced=False, mode=None):
         next_step = (
             "Full: run vardrsec finish-setup if certificate trust, sign-in or installation contact is pending.\n"
             "Setup enrolls installation contact automatically. Run vardrsec doctor to verify it and continue in the VardrMap dashboard.\n"
-            "Execution requires separate authorization. See docs/installation.md.\n"
+            "In Full, click Run in VardrMap to authorize selected work. See docs/installation.md.\n"
         )
     elif mode == "mapless":
         next_step = (
@@ -839,18 +839,22 @@ def main():
         from dashboard_dispatch import dispatch_once
         if sys.argv[1] == "dashboard-dispatch-watch":
             import time
+            from dashboard_dispatcher_service import watch_lock
             try:
-                while True:
-                    if not (ROOT / ".runner-connection.json").is_file():
+                with watch_lock(ROOT) as acquired:
+                    if not acquired:
                         return
-                    try:
-                        dispatch_once(ROOT)
-                    except (OSError, ValueError, subprocess.SubprocessError):
-                        # A lost response or failed launch is never redeemed a
-                        # second time. A later poll may accept a different job.
-                        time.sleep(5)
-                    else:
-                        time.sleep(3)
+                    while True:
+                        if not (ROOT / ".runner-connection.json").is_file():
+                            return
+                        try:
+                            dispatch_once(ROOT)
+                        except Exception:
+                            # A lost response or failed launch is never redeemed a
+                            # second time. A later poll may accept a different job.
+                            time.sleep(5)
+                        else:
+                            time.sleep(3)
             except KeyboardInterrupt:
                 return
         elif not dispatch_once(ROOT):
@@ -1772,10 +1776,12 @@ def open_ordinary_request(observer, request, key):
     command = ["jobs", "run-request", request["job_id"], request["engagement_id"],
                request["binding"], request["requested_at"]]
     retention = ["--rm", "--name", "vardrsec-connection-" + uuid.uuid4().hex]
-    if re.fullmatch(r"vmap_dashboard_[A-Za-z0-9_-]{43}", key):
+    dashboard = bool(re.fullmatch(r"vmap_dashboard_[A-Za-z0-9_-]{43}", key))
+    if dashboard:
         retention.append("-T")
     with tempfile.TemporaryDirectory(prefix="vardrsec-request-") as private:
-        mounts, target_network, target_id = _dashboard_target_grant(observer, request, private)
+        mounts, target_network, target_id = (_dashboard_target_grant(observer, request, private)
+                                             if dashboard else ([], None, None))
         result = guarded_queue_run(
             private, retention, mounts, command, [], target_network=target_network,
             has_grant=bool(target_network), dashboard_grant=bool(target_network),
@@ -2238,16 +2244,16 @@ def finish_full_setup(offer_trust, browser_address, username, *, reconnect=False
             password = None
     if not existing_active:
         refresh_contact_link(observer)
-    print("Installation contact verified. Execution requires separate authorization.")
+    print("Installation contact verified. Click Run in VardrMap to authorize selected Full work.")
     if not record or record["schema_version"] == 2:
         print("Bundled Runner setup complete. VardrMap verified its first status report.")
-    # Registration is gated by the installed API configuration. This remains
-    # off by default until native installed acceptance has been completed.
+    # Registration follows the installed API configuration and the selected
+    # Full profile; a contact credential is never general execution authority.
     api_env = observer.model["services"]["api"].get("environment", {})
     if (api_env.get("VARDRMAP_AUTO_DISPATCH") == "1"
             and api_env.get("VARDRMAP_DASHBOARD_RUN_AUTHORITY") == "1"):
         if (ROOT / ".managed-worker.json").exists():
-            raise ValueError("Managed Full cannot register the ordinary dispatcher.")
+            raise ValueError("Managed Full cannot register the Full dashboard dispatcher.")
         import dashboard_dispatcher_service
         dashboard_dispatcher_service.register(ROOT)
         print("Full dispatcher registered for this user and started.")
@@ -2403,6 +2409,12 @@ def dispatch(args, parser):
         image_flags = ("--no-build", "--pull", "never") if frozen else ()
         compose("up", "-d", *image_flags, "--wait", "--wait-timeout", "180", "db", "api", "web", "proxy")
         refresh_contact_link()
+        import dashboard_dispatcher_service
+        try:
+            if dashboard_dispatcher_service.register_if_ready(ROOT):
+                print("Full dispatcher ready for this installation.")
+        except Exception as error:
+            print(f"Full dispatcher registration needs attention: {error}", file=sys.stderr)
         print(
             "Services started. Export/enroll the CA before signing in. No scans were started."
         )

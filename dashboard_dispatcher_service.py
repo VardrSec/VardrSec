@@ -1,13 +1,48 @@
 """Per-user Full dispatcher startup. No contact secret or Runner key is stored here."""
 
 import hashlib
+import json
 import os
+from contextlib import contextmanager
 from pathlib import Path
 import subprocess
 import sys
 
 
 MARKER = "# VardrSec Full dashboard dispatcher v1"
+
+
+@contextmanager
+def watch_lock(root):
+    """Keep one Windows watcher per installation while its process is alive."""
+    if sys.platform != "win32":
+        yield True
+        return
+    import msvcrt
+
+    path = Path(root) / ".dashboard-dispatch-watch-lock"
+    if path.is_symlink():
+        raise ValueError("Dispatcher watcher lock must be a regular file.")
+    descriptor = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    with os.fdopen(descriptor, "r+b", buffering=0) as handle:
+        if os.fstat(handle.fileno()).st_size == 0:
+            handle.write(b"0")
+        handle.seek(0)
+        try:
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+def watcher_running(root):
+    with watch_lock(root) as acquired:
+        return not acquired
 
 
 def _name(root):
@@ -69,12 +104,39 @@ def register(root):
     if sys.platform == "linux":
         subprocess.run(["systemctl", "--user", "daemon-reload"], check=True, timeout=20)
         subprocess.run(["systemctl", "--user", "enable", "--now", path.name], check=True, timeout=20)
-    else:
+    elif not watcher_running(root):
         # Startup launches at the next user sign-in; start now in the same
         # user session so Credential Manager remains scoped to the operator.
+        # An existing startup entry does not prove its previous process survived.
         subprocess.Popen(_entry(root), cwd=root, stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
+
+
+def register_if_ready(root):
+    """Activate Full dispatch after an existing protected contact is ready."""
+    root = Path(root).resolve(strict=True)
+    if (root / ".managed-worker.json").exists():
+        return False
+    import runner_connection
+    import recovery
+
+    record = runner_connection.inspect_connection(root)
+    if (not isinstance(record, dict) or record.get("schema_version") != 2
+            or record.get("stage") != "active"
+            or not runner_connection.active_desktop_contact(record)):
+        return False
+    model = json.loads(recovery.compose(
+        root, "config", "--format", "json", capture_output=True, text=True,
+    ).stdout)
+    environment = model["services"]["api"].get("environment", {})
+    if (environment.get("VARDRMAP_AUTO_DISPATCH") != "1"
+            or environment.get("VARDRMAP_DASHBOARD_RUN_AUTHORITY") != "1"):
+        return False
+    if runner_connection.inspect_connection(root) != record:
+        raise ValueError("The Full installation contact changed during dispatcher registration.")
+    register(root)
+    return True
 
 
 def remove(root):
