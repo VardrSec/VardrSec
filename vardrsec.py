@@ -35,6 +35,9 @@ def run(*args, **kwargs):
     if kwargs.get("text"):
         kwargs.setdefault("encoding", "utf-8")
     try:
+        from dashboard_dispatcher_service import watch_subprocess_options
+        for name, value in watch_subprocess_options().items():
+            kwargs.setdefault(name, value)
         return subprocess.run(args, cwd=ROOT, check=kwargs.pop("check", True), **kwargs)
     except FileNotFoundError:
         raise ValueError(

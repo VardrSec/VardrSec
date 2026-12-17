@@ -15,6 +15,7 @@ import threading
 import time
 
 from connection_runtime import APPLY_SOURCE, packet
+from dashboard_dispatcher_service import watch_subprocess_options
 
 
 LABEL = "com.vardrsec.connection"
@@ -147,7 +148,7 @@ INSPECT = ('{"id":{{json .Id}},"image":{{json .Image}},"name":{{json .Name}},"ru
 def _inspect(docker, name, image, backend, source, user, *, cwd, env, timeout=CONTROL_TIMEOUT):
     result = subprocess.run([*docker, "container", "inspect", name, "--format", INSPECT],
                             cwd=cwd, env=env, capture_output=True, text=True,
-                            timeout=max(0.1, timeout), check=False)
+                            timeout=max(0.1, timeout), check=False, **watch_subprocess_options())
     if result.returncode:
         return None
     try:
@@ -187,7 +188,7 @@ def _stop(client, docker, container_id, *, cwd, env):
     if container_id:
         try:
             subprocess.run([*docker, "kill", container_id], cwd=cwd, env=env,
-                           capture_output=True, timeout=5, check=False)
+                           capture_output=True, timeout=5, check=False, **watch_subprocess_options())
         except (OSError, subprocess.TimeoutExpired):
             pass
     if client.poll() is None:
@@ -231,7 +232,7 @@ def run(command, *, docker, name, image, backend, key, ca_sha256, user, cwd, env
             raise TransportError("Runner invocation name already exists; no credential was sent.")
         # Do not redirect stdin/stdout/stderr: Compose retains its existing TTY
         # detection and Runner keeps direct access to the operator's terminal.
-        client = subprocess.Popen(command, cwd=cwd, env=environment)
+        client = subprocess.Popen(command, cwd=cwd, env=environment, **watch_subprocess_options())
     except (OSError, subprocess.TimeoutExpired):
         raise TransportError("Runner credential handoff could not start Docker.") from None
 
@@ -255,7 +256,8 @@ def run(command, *, docker, name, image, backend, key, ca_sha256, user, cwd, env
                             [*docker, "exec", "-i", "--user", user, value["id"],
                              "/usr/local/bin/python", "-I", "-B", "-c", SENDER_SOURCE],
                             input=payload, text=True, capture_output=True, cwd=cwd, env=environment,
-                                    timeout=max(0.1, min(SENDER_TIMEOUT, deadline - time.monotonic())), check=False,
+                            timeout=max(0.1, min(SENDER_TIMEOUT, deadline - time.monotonic())), check=False,
+                            **watch_subprocess_options(),
                         )
                         # Receiver waits for FIFO EOF, so the fixed marker is
                         # emitted before Runner can exit and stop docker-exec.

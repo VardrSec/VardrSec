@@ -67,6 +67,23 @@ class DispatcherStartupTests(TestCase):
                 with self.assertRaises(ValueError):
                     service.register(bad)
 
+    def test_windows_watcher_hides_distribution_docker_calls(self):
+        import vardrsec
+
+        result = service.subprocess.CompletedProcess(("docker", "info"), 0)
+        with patch.object(service.sys, "platform", "win32"), \
+                patch.object(service.sys, "argv", ["vardrsec.py", "dashboard-dispatch-watch"]), \
+                patch.object(service.subprocess, "CREATE_NO_WINDOW", 0x08000000, create=True), \
+                patch.object(vardrsec.subprocess, "run", return_value=result) as run:
+            vardrsec.run("docker", "info")
+        self.assertEqual(run.call_args.kwargs["creationflags"], 0x08000000)
+
+        with patch.object(service.sys, "platform", "win32"), \
+                patch.object(service.sys, "argv", ["vardrsec.py", "runner"]), \
+                patch.object(vardrsec.subprocess, "run", return_value=result) as run:
+            vardrsec.run("docker", "info")
+        self.assertNotIn("creationflags", run.call_args.kwargs)
+
     @skipIf(os.name != "nt", "Windows watcher locking requires Windows")
     def test_windows_watcher_lock_detects_live_process_and_releases_after_exit(self):
         with TemporaryDirectory() as directory:

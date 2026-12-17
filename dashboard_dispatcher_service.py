@@ -12,6 +12,13 @@ import sys
 MARKER = "# VardrSec Full dashboard dispatcher v1"
 
 
+def watch_subprocess_options():
+    """Keep Docker children of the detached Windows watcher off the desktop."""
+    if sys.platform == "win32" and sys.argv[1:2] == ["dashboard-dispatch-watch"]:
+        return {"creationflags": subprocess.CREATE_NO_WINDOW}
+    return {}
+
+
 @contextmanager
 def watch_lock(root):
     """Keep one Windows watcher per installation while its process is alive."""

@@ -160,6 +160,27 @@ class HostTransportTests(unittest.TestCase):
             self.assertEqual(options["env"]["VARDRMAP_API_KEY"], "")
         self.assertFalse(self.client.terminated)
 
+    def test_windows_watcher_hides_all_docker_children(self):
+        with patch("dashboard_dispatcher_service.sys.platform", "win32"), \
+                patch("dashboard_dispatcher_service.sys.argv", ["vardrsec.py", "dashboard-dispatch-watch"]), \
+                patch.object(subprocess, "CREATE_NO_WINDOW", 0x08000000, create=True), \
+                patch.object(subprocess, "Popen", return_value=self.client) as popen, \
+                patch.object(subprocess, "run", side_effect=self.docker_run):
+            self.invoke()
+        self.assertEqual(popen.call_args.kwargs["creationflags"], 0x08000000)
+        self.assertTrue(self.calls)
+        self.assertTrue(all(options["creationflags"] == 0x08000000 for _, options in self.calls))
+
+    def test_interactive_windows_runner_keeps_its_terminal(self):
+        with patch("dashboard_dispatcher_service.sys.platform", "win32"), \
+                patch("dashboard_dispatcher_service.sys.argv", ["vardrsec.py", "runner"]), \
+                patch.object(subprocess, "CREATE_NO_WINDOW", 0x08000000, create=True), \
+                patch.object(subprocess, "Popen", return_value=self.client) as popen, \
+                patch.object(subprocess, "run", side_effect=self.docker_run):
+            self.invoke()
+        self.assertNotIn("creationflags", popen.call_args.kwargs)
+        self.assertTrue(all("creationflags" not in options for _, options in self.calls))
+
     def test_preexisting_name_is_refused_before_launch(self):
         self.preexisting = True
         with patch.object(subprocess, "Popen") as popen, \
